@@ -1,14 +1,15 @@
 /*
- * 控制台模块：组装演示数据并输出。依赖领域类 Dataset，展示格式由 MainTest 验证。
+ * 控制台模块：组装模拟数据，用 DatasetCatalog 管理记录并输出。MainTest 检查入口和展示格式。
  */
 package researchradar;
 
 import java.net.URI;
 import java.time.LocalDate;
 import researchradar.model.Dataset;
+import researchradar.model.DatasetCatalog;
 
 /**
- * Research Radar 的命令行入口。这里决定演示哪份数据、用什么标签展示；
+ * Research Radar 的命令行入口。这里决定演示哪些数据、用什么标签展示；
  * 领域类只关心一条记录本身，因此修改界面文字只需调整入口一侧。
  */
 public final class Main {
@@ -17,23 +18,44 @@ public final class Main {
     }
 
     /**
-     * 创建一份本地模拟记录，在终端展示来源声明和记录详情。
+     * 将三条本地模拟记录加入同一目录，依次打印模拟声明、记录详情和总数。
      * @param args JVM 传入的命令行参数，本版使用固定示例
      */
     public static void main(String[] args) {
-        // new 调用构造方法。发布日期和链接先转换为各自的值类型，再交给 Dataset。
-        Dataset dataset = new Dataset(
+        DatasetCatalog catalog = new DatasetCatalog();
+        // 每次先构造一条完整记录，再把引用交给目录。日期和地址都是本地创建的值。
+        catalog.add(new Dataset(
                 "DEMO-001",
                 "代码审查评论样本",
                 "用于演示的虚构记录，描述一次代码审查中的评论。",
                 "本地模拟目录",
                 LocalDate.of(2026, 12, 1),
                 URI.create("https://example.org/datasets/demo-001")
-        );
+        ));
+        catalog.add(new Dataset(
+                "DEMO-002",
+                "构建日志样本",
+                "用于演示的虚构记录，描述一次持续集成构建的日志。",
+                "本地模拟目录",
+                LocalDate.of(2026, 12, 1),
+                URI.create("https://example.org/datasets/demo-002")
+        ));
+        catalog.add(new Dataset(
+                "DEMO-003",
+                "缺陷报告样本",
+                "用于演示的虚构记录，描述一次缺陷报告的处理经过。",
+                "本地模拟目录",
+                LocalDate.of(2026, 12, 2),
+                URI.create("https://example.org/datasets/demo-003")
+        ));
 
         // 声明放在记录之前，读者看到标题和链接时就知道它们属于模拟样例。
-        System.out.println("Research Radar V0.0.1 | 模拟数据");
-        System.out.println(formatDataset(dataset));
+        System.out.println("Research Radar V0.0.2 | 模拟数据");
+        // 增强 for 取得一次快照，再用迭代器逐项取出引用，复用同一个格式化方法。
+        for (Dataset dataset : catalog.getDatasets()) {
+            System.out.println(formatDataset(dataset));
+        }
+        System.out.println("数据集总数：" + catalog.size());
     }
 
     /**

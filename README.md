@@ -1,67 +1,39 @@
 # Research Radar 科研雷达
 
-这是一个用于学习实证软件工程工具开发的 Java 项目。V0.0.1 回答一个小问题：如何用程序表示一份科研数据集，并让使用者读到它的信息？运行后，终端会展示一条明确标记的模拟记录。所有值都来自源码，运行过程离线。
+Research Radar 是一个学习实证软件工程工具开发的 Java 项目。V0.0.2 在内存中建立一个数据集目录，按添加顺序展示三条模拟记录的详情，最后打印总数。样例来自源码，程序可以离线运行。
 
 ## 第一次运行
 
-需要 JDK 21（含编译器 `javac` 和运行器 `java`）。以下命令适用于本机的 macOS 和 zsh，请在同一个终端窗口依次执行。
+需要 JDK 21。打开终端，进入项目根目录，在同一窗口用 `java -version` 和 `javac -version` 确认运行器与编译器均为 21。以下命令适用于 macOS 和 Linux。
 
-**1. 进入项目并选择 JDK。** 本机 IntelliJ IDEA 自带的 JDK 是 21.0.7。下面的命令在当前终端及其子进程中选用它，并显示实际版本。若在其他机器上操作，可将 `JAVA_HOME` 改为那台机器的 JDK 21 路径。
-
-```sh
-cd "$HOME/Desktop/Research Radar"
-export JAVA_HOME="/Applications/IntelliJ IDEA.app/Contents/jbr/Contents/Home"
-export PATH="$JAVA_HOME/bin:$PATH"
-java -version
-javac -version
-```
-
-**2. 编译并运行主程序。** 编译成功时 `javac` 通常没有输出。
-
-```sh
+~~~sh
 mkdir -p out/main out/test
 javac --release 21 -encoding UTF-8 -d out/main \
-  src/main/java/researchradar/model/Dataset.java \
-  src/main/java/researchradar/Main.java
+  src/main/java/researchradar/model/*.java src/main/java/researchradar/Main.java
 java -cp out/main researchradar.Main
-```
 
-终端应显示：
-
-```text
-Research Radar V0.0.1 | 模拟数据
-ID：DEMO-001
-标题：代码审查评论样本
-描述：用于演示的虚构记录，描述一次代码审查中的评论。
-数据来源：本地模拟目录
-发布日期：2026-12-01
-数据集链接：https://example.org/datasets/demo-001
-```
-
-**3. 编译并运行测试。** 先完成第 2 步，让测试编译器能在 `out/main` 找到被测类。
-
-```sh
 javac --release 21 -encoding UTF-8 -cp out/main -d out/test \
-  src/test/java/researchradar/model/DatasetTest.java \
-  src/test/java/researchradar/MainTest.java
+  src/test/java/researchradar/model/*.java src/test/java/researchradar/MainTest.java
 java -cp out/main:out/test researchradar.model.DatasetTest
+java -cp out/main:out/test researchradar.model.DatasetCatalogTest
 java -cp out/main:out/test researchradar.MainTest
-```
+~~~
 
-成功时会分别看到 `DatasetTest 通过（字段读取、边界值、缺失值）` 和 `MainTest 通过（六项信息的逐行展示）`。断言失败时会显示错误位置，测试进程以非零状态退出。测试使用显式检查，无需添加 `-ea`。
+`javac` 成功时通常没有输出。主程序第一行是 `Research Radar V0.0.2 | 模拟数据`，随后依次显示 DEMO-001 代码审查评论样本、DEMO-002 构建日志样本和 DEMO-003 缺陷报告样本。每条都有 ID、标题、描述、数据来源、发布日期和链接，最后一行是 `数据集总数：3`。程序退出后，内存目录随之释放。
+
+每个测试入口成功时打印一行“通过”。失败时进程以非零状态退出，终端显示失败位置。测试使用显式检查，无需添加 `-ea`。
 
 ## 从哪里读起
 
-| 文件或目录 | 用途 |
+| 文件 | 可以从中看到什么 |
 | --- | --- |
-| [Main.java](src/main/java/researchradar/Main.java) | 从 `main` 读起，看一条记录如何创建并打印 |
-| [Dataset.java](src/main/java/researchradar/model/Dataset.java) | 六个字段、构造规则和读取方法 |
-| [DatasetTest.java](src/test/java/researchradar/model/DatasetTest.java) | 检查正常记录、边界输入与构造异常 |
-| [MainTest.java](src/test/java/researchradar/MainTest.java) | 用另一条模拟记录核对展示文字 |
-| [学习笔记](docs/learning-notes.md) | 逐段读代码，理解命令，动手修改一次样例 |
-| [架构说明](docs/architecture.md) | 类的职责、依赖方向及设计取舍 |
-| [V0.0.1 开发审阅报告](docs/reports/V0.0.1.md) | 本轮需求、完整 Java 源码、复测记录和审阅问题，可单文件转交 |
+| [Main.java](src/main/java/researchradar/Main.java) | 创建目录和三条模拟记录，遍历并复用单条格式化方法 |
+| [DatasetCatalog.java](src/main/java/researchradar/model/DatasetCatalog.java) | 追加记录、读取只读快照和统计数量 |
+| [Dataset.java](src/main/java/researchradar/model/Dataset.java) | 单条记录的六个字段、构造规则和读取方法 |
+| [DatasetCatalogTest.java](src/test/java/researchradar/model/DatasetCatalogTest.java) | 检查添加顺序、数量、拒绝空引用和快照保护 |
+| [MainTest.java](src/test/java/researchradar/MainTest.java) · [DatasetTest.java](src/test/java/researchradar/model/DatasetTest.java) | 检查实际控制台输出、单条展示和记录构造规则 |
+| [学习笔记](docs/learning-notes.md) · [架构说明](docs/architecture.md) | 跟踪一条记录从构造到输出的全过程，理解集合选择和对象关系 |
+| [V0.0.2 开发审阅报告](docs/reports/V0.0.2.md) | 完整产品及测试源码、复现命令和删除声明的回归验证 |
 | [协作约定](AGENTS.md) · [版本记录](CHANGELOG.md) | 长期规范与各版交付范围 |
-| `out/` | 本地编译产物，由上述命令生成，Git 忽略 |
 
-想看到自己的修改，先在 `Main.main` 中把标题“代码审查评论样本”改成“构建日志样本”，保留模拟声明，再执行第 2、3 步。当前程序一次展示一条固定记录；运行结束后对象随进程释放。
+要修改样例，可以先改 `Main.main` 中第二条记录的标题，再重新编译并运行。`MainTest` 会提示实际演示内容已经改变。确认这是预期修改后，同步更新测试中对应的预期行，再编译运行测试。编译产物位于 Git 忽略的 `out/`。
