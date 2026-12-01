@@ -1,10 +1,12 @@
 /*
- * 控制台模块：组装模拟数据，用 DatasetCatalog 管理记录并输出。MainTest 检查入口和展示格式。
+ * 控制台模块：组装模拟数据，用 DatasetCatalog 管理记录，按参数调用 DatasetFilter 并输出。MainTest 检查入口和展示格式。
  */
 package researchradar;
 
 import java.net.URI;
 import java.time.LocalDate;
+import java.util.List;
+import researchradar.filter.DatasetFilter;
 import researchradar.model.Dataset;
 import researchradar.model.DatasetCatalog;
 
@@ -18,10 +20,43 @@ public final class Main {
     }
 
     /**
-     * 将三条本地模拟记录加入同一目录，依次打印模拟声明、记录详情和总数。
-     * @param args JVM 传入的命令行参数，本版使用固定示例
+     * 按启动参数展示全部记录或筛选结果。无效输入只打印用法，随后返回。
+     * @param args Java 启动器传入的参数，每个数组元素对应主类名后的一个参数
      */
     public static void main(String[] args) {
+        // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
+        if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
+            System.out.println("用法：java -cp out/main researchradar.Main [关键词]");
+            System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
+            return;
+        }
+
+        DatasetCatalog catalog = createDemoCatalog();
+        List<Dataset> records = catalog.getDatasets();
+        System.out.println("Research Radar V0.0.3 | 模拟数据");
+        if (args.length == 1) {
+            String keyword = args[0].strip();
+            // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
+            System.out.println("关键词：" + keyword);
+            records = new DatasetFilter(keyword).filter(records);
+            System.out.println("匹配数量：" + records.size());
+            if (records.isEmpty()) {
+                System.out.println("没有匹配的数据集。");
+            }
+        }
+
+        // 两种展示方式共用详情格式。目录保存全部记录，筛选后仍能从中读到原总数。
+        for (Dataset dataset : records) {
+            System.out.println(formatDataset(dataset));
+        }
+        System.out.println("数据集总数：" + catalog.size());
+    }
+
+    /**
+     * 按演示顺序构建三条本地模拟记录，供两种运行方式共用。
+     * @return 本次运行独立使用的内存目录
+     */
+    private static DatasetCatalog createDemoCatalog() {
         DatasetCatalog catalog = new DatasetCatalog();
         // 每次先构造一条完整记录，再把引用交给目录。日期和地址都是本地创建的值。
         catalog.add(new Dataset(
@@ -49,13 +84,7 @@ public final class Main {
                 URI.create("https://example.org/datasets/demo-003")
         ));
 
-        // 声明放在记录之前，读者看到标题和链接时就知道它们属于模拟样例。
-        System.out.println("Research Radar V0.0.2 | 模拟数据");
-        // 增强 for 取得一次快照，再用迭代器逐项取出引用，复用同一个格式化方法。
-        for (Dataset dataset : catalog.getDatasets()) {
-            System.out.println(formatDataset(dataset));
-        }
-        System.out.println("数据集总数：" + catalog.size());
+        return catalog;
     }
 
     /**

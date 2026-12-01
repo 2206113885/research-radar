@@ -25,7 +25,9 @@ public final class MainTest {
     public static void main(String[] args) {
         testFormatDataset();
         testConsoleOutput();
-        System.out.println("MainTest 通过（六项字段、模拟声明、三条记录的顺序和总数）");
+        testFilteredOutput();
+        testInvalidArguments();
+        System.out.println("MainTest 通过（六项字段、模拟声明、全部记录、关键词筛选、零命中与用法提示）");
     }
 
     /**
@@ -51,24 +53,8 @@ public final class MainTest {
      * @throws AssertionError 入口少打印、多打印或打印了与演示约定不同的内容时抛出
      */
     private static void testConsoleOutput() {
-        // System.out 是整个进程共用的输出流。先保存引用，测试结束后终端仍需使用原来的流。
-        PrintStream original = System.out;
-        // ByteArrayOutputStream 在内存中收集字节。PrintStream 负责把 println 的文字编码为 UTF-8。
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (PrintStream capture = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
-            try {
-                // setOut 让入口的 println 写入 capture。直接调用真实入口才能检查它打印的声明。
-                System.setOut(capture);
-                Main.main(new String[0]);
-            } finally {
-                // 即使入口抛出异常，也先恢复原流。外层 try 随后只关闭本测试创建的流。
-                System.setOut(original);
-            }
-        }
-        // 按写入时相同的编码读回。预期由测试独立列出，避免用被测方法生成自己的答案。
-        String actual = bytes.toString(StandardCharsets.UTF_8);
         String expected = """
-                Research Radar V0.0.2 | 模拟数据
+                Research Radar V0.0.3 | 模拟数据
                 ID：DEMO-001
                 标题：代码审查评论样本
                 描述：用于演示的虚构记录，描述一次代码审查中的评论。
@@ -89,9 +75,84 @@ public final class MainTest {
                 数据集链接：https://example.org/datasets/demo-003
                 数据集总数：3
                 """;
-        // lines() 识别不同系统的行尾；列表相等要求每一行的内容及顺序都相同。
+        checkOutput(expected);
+    }
+
+    /**
+     * 从用户视角核对一次描述命中和一次零命中，包括关键词回显、详情与两种计数。
+     * @throws AssertionError 输出中出现额外记录、漏行或错误的计数时抛出
+     */
+    private static void testFilteredOutput() {
+        String expected = """
+                Research Radar V0.0.3 | 模拟数据
+                关键词：持续集成
+                匹配数量：1
+                ID：DEMO-002
+                标题：构建日志样本
+                描述：用于演示的虚构记录，描述一次持续集成构建的日志。
+                数据来源：本地模拟目录
+                发布日期：2026-12-01
+                数据集链接：https://example.org/datasets/demo-002
+                数据集总数：3
+                """;
+        checkOutput(expected, "  持续集成  ");
+        checkOutput("""
+                Research Radar V0.0.3 | 模拟数据
+                关键词：海洋
+                匹配数量：0
+                没有匹配的数据集。
+                数据集总数：3
+                """, "海洋");
+    }
+
+    /**
+     * 空串、纯空白及多个实参都应只显示用法。完整输出比较也能检出提示后意外继续打印。
+     * @throws AssertionError 任一路径输出与用法说明不符时抛出
+     */
+    private static void testInvalidArguments() {
+        String usage = """
+                用法：java -cp out/main researchradar.Main [关键词]
+                不传参数展示全部记录；筛选时请传入一个非空白关键词。
+                """;
+        checkOutput(usage, "");
+        checkOutput(usage, "　 \t");
+        checkOutput(usage, "代码", "审查");
+    }
+
+    /**
+     * 逐行比对真实入口输出，忽略操作系统换行符的区别。
+     * @param expected 测试独立列出的预期输出
+     * @param args 要传给入口的参数
+     * @throws AssertionError 实际行内容或顺序不符时抛出
+     */
+    private static void checkOutput(String expected, String... args) {
+        String actual = captureOutput(args);
         if (!expected.lines().toList().equals(actual.lines().toList())) {
             throw new AssertionError("入口输出与预期不符，实际得到：" + System.lineSeparator() + actual);
         }
+    }
+
+    /**
+     * 临时把标准输出重定向到内存，调用真实入口并恢复原输出流。
+     * @param args 模拟启动器传入的参数，省略时得到长度为零的数组
+     * @return 按 UTF-8 解码的完整控制台输出
+     */
+    private static String captureOutput(String... args) {
+        // System.out 是整个进程共用的输出流。先保存引用，测试结束后终端仍需使用原来的流。
+        PrintStream original = System.out;
+        // ByteArrayOutputStream 在内存中收集字节。PrintStream 负责把 println 的文字编码为 UTF-8。
+        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+        try (PrintStream capture = new PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+            try {
+                // setOut 让入口的 println 写入 capture。直接调用真实入口才能检查它打印的声明。
+                System.setOut(capture);
+                Main.main(args);
+            } finally {
+                // 即使入口抛出异常，也先恢复原流。外层 try 随后只关闭本测试创建的流。
+                System.setOut(original);
+            }
+        }
+        // 按写入时相同的编码读回完整输出。
+        return bytes.toString(StandardCharsets.UTF_8);
     }
 }
