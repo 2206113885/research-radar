@@ -6,7 +6,7 @@
 
 需要 JDK 21（含编译器 `javac` 和运行器 `java`）。以下命令适用于本机的 macOS 和 zsh，请在同一个终端窗口依次执行。
 
-**1. 进入项目并选择 JDK。** 本机的默认 Java 是 11，IntelliJ IDEA 自带的 JDK 是 21.0.7。下面的环境变量设置只对当前终端及其子进程生效。若在其他机器上操作，可将 `JAVA_HOME` 改为那台机器的 JDK 21 路径。
+**1. 进入项目并选择 JDK。** 本机 IntelliJ IDEA 自带的 JDK 是 21.0.7。下面的命令在当前终端及其子进程中选用它，并显示实际版本。若在其他机器上操作，可将 `JAVA_HOME` 改为那台机器的 JDK 21 路径。
 
 ```sh
 cd "$HOME/Desktop/Research Radar"
@@ -60,6 +60,7 @@ java -cp out/main:out/test researchradar.MainTest
 | [MainTest.java](src/test/java/researchradar/MainTest.java) | 用另一条模拟记录核对展示文字 |
 | [学习笔记](docs/learning-notes.md) | 逐段读代码，理解命令，动手修改一次样例 |
 | [架构说明](docs/architecture.md) | 类的职责、依赖方向及设计取舍 |
+| [V0.0.1 开发审阅报告](docs/reports/V0.0.1.md) | 本轮需求、完整 Java 源码、复测记录和审阅问题，可单文件转交 |
 | [协作约定](AGENTS.md) · [版本记录](CHANGELOG.md) | 长期规范与各版交付范围 |
 | `out/` | 本地编译产物，由上述命令生成，Git 忽略 |
 
