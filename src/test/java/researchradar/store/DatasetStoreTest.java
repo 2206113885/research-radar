@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -16,6 +15,7 @@ import java.time.LocalDate;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 import researchradar.Main;
 import researchradar.model.Dataset;
@@ -37,16 +37,25 @@ public final class DatasetStoreTest {
             testRoundTripAndFailure(root.resolve("历史.properties"));
             testCli(root);
         } finally {
-            // 先关闭目录遍历流，再按子项在前的顺序删除；所有路径均来自本次临时目录。
-            List<Path> paths;
-            try (Stream<Path> tree = Files.walk(root)) {
-                paths = tree.sorted(Comparator.reverseOrder()).toList();
-            }
-            for (Path path : paths) {
-                Files.delete(path);
-            }
+            deleteTestDirectory(root);
         }
         System.out.println("DatasetStoreTest 通过（六字段往返、顺序、联合身份、写入失败、锁冲突、跨进程保存、损坏保护）");
+    }
+
+    /**
+     * 清理本组测试创建的整棵临时目录树。遍历默认不跟随符号链接。
+     * @param root 调用者专为本次测试新建的根目录
+     * @throws IOException 枚举或删除失败
+     */
+    static void deleteTestDirectory(Path root) throws IOException {
+        // 先关闭目录遍历流，再按子项在前的顺序删除；所有路径均来自本次临时目录。
+        List<Path> paths;
+        try (Stream<Path> tree = Files.walk(root)) {
+            paths = tree.sorted(Comparator.reverseOrder()).toList();
+        }
+        for (Path path : paths) {
+            Files.delete(path);
+        }
     }
 
     /**
@@ -169,18 +178,28 @@ public final class DatasetStoreTest {
      * @return 子进程的 UTF-8 输出
      * @throws Exception 定位类文件、启动、读取或等待进程失败
      */
-    private static String cli(Path root, int status, String... args) throws Exception {
+    static String cli(Path root, int status, String... args) throws Exception {
         Path classes = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         ProcessBuilder command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", classes.toString(), Main.class.getName());
         command.command().addAll(List.of(args));
-        Process process = command.directory(root.toFile()).redirectErrorStream(true).start();
-        String output;
-        try (var stream = process.getInputStream()) {
-            output = new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+        // 输出重定向到临时目录里的文件，等待退出时不会因管道写满而阻塞。
+        Path outputFile = root.resolve("cli-output.txt");
+        Process process = command.directory(root.toFile()).redirectErrorStream(true)
+                .redirectOutput(outputFile.toFile()).start();
+        try {
+            check(process.waitFor(10, TimeUnit.SECONDS), "命令行子进程在 10 秒内未退出");
+            String output = Files.readString(outputFile);
+            check(process.exitValue() == status, "退出码应为 " + status + "，实际为 " + process.exitValue()
+                    + "，输出为 " + output);
+            return output;
+        } finally {
+            // 中断或超时也应收回子进程，避免测试退出后它继续写入临时目录。
+            if (process.isAlive()) {
+                process.destroyForcibly();
+                check(process.waitFor(10, TimeUnit.SECONDS), "未能终止超时的子进程");
+            }
         }
-        check(process.waitFor() == status, "退出码应为 " + status + "，输出为 " + output);
-        return output;
     }
 
     /**
@@ -189,7 +208,7 @@ public final class DatasetStoreTest {
      * @param scenario 用于定位失败的场景
      * @throws AssertionError 条件不成立
      */
-    private static void check(boolean condition, String scenario) {
+    static void check(boolean condition, String scenario) {
         if (!condition) {
             throw new AssertionError(scenario);
         }

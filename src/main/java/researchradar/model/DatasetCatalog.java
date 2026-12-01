@@ -22,7 +22,7 @@ public final class DatasetCatalog {
     /** 键用于判重，值保留首次记录；LinkedHashMap 的值按首次插入顺序遍历。 */
     private final Map<Identity, Dataset> datasets = new LinkedHashMap<>();
 
-    /** 创建空目录。字段初始化时，每个目录实例都会得到自己的列表。 */
+    /** 创建空目录。字段初始化时，每个目录实例都会得到独立的 LinkedHashMap，按首次插入顺序保存记录。 */
     public DatasetCatalog() {
     }
 

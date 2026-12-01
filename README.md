@@ -42,7 +42,7 @@ demo_dir=$(mktemp -d)
 | 再次保存 | 新增 0，重复 3，保存后总数 3 |
 | 列出已有历史 | 依次显示 DEMO-001、DEMO-002、DEMO-003 的详情，总数 3 |
 
-可以在 `$demo_dir/data/` 查看 UTF-8 历史文件。旁边的 `.lock` 用于协调本程序的写入者，保存过程中应保留。文件损坏或无法读写时，命令在标准错误上报告原因并以状态 1 退出。保存要求本地文件系统支持同目录原子替换。仓库忽略整个 `/data/` 和编译目录 `/out/`。
+可以在 `$demo_dir/data/` 查看 UTF-8 历史文件。旁边的 `.lock` 用于协调本程序的写入者，保存过程中应保留。文件损坏或无法读写时，命令在标准错误上报告原因并以状态 1 退出。保存目标须为普通本地历史文件或尚未创建的文件，保存会拒绝有效和悬空的符号链接。文件系统须支持同目录原子替换。仓库忽略整个 `/data/` 和编译目录 `/out/`。
 
 ## 编译并运行全部测试
 
@@ -55,9 +55,11 @@ java -cp out/main:out/test researchradar.model.DatasetCatalogTest
 java -cp out/main:out/test researchradar.filter.DatasetFilterTest
 java -cp out/main:out/test researchradar.MainTest
 java -cp out/main:out/test researchradar.store.DatasetStoreTest
+java -cp out/main:out/test researchradar.store.DatasetStoreLockTest
+java -cp out/main:out/test researchradar.store.DatasetStoreLinkTest
 ~~~
 
-五个纯 Java 测试入口使用显式断言，无需 `-ea`。存储测试自动创建并清理临时目录，包含跨进程保存、坏文件保护和真实编码失败。
+七个纯 Java 测试入口使用显式断言，无需 `-ea`。存储测试自动创建并清理临时目录，包含跨进程保存、坏文件保护、真实编码失败、同 JVM 竞争后的跨进程互斥和符号链接保护。
 
 ## 源码与学习材料
 
@@ -68,4 +70,4 @@ java -cp out/main:out/test researchradar.store.DatasetStoreTest
 | [DatasetStore.java](src/main/java/researchradar/store/DatasetStore.java) · [存储测试](src/test/java/researchradar/store/DatasetStoreTest.java) | 为什么在关闭 Writer 之后才替换文件？ |
 | [DatasetFilter.java](src/main/java/researchradar/filter/DatasetFilter.java) · [筛选测试](src/test/java/researchradar/filter/DatasetFilterTest.java) | 如何保护输入顺序和结果列表？ |
 | [学习笔记](docs/learning-notes.md) · [架构说明](docs/architecture.md) | 从首次发现、写盘到重新启动，各类分别承担什么职责？ |
-| [V0.0.4 开发审阅报告](docs/reports/V0.0.4.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md) | 验收范围、实测证据和复现命令在哪里？ |
+| [V0.0.4 开发审阅报告](docs/reports/V0.0.4.md) · [修复复审报告](docs/reports/V0.0.4-fix.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md) | 验收范围、实测证据和复现命令在哪里？ |

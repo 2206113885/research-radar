@@ -22,11 +22,18 @@ import java.time.format.DateTimeParseException;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.concurrent.Semaphore;
 import researchradar.model.Dataset;
 import researchradar.model.DatasetCatalog;
 
 /** 管理一个历史文件。存储对象封装路径、文件格式与替换过程，业务身份判断复用目录。 */
 public final class DatasetStore {
+    /**
+     * 一个 JVM 进程内的各线程共享这个静态信号量，创建多个 DatasetStore 也只会有一份许可。
+     * 其他 JVM 有各自的内存和许可，因此跨进程的竞争还需由同目录的文件锁协调。
+     */
+    private static final Semaphore SAVE_PERMIT = new Semaphore(1);
+
     /** 使用绝对路径，确保相邻的临时文件和锁文件始终与历史文件位于同一目录。 */
     private final Path file;
 
@@ -129,14 +136,35 @@ public final class DatasetStore {
     }
 
     /**
-     * 在同一把文件锁内加载历史、按顺序合并本批记录并保存，使两个写入者无法覆盖彼此的发现。
+     * 按进程内许可、文件锁的顺序保护整个读改写过程。锁只协调遵守此保存协议的写入者。
      * @param discoveries 按发现顺序排列的本批记录，列表及元素须非 null
      * @return 替换成功后的计数
-     * @throws IOException 历史损坏、另一个写入者持锁或任何文件操作失败
+     * @throws IOException 保存目标是符号链接、历史损坏、写入冲突或文件操作失败
      * @throws NullPointerException 列表或元素为空引用
      */
     public SaveResult mergeAndSave(List<Dataset> discoveries) throws IOException {
         Objects.requireNonNull(discoveries, "待合并的列表不能为空");
+        // tryAcquire 立即尝试把唯一的许可从 1 减到 0。竞争失败者不会打开锁文件通道：
+        // 部分系统关闭同一文件的任何通道，都可能连带释放本进程在其他通道上取得的锁。
+        if (!SAVE_PERMIT.tryAcquire()) {
+            throw new IOException("历史文件正在保存，请重试");
+        }
+        try {
+            return mergeWithFileLock(discoveries);
+        } finally {
+            // 只有获得许可的调用才进入 try。内层文件锁和通道先关闭，成功或异常都会在此归还一次许可。
+            SAVE_PERMIT.release();
+        }
+    }
+
+    /**
+     * 在当前调用独占 JVM 保存许可期间取得操作系统文件锁，再从磁盘合并并发布新快照。
+     * 若两个写入者先后基于同一份旧快照保存，后者会覆盖前者的新记录，这就是丢失更新。
+     * @param discoveries 已检查非空的本批输入
+     * @return 原子替换成功后的统计
+     * @throws IOException 加锁失败、目标是符号链接、读取或写入失败
+     */
+    private SaveResult mergeWithFileLock(List<Dataset> discoveries) throws IOException {
         Files.createDirectories(file.getParent());
         // 历史文件每次保存都会被替换，所以锁固定在另一文件上。通道关闭时锁释放，锁文件保留。
         Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
@@ -144,6 +172,11 @@ public final class DatasetStore {
              FileLock lock = channel.tryLock()) {
             if (lock == null) {
                 throw new IOException("历史文件正在保存，请重试");
+            }
+            // load 对有效链接会读到目标，move 却会替换链接目录项本身。保存前先检查最终路径，
+            // 同时识别有效和悬空链接；此检查假定外部程序不会在保存中途改换路径。
+            if (Files.isSymbolicLink(file)) {
+                throw new IOException("不能保存到符号链接形式的历史文件：" + file);
             }
             DatasetCatalog catalog = load();
             int added = 0;
@@ -155,7 +188,7 @@ public final class DatasetStore {
             write(catalog);
             return new SaveResult(added, discoveries.size() - added, catalog.size());
         } catch (OverlappingFileLockException busy) {
-            // 同一 JVM 已持锁时，tryLock 抛异常；另一进程持锁则返回 null。
+            // 同 JVM 内直接操作锁文件的其他代码仍可能触发重叠锁异常。
             throw new IOException("历史文件正在保存，请重试", busy);
         }
     }
