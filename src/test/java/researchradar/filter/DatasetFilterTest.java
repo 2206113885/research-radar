@@ -5,6 +5,7 @@ package researchradar.filter;
 
 import java.net.URI;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import researchradar.model.Dataset;
@@ -38,6 +39,19 @@ public final class DatasetFilterTest {
         check(new DatasetFilter("测试来源").filter(snapshot), List.of(), "来源不参与匹配");
         check(new DatasetFilter("构建").filter(List.of()), List.of(), "空输入列表");
 
+        // 一个可修改的输入含双字段命中和未命中两种记录，能暴露就地删除、重复追加或结果可写。
+        Dataset both = record("D", "构建", "构建耗时");
+        List<Dataset> mutable = new ArrayList<>(List.of(middle, both));
+        List<Dataset> result = new DatasetFilter("构建").filter(mutable);
+        check(result, List.of(both), "同条记录双字段命中");
+        check(mutable, List.of(middle, both), "可修改输入的成员和顺序");
+        try {
+            result.clear();
+            throw new AssertionError("筛选结果允许调用方修改");
+        } catch (UnsupportedOperationException expected) {
+            check(result, List.of(both), "拒绝清空后的筛选结果");
+        }
+
         // 土耳其语把大写 I 转为无点的 ı。用不同大小写分别检验文本和关键词两侧的转换。
         Locale original = Locale.getDefault();
         try {
@@ -56,7 +70,7 @@ public final class DatasetFilterTest {
         for (String invalid : new String[]{null, "", "　 \t\n"}) {
             expectInvalidKeyword(invalid);
         }
-        System.out.println("DatasetFilterTest 通过（双字段匹配、语言环境、顺序、空结果、非法关键词和目录保护）");
+        System.out.println("DatasetFilterTest 通过（双字段匹配、语言环境、顺序、空结果、非法关键词、输入保护和只读结果）");
     }
 
     /**

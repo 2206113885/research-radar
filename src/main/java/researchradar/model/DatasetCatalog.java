@@ -3,8 +3,9 @@
  */
 package researchradar.model;
 
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -12,21 +13,30 @@ import java.util.Objects;
  * 这种组合让 Dataset 专注于单条记录的字段，调用方通过目录的公开方法管理多条记录。
  */
 public final class DatasetCatalog {
-    /** 按添加顺序保存记录。字段用 List 表达所需操作，由可增长的 ArrayList 保存元素。 */
-    private final List<Dataset> datasets = new ArrayList<>();
+    /** 联合业务身份的两个分量按原文比较。record 自动生成逐字段比较和散列方法。
+     * @param source 来源名称
+     * @param id 来源内部标识
+     */
+    private record Identity(String source, String id) {}
+
+    /** 键用于判重，值保留首次记录；LinkedHashMap 的值按首次插入顺序遍历。 */
+    private final Map<Identity, Dataset> datasets = new LinkedHashMap<>();
 
     /** 创建空目录。字段初始化时，每个目录实例都会得到自己的列表。 */
     public DatasetCatalog() {
     }
 
     /**
-     * 将已有记录追加到末尾，已有元素的位置保持不变。
+     * 仅在业务身份首次出现时追加到末尾。
      * @param dataset 要加入目录的数据集
+     * @return 首次加入返回 true，来源和 ID 都已存在时返回 false
      * @throws NullPointerException 传入 null 时抛出，此次添加不会改变目录
      */
-    public void add(Dataset dataset) {
-        // Java 先求出方法参数的值，因此空值检查成功之后才会执行 add。
-        datasets.add(Objects.requireNonNull(dataset, "dataset 不能为空"));
+    public boolean add(Dataset dataset) {
+        Objects.requireNonNull(dataset, "dataset 不能为空");
+        // 目录只存非空对象，因此 putIfAbsent 返回 null 可以准确表示首次加入。
+        Identity identity = new Identity(dataset.getSource(), dataset.getId());
+        return datasets.putIfAbsent(identity, dataset) == null;
     }
 
     /**
@@ -34,12 +44,12 @@ public final class DatasetCatalog {
      * @return 不可修改的列表快照；后续添加不会改变这个返回值
      */
     public List<Dataset> getDatasets() {
-        // copyOf 将列表结构与内部可变列表隔开。元素共用引用是安全的，因为 Dataset 不可变。
-        return List.copyOf(datasets);
+        // copyOf 将列表结构与内部映射隔开。元素共用引用是安全的，因为 Dataset 不可变。
+        return List.copyOf(datasets.values());
     }
 
     /**
-     * 读取当前记录总数，直接以列表的元素个数为准。
+     * 读取当前记录总数，直接以映射的键值对数为准。
      * @return 已成功加入目录的记录数，空目录返回 0
      */
     public int size() {

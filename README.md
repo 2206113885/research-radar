@@ -1,10 +1,10 @@
 # Research Radar 科研雷达
 
-V0.0.3 支持从命令行按一个关键词查看数据集。目录包含代码审查评论、构建日志和缺陷报告三条模拟记录，全部来自本地源码。程序可以离线运行。
+V0.0.4 可以把三条离线模拟数据集保存到本机。再次启动时，目录按来源与 ID 识别已经发现的记录，并保留首次加入的内容。无参数演示和单关键词查询继续直接使用内置样例。
 
-## 编译与体验
+## 编译与运行
 
-需要 JDK 21。在项目根目录执行以下命令（macOS 或 Linux），先确认运行器和编译器版本，再编译四个产品类。
+需要 JDK 21。以下命令适用于 macOS 或 Linux，在项目根目录执行。
 
 ~~~sh
 java -version
@@ -12,44 +12,60 @@ javac -version
 mkdir -p out/main out/test
 javac --release 21 -encoding UTF-8 -d out/main \
   src/main/java/researchradar/model/*.java src/main/java/researchradar/filter/*.java \
-  src/main/java/researchradar/Main.java
+  src/main/java/researchradar/store/*.java src/main/java/researchradar/Main.java
 java -cp out/main researchradar.Main
 java -cp out/main researchradar.Main '  持续集成  '
 ~~~
 
-第一条运行命令按原顺序展示三条模拟记录的六项详情和总数。第二条命令去掉关键词两端空格，在 DEMO-002 的描述中找到“持续集成”，因此只展示“构建日志样本”，匹配数量为 1，目录总数为 3。
+无参数时按顺序显示三条模拟记录和六项详情。“持续集成”只命中 DEMO-002 的描述，匹配数为 1，目录总数为 3。关键词在标题和描述中按连续子串匹配，忽略英文大小写及关键词首尾空白。双字段同时命中仍只列一次。零命中会显示提示；空白参数或多个参数会显示用法。
 
-| 主类名后输入 | 会看到什么 |
+## 保存并重新打开
+
+默认文件是**进程工作目录**下的 `data/datasets.properties`。在项目根目录直接运行保存命令会建立自己的本地历史。下面的体验命令把工作目录切换到新建的临时目录，便于独立复现首次发现。
+
+~~~sh
+classes="$PWD/out/main"
+demo_dir=$(mktemp -d)
+(
+  cd "$demo_dir" || exit 1
+  java -cp "$classes" researchradar.Main --list-saved
+  java -cp "$classes" researchradar.Main --save-demo
+  java -cp "$classes" researchradar.Main --save-demo
+  java -cp "$classes" researchradar.Main --list-saved
+)
+~~~
+
+| 操作 | 预期结果 |
 | --- | --- |
-| `样本` | 三个标题都含有这两个字，按添加顺序展示三条 |
-| `海洋` | 显示“没有匹配的数据集。”、匹配数量 0 和总数 3 |
-| `'   '` 或 `代码 审查` | 只有用法说明，随后退出 |
+| 在新目录列出历史 | 总数 0，读取不会创建文件 |
+| 首次保存 | 新增 3，重复 0，保存后总数 3 |
+| 再次保存 | 新增 0，重复 3，保存后总数 3 |
+| 列出已有历史 | 依次显示 DEMO-001、DEMO-002、DEMO-003 的详情，总数 3 |
 
-筛选范围是标题和描述。中文按连续文字匹配，英文忽略大小写。三个样例的这两个字段都是中文，英文命中示例见筛选器测试。带内部空格的关键词要加引号，例如 `'code review'`，中间的空格也参与匹配。
+可以在 `$demo_dir/data/` 查看 UTF-8 历史文件。旁边的 `.lock` 用于协调本程序的写入者，保存过程中应保留。文件损坏或无法读写时，命令在标准错误上报告原因并以状态 1 退出。保存要求本地文件系统支持同目录原子替换。仓库忽略整个 `/data/` 和编译目录 `/out/`。
 
-## 编译并运行测试
+## 编译并运行全部测试
 
 ~~~sh
 javac --release 21 -encoding UTF-8 -cp out/main -d out/test \
   src/test/java/researchradar/model/*.java src/test/java/researchradar/filter/*.java \
-  src/test/java/researchradar/MainTest.java
+  src/test/java/researchradar/store/*.java src/test/java/researchradar/MainTest.java
 java -cp out/main:out/test researchradar.model.DatasetTest
 java -cp out/main:out/test researchradar.model.DatasetCatalogTest
 java -cp out/main:out/test researchradar.filter.DatasetFilterTest
 java -cp out/main:out/test researchradar.MainTest
+java -cp out/main:out/test researchradar.store.DatasetStoreTest
 ~~~
 
-四个入口分别检查记录字段、目录快照、关键词规则及完整控制台输出。成功时各打印一行“通过”，断言失败会抛出 `AssertionError`，无需添加 `-ea`。编译产物放在 Git 忽略的 `out/`。
+五个纯 Java 测试入口使用显式断言，无需 `-ea`。存储测试自动创建并清理临时目录，包含跨进程保存、坏文件保护和真实编码失败。
 
-## 从哪里读起
+## 源码与学习材料
 
-| 文件 | 阅读重点 |
+| 阅读位置 | 可跟踪的问题 |
 | --- | --- |
-| [Main.java](src/main/java/researchradar/Main.java) | 读取启动参数，建立目录，展示全部或命中记录 |
-| [Dataset.java](src/main/java/researchradar/model/Dataset.java) · [DatasetCatalog.java](src/main/java/researchradar/model/DatasetCatalog.java) | 单条不可变记录和保存添加顺序的内存目录 |
-| [DatasetFilter.java](src/main/java/researchradar/filter/DatasetFilter.java) · [DatasetFilterTest.java](src/test/java/researchradar/filter/DatasetFilterTest.java) | 跟踪一次匹配，观察大小写、顺序和输入保护测试 |
-| [学习笔记](docs/learning-notes.md) · [架构说明](docs/architecture.md) | 从命令行到结果列表的执行过程与职责划分 |
-| [V0.0.3 开发审阅报告](docs/reports/V0.0.3.md) | 完整产品与测试源码、复现命令、实测输出 |
-| [协作约定](AGENTS.md) · [版本记录](CHANGELOG.md) | 项目规范与逐版变更 |
-
-练习时可以在本地副本的 `Main.createDemoCatalog` 中给一条描述加上英文短语，然后重新编译产品并用大写关键词查询。入口测试逐行核对三条原始样例，修改样例也会改变它的预期输出。
+| [Main.java](src/main/java/researchradar/Main.java) | 哪两个参数会触发文件操作？ |
+| [Dataset.java](src/main/java/researchradar/model/Dataset.java) · [DatasetCatalog.java](src/main/java/researchradar/model/DatasetCatalog.java) | 怎样校验一条记录，又怎样判定两条记录指向同一业务对象？ |
+| [DatasetStore.java](src/main/java/researchradar/store/DatasetStore.java) · [存储测试](src/test/java/researchradar/store/DatasetStoreTest.java) | 为什么在关闭 Writer 之后才替换文件？ |
+| [DatasetFilter.java](src/main/java/researchradar/filter/DatasetFilter.java) · [筛选测试](src/test/java/researchradar/filter/DatasetFilterTest.java) | 如何保护输入顺序和结果列表？ |
+| [学习笔记](docs/learning-notes.md) · [架构说明](docs/architecture.md) | 从首次发现、写盘到重新启动，各类分别承担什么职责？ |
+| [V0.0.4 开发审阅报告](docs/reports/V0.0.4.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md) | 验收范围、实测证据和复现命令在哪里？ |

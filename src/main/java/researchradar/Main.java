@@ -1,14 +1,17 @@
 /*
- * 控制台模块：组装模拟数据，用 DatasetCatalog 管理记录，按参数调用 DatasetFilter 并输出。MainTest 检查入口和展示格式。
+ * 控制台模块：组装模拟数据，用 DatasetCatalog 管理记录，按参数调用 DatasetFilter 或 DatasetStore 并输出。MainTest 检查入口和展示格式。
  */
 package researchradar;
 
+import java.io.IOException;
 import java.net.URI;
+import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import researchradar.filter.DatasetFilter;
 import researchradar.model.Dataset;
 import researchradar.model.DatasetCatalog;
+import researchradar.store.DatasetStore;
 
 /**
  * Research Radar 的命令行入口。这里决定演示哪些数据、用什么标签展示；
@@ -20,20 +23,32 @@ public final class Main {
     }
 
     /**
-     * 按启动参数展示全部记录或筛选结果。无效输入只打印用法，随后返回。
+     * 按启动参数保存模拟记录、读取历史、展示全部记录或筛选结果。无效输入只打印用法，随后返回。
      * @param args Java 启动器传入的参数，每个数组元素对应主类名后的一个参数
      */
     public static void main(String[] args) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -cp out/main researchradar.Main [关键词]");
+            System.out.println("用法：java -cp out/main researchradar.Main [关键词 | --save-demo | --list-saved]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
+            return;
+        }
+
+        // 两个保留参数才触发文件操作。相对路径以启动进程时的工作目录为起点。
+        if (args.length == 1 && (args[0].equals("--save-demo") || args[0].equals("--list-saved"))) {
+            Path file = Path.of("data", "datasets.properties");
+            try {
+                runStoreCommand(args[0], new DatasetStore(file));
+            } catch (IOException failure) {
+                System.err.println("数据集存储失败（" + file + "）：" + failure.getMessage());
+                System.exit(1);
+            }
             return;
         }
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.0.3 | 模拟数据");
+        System.out.println("Research Radar V0.0.4 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -53,7 +68,32 @@ public final class Main {
     }
 
     /**
-     * 按演示顺序构建三条本地模拟记录，供两种运行方式共用。
+     * 从磁盘恢复历史，或把本轮发现的三条模拟记录合并到历史中。
+     * @param command 已识别的存储命令
+     * @param store 指向本地文件的存储对象
+     * @throws IOException 读写失败或历史格式错误，交给入口报告并退出
+     */
+    private static void runStoreCommand(String command, DatasetStore store) throws IOException {
+        if (command.equals("--save-demo")) {
+            // 只有保存成功才输出统计；新增和重复都是本次输入的计数。
+            DatasetStore.SaveResult result = store.mergeAndSave(createDemoCatalog().getDatasets());
+            System.out.println("模拟数据合并完成");
+            System.out.println("新增数量：" + result.added());
+            System.out.println("重复数量：" + result.duplicates());
+            System.out.println("保存后的总数：" + result.total());
+            return;
+        }
+
+        DatasetCatalog saved = store.load();
+        System.out.println("Research Radar V0.0.4 | 已保存的记录");
+        for (Dataset dataset : saved.getDatasets()) {
+            System.out.println(formatDataset(dataset));
+        }
+        System.out.println("数据集总数：" + saved.size());
+    }
+
+    /**
+     * 按演示顺序构建三条本地模拟记录，供展示、筛选和保存共用。
      * @return 本次运行独立使用的内存目录
      */
     private static DatasetCatalog createDemoCatalog() {

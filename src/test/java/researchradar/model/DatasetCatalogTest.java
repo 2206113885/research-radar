@@ -20,9 +20,10 @@ public final class DatasetCatalogTest {
      */
     public static void main(String[] args) {
         testAdditionOrderAndSize();
+        testBusinessIdentity();
         testRejectNull();
         testSnapshot();
-        System.out.println("DatasetCatalogTest 通过（空目录、添加、顺序、数量、拒绝 null、快照保护）");
+        System.out.println("DatasetCatalogTest 通过（空目录、添加、顺序、数量、联合身份、拒绝 null、快照保护）");
     }
 
     /**
@@ -38,6 +39,23 @@ public final class DatasetCatalogTest {
         checkContents(catalog, List.of(first));
         catalog.add(second);
         checkContents(catalog, List.of(first, second));
+    }
+
+    /**
+     * 同一业务身份可以出现在两个 Java 对象中。另构造一个容易与拼接键混淆的二元组，
+     * 检查重复判定、首次对象的保留以及两个键分量的边界。
+     * @throws AssertionError 返回的添加状态、原对象或插入顺序错误
+     */
+    private static void testBusinessIdentity() {
+        DatasetCatalog catalog = new DatasetCatalog();
+        Dataset first = new Dataset("b:c", "首次", "原描述", "a", LocalDate.of(2024, 1, 1), URI.create("urn:test:a"));
+        Dataset later = new Dataset("b:c", "再次发现", "新描述", "a", first.getPublicationDate(), first.getLink());
+        Dataset distinct = new Dataset("c", "另一记录", "另一描述", "a:b", first.getPublicationDate(), first.getLink());
+        // 两组字段用冒号简单拼接都会变成 a:b:c；结构化业务键可以分别识别它们。
+        if (!catalog.add(first) || catalog.add(later) || !catalog.add(distinct)) {
+            throw new AssertionError("目录未按来源和 ID 的组合判断首次发现");
+        }
+        checkContents(catalog, List.of(first, distinct));
     }
 
     /**
