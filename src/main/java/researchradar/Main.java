@@ -59,7 +59,7 @@ public final class Main {
             return DatabaseCommand.run(args[0], args[1], CANDIDATES, System.getenv(), System.out, System.err);
         }
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.2.2-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --scan-sources-db | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list | --db-upgrade | --db-list-runs | --db-run <run-id> | --db-recover-report <run-id>]");
+            System.out.println("用法：java -jar target/research-radar-0.3.0-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --scan-sources-db | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list | --db-upgrade | --db-list-runs | --db-run <run-id> | --db-recover-report <run-id>]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
@@ -129,7 +129,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.2.2 | 模拟数据");
+        System.out.println("Research Radar V0.3.0 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -187,7 +187,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.2.2 | 已保存的记录");
+        System.out.println("Research Radar V0.3.0 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

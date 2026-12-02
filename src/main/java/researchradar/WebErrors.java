@@ -1,0 +1,49 @@
+/* HTTP 错误边界：按错误类别映射状态码，只输出固定的公开诊断。 */
+package researchradar;
+
+import java.io.IOException;
+import java.sql.SQLException;
+import java.util.NoSuchElementException;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.ErrorResponse;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+
+/** 所有控制器共用一种错误 DTO，驱动连接串、SQL、内部路径和堆栈均不进入响应。 */
+@RestControllerAdvice
+final class WebErrors {
+    /** @param failure MVC 路由或业务读取抛出的异常 @return 对应的状态码与稳定错误结构 */
+    @ExceptionHandler(Exception.class)
+    ResponseEntity<WebDto.Error> handle(Exception failure) {
+        if (failure instanceof NumberFormatException)
+            return error(400, "INVALID_PARAMETER", "参数需要有效的非负十进制整数，每页容量为 1 至 100");
+        if (failure instanceof NoSuchElementException)
+            return error(404, "NOT_FOUND", "未找到指定资源");
+        if (failure instanceof SQLException sql) {
+            // JDBC 用 SQLSTATE 表达类别。格式前提与网络故障可分别处理，其他 SQL 缺陷走 500。
+            String state = sql.getSQLState();
+            if ("55000".equals(state) || "42P01".equals(state) || "42703".equals(state) || "3F000".equals(state))
+                return error(503, "SCHEMA_NOT_READY", "需要已显式初始化并导入历史的关系模型 2");
+            if (state == null || state.startsWith("08") || state.startsWith("28") || state.startsWith("53")
+                    || state.startsWith("57") || state.startsWith("58") || state.equals("3D000")
+                    || state.equals("42501") || state.equals("55P03"))
+                return error(503, "DATABASE_UNAVAILABLE", "数据库连接或读取服务不可用");
+            return internal();
+        }
+        if (failure instanceof IOException)
+            return error(503, "HISTORY_UNAVAILABLE", "数据库存档无法通过读取校验");
+        if (failure instanceof ErrorResponse mvc)
+            return error(mvc.getStatusCode().value(), "HTTP_" + mvc.getStatusCode().value(), "请求无法处理");
+        return internal();
+    }
+
+    /** @return 未预期错误，响应中只保留通用说明 */
+    private static ResponseEntity<WebDto.Error> internal() {
+        return error(500, "INTERNAL_ERROR", "服务内部错误");
+    }
+
+    /** @param status HTTP 状态码 @param code 机器代码 @param message 中文说明 @return 错误响应 */
+    private static ResponseEntity<WebDto.Error> error(int status, String code, String message) {
+        return ResponseEntity.status(status).body(new WebDto.Error(code, message));
+    }
+}

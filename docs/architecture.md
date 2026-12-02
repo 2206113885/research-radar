@@ -1,5 +1,19 @@
 # Research Radar 架构
 
+## V0.3.0 · 从一个 GET 到一次数据库快照
+
+`WebApplication` 在独立 JVM 中启动 Tomcat 和 Spring MVC。MVC 根据请求路径选择 `WebController` 方法。控制器把 HTTP 参数交给 `WebService`，服务校验页号、组织领域证据，请求 `WebRepository` 打开专用连接。每个请求从设置 JDBC readOnly 和 REPEATABLE READ 开始，在同一事务内检查导入状态并读取数据，随后关闭连接。分页总数与本页记录因此共享一个数据库快照。连续两个 HTTP 请求各有自己的事务，写者可以在其间追加新组或登记发布。[入口](../src/main/java/researchradar/WebApplication.java) · [查询仓库](../src/main/java/researchradar/WebRepository.java)
+
+| 查询 | 成本与选择依据 |
+| --- | --- |
+| 就绪 | 检查模型与导入状态，再用 LIMIT 0 核验读取所需的表和列。内容的全面校验由严格详情读取承担 |
+| 候选页 | 先按主键截取本页组号，只为这些组取首来源首快照的题名与 DOI，按秒和纳秒成对取得时间极值。sourceCount 计算不同渠道和原始 ID 的组合 |
+| 候选详情 | 复用严格全库重组，检查七类位置、来源声明及时间和快照引用。选出与该组来源或组键相关的多键冲突 |
+| 运行页与详情 | 列表仅投影标识和发布标记，详情再按主键读取该事件。文件的核验与发布继续使用 CLI |
+| JSON 边界 | `WebDto` 定义 HTTP 层字段。已有存档中的快照、身份、声明及事件转换为普通 JSON 值交给 Jackson 3。Jackson 2 私有映射器继续负责历史 v2 严格编解码 |
+
+Web 包的 Bean 仅包含读取链路及框架组件。仓库沿用原有回环连接参数和 schema 校验。数据库启动、升级、导入、扫描和简报恢复均需从相应 CLI 入口执行。[分页 SQL](../src/main/resources/researchradar/db/candidate-page.sql) · [DTO](../src/main/java/researchradar/WebDto.java) · [错误映射](../src/main/java/researchradar/WebErrors.java)
+
 ## V0.2.2 · 一次数据库提交与一次文件发布
 
 `SourcesScanCommand` 在网络阶段收齐两个来源的证据。随后 `HistoryRepository.save` 接收同一批次、时钟、ScanRun 与 ScanWindow。PostgresHistoryStore 将连接交给 HistoryDatabase，使用 READ COMMITTED 和状态行锁串行比较。取得观察时刻后，HistoryRows 写增量，RunLedger 把本次计数、变化组、分页证据和原始 Markdown 插入 scan_run。回读同时核对事件 JSON 树、原文、初始发布状态及完整候选历史。异常使同一事务内的写入全部回滚。[事务](../src/main/java/researchradar/HistoryDatabase.java) · [事件及发布](../src/main/java/researchradar/RunLedger.java)

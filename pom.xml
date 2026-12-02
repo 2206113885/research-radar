@@ -7,7 +7,7 @@
     <!-- 三段坐标分别标识项目所属组织、构件名称和本轮发布版本。默认打包类型是 jar。 -->
     <groupId>io.github.2206113885</groupId>
     <artifactId>research-radar</artifactId>
-    <version>0.2.2</version>
+    <version>0.3.0</version>
 
     <properties>
         <!-- release 同时约束可用语法、JDK API 和生成的字节码。源码与测试资源统一为 UTF-8。 -->
@@ -15,10 +15,40 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <jackson.version>2.21.9</jackson.version>
-        <junit.version>6.0.3</junit.version>
+        <spring-boot.version>4.2.0</spring-boot.version>
     </properties>
 
+    <!-- 先锁定历史文件使用的 Jackson 2 系列，再由 Boot BOM 协调 Web、Tomcat 和测试组件。 -->
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <dependency>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-dependencies</artifactId>
+                <version>${spring-boot.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
     <dependencies>
+        <!-- MVC starter 引入嵌入式 Tomcat 与 HTTP 消息转换器。 -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-webmvc</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-test</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- databind 提供树模型，Maven 根据其 POM 一并解析 core 和 annotations。 -->
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
@@ -35,7 +65,6 @@
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
-            <version>${junit.version}</version>
             <scope>test</scope>
         </dependency>
     </dependencies>
@@ -97,7 +126,19 @@
                             <shadedClassifierName>all</shadedClassifierName>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
                             <!-- all 包通过类路径启动。多个依赖各自的模块描述符不适用于合并后的 JAR。 -->
+                            <artifactSet><includes>
+                                <include>com.fasterxml.jackson.core:*</include>
+                                <include>org.postgresql:postgresql</include>
+                                <include>org.checkerframework:checker-qual</include>
+                            </includes></artifactSet>
                             <filters>
+                                <filter>
+                                    <artifact>io.github.2206113885:research-radar</artifact>
+                                    <excludes>
+                                        <exclude>researchradar/Web*.class</exclude>
+                                        <exclude>application.properties</exclude>
+                                    </excludes>
+                                </filter>
                                 <filter>
                                     <artifact>*:*</artifact>
                                     <excludes>
@@ -120,6 +161,19 @@
                         </configuration>
                     </execution>
                 </executions>
+            </plugin>
+            <!-- repackage 读取普通 jar 并附加 web 分类器，不修改 all 包的 Main-Class。 -->
+            <plugin>
+                <groupId>org.springframework.boot</groupId>
+                <artifactId>spring-boot-maven-plugin</artifactId>
+                <version>${spring-boot.version}</version>
+                <executions><execution>
+                    <goals><goal>repackage</goal></goals>
+                    <configuration>
+                        <classifier>web</classifier>
+                        <mainClass>researchradar.WebApplication</mainClass>
+                    </configuration>
+                </execution></executions>
             </plugin>
         </plugins>
     </build>

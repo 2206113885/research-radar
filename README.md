@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描可以继续写入 JSON，也可以显式选择已导入历史的本机 PostgreSQL。两条命令共用采集与比较规则，运行记录和中文简报保存在启动目录。[V0.2.2 开发与验收报告](docs/reports/V0.2.2.md)
+Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描可以继续写入 JSON，也可以显式选择已导入历史的本机 PostgreSQL。两条命令共用采集与比较规则，运行记录和中文简报保存在启动目录。V0.3.0 提供本机只读 API，可查询同一库中的候选和已提交运行。[本轮开发与验收报告](docs/reports/V0.3.0.md)
 
 ## 第一次运行
 
@@ -11,11 +11,40 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.2.2-all.jar --scan-sources
-java -jar target/research-radar-0.2.2-all.jar --list-candidates
+java -jar target/research-radar-0.3.0-all.jar --scan-sources
+java -jar target/research-radar-0.3.0-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
+
+## 用浏览器或 curl 查阅已有数据库
+
+先完成构建，在已设置项目数据库环境变量的终端启动服务。连接参数为 `RADAR_DB_NAME`、`RADAR_DB_USER`、可选的 `RADAR_DB_PASSWORD`、`RADAR_DB_PORT`（默认 5432）及 `RADAR_DB_SCHEMA`（默认 research_radar）。就绪条件为已显式初始化、已导入的关系模型 2，有效空历史也可就绪。初次准备见下节。密码只通过本机进程环境提供。
+
+~~~sh
+java -jar target/research-radar-0.3.0-web.jar
+~~~
+
+默认监听 `127.0.0.1:8080`。保持终端打开，从另一个终端查询，完成后按 Ctrl-C 结束服务。端口占用时可在命令末尾加 `--server.port=8081`。服务供本机使用，无用户认证。
+
+~~~sh
+curl -i http://127.0.0.1:8080/api/v1/health
+curl -s 'http://127.0.0.1:8080/api/v1/candidates?page=0&size=20'
+curl -s http://127.0.0.1:8080/api/v1/candidates/0
+curl -s http://127.0.0.1:8080/api/v1/runs
+~~~
+
+| GET 路径（前缀 `/api/v1`） | 成功响应 |
+| --- | --- |
+| `/health` | `status=UP`、`database=READY`，已核对连接、格式、导入标记及表列读取权限 |
+| `/candidates` | `page,size,total,items`。按组号递增，每项有 `id,doi,title,sourceCount,firstSeen,lastSeen` |
+| `/candidates/{id}` | `id,identity,sources,conflicts`，来源中有平台身份、全部快照和观察时期 |
+| `/runs` | 同一分页结构。按 Run ID 原文升序，每项为 `runId,published` |
+| `/runs/{runId}` | `runId,published,event`，含提交时保存的窗口、词表、来源证据、计数与变化成员 |
+
+列表使用零基页号，默认每页 20 条，容量可取 1–100。越过末页返回 200 和空数组。两表都在 PostgreSQL 内排序分页。候选详情的 `id` 是该数据库内稳定的追加位置，DOI 原文可从摘要复制，规范化键可从详情读取。详情会读取并校验完整历史，成本随库增长。运行的 `published` 表示数据库上次登记的简报发布确认。
+
+错误响应含 `code` 与中文 `message`。非法页号、容量或候选编号返回 400，缺失资源返回 404，连接失败、未导入、版本不兼容或存档不可读返回 503，其他内部错误返回 500。[字段规则、响应样本与复现命令](docs/reports/V0.3.0.md)
 
 ## 在本机迁移一份历史
 
@@ -51,7 +80,7 @@ export RADAR_TEST_DB_NAME=radar_v020_it
 
 ~~~sh
 ./mvnw clean package
-jar="$PWD/target/research-radar-0.2.2-all.jar"
+jar="$PWD/target/research-radar-0.3.0-all.jar"
 export RADAR_DB_SCHEMA=research_radar_example
 rr_copy=$(mktemp -d)
 mkdir "$rr_copy/data"
@@ -136,7 +165,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.2.2-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.3.0-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -228,7 +257,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.2.2-all.jar"
+jar_path="$PWD/target/research-radar-0.3.0-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -249,9 +278,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.2.2.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.2.2-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.3.0.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.3.0-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 默认构建通过 291 项回归，PostgreSQL profile 另通过 42 项真实数据库集成测试。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.2.2 验收结果](docs/reports/V0.2.2.md)
+JDK 21 默认构建通过 304 项回归（含原 291 项），PostgreSQL profile 另通过 45 项真实数据库集成测试（含原 42 项）。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.3.0 验收结果](docs/reports/V0.3.0.md)
 
 ## 代码与教学材料
 

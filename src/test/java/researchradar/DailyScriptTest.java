@@ -24,7 +24,7 @@ class DailyScriptTest {
         Path project = Files.createDirectory(directory.resolve("project with spaces")).toRealPath();
         Path script = Files.createDirectory(project.resolve("scripts")).resolve("run-daily.sh");
         Files.copy(Path.of("scripts/run-daily.sh"), script);
-        Path jar = Files.createDirectories(project.resolve("target")).resolve("research-radar-0.2.2-all.jar");
+        Path jar = Files.createDirectories(project.resolve("target")).resolve("research-radar-0.3.0-all.jar");
         Files.createFile(jar);
         Path jdk = Files.createDirectory(directory.resolve("fake jdk"));
         Path java = Files.createDirectories(jdk.resolve("bin")).resolve("java");

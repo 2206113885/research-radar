@@ -36,7 +36,7 @@ final class HistoryDatabase {
     /** @param name 随 JAR 分发的固定 SQL 资源
      * @return 按 UTF-8 读取的完整语句，包括中文注释
      * @throws IOException 缺失或不能读取资源 */
-    private static String sql(String name) throws IOException {
+    static String sql(String name) throws IOException {
         try (var input = HistoryDatabase.class.getResourceAsStream("/researchradar/db/" + name)) {
             if (input == null) throw new IOException("缺少数据库资源 " + name);
             return new String(input.readAllBytes(), StandardCharsets.UTF_8);
@@ -165,9 +165,15 @@ final class HistoryDatabase {
         String query = "SELECT imported FROM migration_state WHERE singleton AND format_version=2";
         try (var statement = connection.prepareStatement(lock ? query + " FOR UPDATE" : query);
              var rows = statement.executeQuery()) {
-            if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配，需要关系模型 2；版本 1 请先执行 --db-upgrade");
+            if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配，需要关系模型 2；版本 1 请先执行 --db-upgrade", "55000");
             return rows.getBoolean(1);
         }
+    }
+
+    /** Web 查询在只读事务中复用格式检查，并要求历史已显式导入。
+     * @throws SQLException 未初始化、版本不符或尚未完成导入 */
+    void requireImported() throws SQLException {
+        if (!state(false)) throw new SQLException("项目尚未显式导入历史", "55000");
     }
 
     /** @param input 从旧 JSON 严格读出的完整历史

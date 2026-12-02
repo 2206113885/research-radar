@@ -1,5 +1,17 @@
 # Research Radar 学习笔记
 
+## V0.3.0 · 浏览器怎样读到一次历史观察？
+
+在浏览器中打开 `http://127.0.0.1:8080/api/v1/candidates?size=1`。浏览器作为 HTTP 客户端发出 GET，表示读取资源。此前 ZenodoClient 扮演的也是客户端。现在 Research Radar 还可作为服务端，由嵌入在 Web JAR 内的 Tomcat 监听端口，让同一个 Java 进程持续接收许多请求。用 `curl -i` 可以同时看到状态码、Content-Type 和 JSON 正文。
+
+**Spring 与 Spring Boot。** Spring Framework 提供管理对象的容器和处理 HTTP 的 Spring MVC。Spring Boot 负责启动、加载配置并按依赖自动装配常用组件。Maven 的 starter 引入 MVC、Tomcat 和消息转换所需的库，BOM 协调版本。项目保留自己的 Maven Wrapper 与编译、测试和 CLI 打包插件，用 Boot 的 repackage 插件另外生成可单独执行的 Web JAR。[构建声明](../pom.xml)
+
+**控制反转与构造器注入。** 跟随 `WebApplication.repository()` 看一个 Bean 的来历。该方法构造仓库，Spring 容器负责保管这个对象并把它传给 WebService 的构造器，再把服务传给 WebController。创建与连接对象的控制权交给容器，这就是 IoC。依赖以参数形式传入，就是依赖注入。常规测试用独立仓库模拟配置缺失，同一控制器仍然经过实际 HTTP 处理流程。[启动配置](../src/main/java/researchradar/WebApplication.java) · [启动测试](../src/test/java/researchradar/WebApplicationTest.java)
+
+**跟着请求读代码。** MVC 的 `@GetMapping` 将 HTTP 方法和路径关联到 Java 方法。Controller 识别参数，Service 决定哪些证据属于这个组，Repository 执行 JDBC。REST API 用资源地址表达候选、运行及它们的集合。读者用同一个 GET 读取不同资源，从 200、400、404、503、500 分辨成功、输入错误、缺失、依赖不可用和内部错误。JSON 消息转换器把 DTO 的字段写入 HTTP 响应。[路由](../src/main/java/researchradar/WebController.java) · [服务](../src/main/java/researchradar/WebService.java)
+
+**DTO 与领域对象。** 领域对象 CandidateHistory.Evidence 必须保证每个时期引用的快照存在。HTTP 摘要只需展示原 DOI、标题、观测时间等字段。用 record 定义两个不同的值类型，可独立修改页面需要的字段和内部校验。若要练习增加摘要字段，先修改 WebDto.Candidate，再修改 candidate-page.sql 的投影与 JDBC 映射，最后在 WebJarIT 中按接口读到的新值写断言。对比详情中的首次和最近时刻，可以核对 SQL 是否同时保留秒与纳秒。[领域对象](../src/main/java/researchradar/CandidateHistory.java) · [最终制品验证](../src/test/java/researchradar/WebJarIT.java)
+
 ## V0.2.2 · 第一天的“新增”怎样在第二天恢复？
 
 第一天收录一份数据集，数据库已经记录“新增 1”，写简报却因 reports 路径被普通文件占用而失败。第二天扫描再次看到它，此时结果应为“历史重复 1”。如果拿第二天的历史重新比较第一天的数据，第一天的发现就无法准确通知读者。运行事件把第一天的标识、比较结果和当时渲染的原文保存在一起。用第一天的 Run ID 恢复，就能读到当时的“新增 1”。
