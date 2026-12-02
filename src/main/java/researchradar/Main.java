@@ -1,5 +1,5 @@
 /*
- * 控制台模块：分派本地命令、Zenodo 原文查询与扫描，以及 DataCite 只读预览。
+ * 控制台模块：分派本地命令、Zenodo 原文查询与扫描，以及 DataCite 和双源只读预览。
  */
 package researchradar;
 
@@ -35,33 +35,39 @@ public final class Main {
      * @param args Java 启动器传入的参数，每个数组元素对应主类名后的一个参数
      */
     public static void main(String[] args) {
-        int code = run(args, new DataCiteClient(), Clock.systemUTC());
+        int code = run(args, new ZenodoClient(), new DataCiteClient(), Clock.systemUTC());
         if (code != 0) {
             System.exit(code);
         }
     }
 
-    /** 分派命令并返回状态。DataCite 客户端构造时只保存配置，离线测试可替换为本机端点。
+    /** 分派命令并返回状态。两个客户端在构造时只保存配置，离线测试可替换为本机端点。
      * @param args 真实启动参数
-     * @param dataCite 仅在选择 DataCite 预览时调用的客户端
+     * @param zenodo Zenodo 生产客户端或回环端点
+     * @param dataCite DataCite 生产客户端或回环端点
      * @param clock 正式入口使用系统 UTC 时钟，固定响应测试可以沿用同一组历史边界
      * @return 成功或打印用法为 0，联网、配置或存储失败为 1 */
-    static int run(String[] args, DataCiteClient dataCite, Clock clock) {
+    static int run(String[] args, ZenodoClient zenodo, DataCiteClient dataCite, Clock clock) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.4-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite]");
+            System.out.println("用法：java -jar target/research-radar-0.1.5-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
 
         // 原文命令只打印已通过状态检查的响应，扫描命令另有自己的解析与保存流程。
         if (args.length == 1 && args[0].equals("--fetch-zenodo")) {
-            return runZenodoCommand(new ZenodoClient(), System.out, System.err);
+            return runZenodoCommand(zenodo, System.out, System.err);
         }
 
         if (args.length == 1 && args[0].equals("--scan-zenodo")) {
-            var scan = new ZenodoScanCommand(new ZenodoClient(), new DatasetStore(HISTORY_FILE), KEYWORD_FILE);
+            var scan = new ZenodoScanCommand(zenodo, new DatasetStore(HISTORY_FILE), KEYWORD_FILE);
             return scan.run(new ScanWindow(clock.instant()), System.out, System.err);
+        }
+
+        if (args.length == 1 && args[0].equals("--preview-sources")) {
+            var preview = new SourcePreviewCommand(new ZenodoSource(zenodo), new DataCiteSource(dataCite), KEYWORD_FILE);
+            return preview.run(new ScanWindow(clock.instant()), System.out, System.err);
         }
 
         if (args.length == 1 && args[0].equals("--scan-datacite")) {
@@ -83,7 +89,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.4 | 模拟数据");
+        System.out.println("Research Radar V0.1.5 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -141,7 +147,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.4 | 已保存的记录");
+        System.out.println("Research Radar V0.1.5 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

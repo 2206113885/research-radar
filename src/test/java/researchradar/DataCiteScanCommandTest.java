@@ -36,7 +36,7 @@ class DataCiteScanCommandTest {
      * @param args 本机端点与要分派的实际 CLI 参数 */
     public static void main(String[] args) {
         var client = new DataCiteClient(URI.create(args[0]), Duration.ofSeconds(4));
-        System.exit(Main.run(new String[]{args[1]}, client, Clock.fixed(WINDOW.end(), ZoneOffset.UTC)));
+        System.exit(Main.run(new String[]{args[1]}, new ZenodoClient(), client, Clock.fixed(WINDOW.end(), ZoneOffset.UTC)));
     }
 
     /** 成功和失败的用例都释放回环端口。 */

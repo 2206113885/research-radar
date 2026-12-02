@@ -81,6 +81,40 @@ final class ZenodoDatasetParser {
      * @throws IOException JSON 不完整、整体结构或分页字段错误、服务端超出请求的页大小
      */
     ParsedPage parse(String body, ScanWindow window) throws IOException {
+        Envelope page = readPage(body);
+        JsonNode hits = page.hits();
+        List<Dataset> datasets = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        List<String> unidentified = new ArrayList<>();
+        for (int i = 0; i < hits.size(); i++) {
+            JsonNode hit = hits.get(i);
+            String id = recordId(hit.path("id"));
+            if (id == null) {
+                unidentified.add(hit.toString());
+            } else {
+                ids.add(id);
+            }
+            try {
+                datasets.add(toDataset(hit, id, window));
+            } catch (IllegalArgumentException invalidRecord) {
+                // 记录级错误只影响当前元素。序号从 1 开始，即使 ID 缺失也能定位回原文。
+                skipped.add("第 " + (i + 1) + " 条：" + invalidRecord.getMessage());
+            }
+        }
+        return new ParsedPage(datasets, skipped, new PageMembers(ids, unidentified), page.total(), page.nextPage());
+    }
+
+    /** 两个 Zenodo 入口共享结构校验；分页保存还需要具体的下一页页号。
+     * @param hits 原始记录数组
+     * @param total 平台报告的计数证据
+     * @param nextPage 若有链接，从链接核验得到的页号 */
+    record Envelope(JsonNode hits, Total total, OptionalInt nextPage) {}
+
+    /** @param body 整页原文
+     * @return 已校验的数组与分页元数据
+     * @throws IOException 畸形 JSON、无效计数或无效分页信号 */
+    Envelope readPage(String body) throws IOException {
         JsonNode root;
         try {
             root = mapper.readTree(body);
@@ -101,26 +135,7 @@ final class ZenodoDatasetParser {
             throw new IOException("hits.total 小于当前页的记录数");
         }
         OptionalInt nextPage = readNextPage(root.path("links"));
-        List<Dataset> datasets = new ArrayList<>();
-        List<String> skipped = new ArrayList<>();
-        List<String> ids = new ArrayList<>();
-        List<String> unidentified = new ArrayList<>();
-        for (int i = 0; i < hits.size(); i++) {
-            JsonNode hit = hits.get(i);
-            String id = recordId(hit.path("id"));
-            if (id == null) {
-                unidentified.add(hit.toString());
-            } else {
-                ids.add(id);
-            }
-            try {
-                datasets.add(toDataset(hit, id, window));
-            } catch (IllegalArgumentException invalidRecord) {
-                // 记录级错误只影响当前元素。序号从 1 开始，即使 ID 缺失也能定位回原文。
-                skipped.add("第 " + (i + 1) + " 条：" + invalidRecord.getMessage());
-            }
-        }
-        return new ParsedPage(datasets, skipped, new PageMembers(ids, unidentified), total, nextPage);
+        return new Envelope(hits, total, nextPage);
     }
 
     /**
@@ -205,6 +220,26 @@ final class ZenodoDatasetParser {
      * @throws IllegalArgumentException 元素类型、字段或创建时间不符合本次扫描要求
      */
     private static Dataset toDataset(JsonNode hit, String id, ScanWindow window) {
+        checkedCreated(hit, id, window);
+        String date = text(hit, "/metadata/publication_date");
+        LocalDate publicationDate;
+        try {
+            // LocalDate 只表达完整日历日期。缺日、日期时间或不存在的闰日都无法无损映射。
+            publicationDate = LocalDate.parse(date);
+        } catch (DateTimeParseException invalid) {
+            throw new IllegalArgumentException("/metadata/publication_date 需要有效的 ISO 完整日期", invalid);
+        }
+        return new Dataset(id, text(hit, "/metadata/title"), readDescription(hit),
+                "Zenodo", publicationDate, pageLink(text(hit, "/links/self_html")));
+    }
+
+    /** 核对类型、平台 ID 和创建时间；两个入口共享相同的纳入窗口。
+     * @param hit 当前元素
+     * @param id 已读取的原始 ID
+     * @param window 请求闭区间
+     * @return 已核验的 UTC 创建时刻
+     * @throws IllegalArgumentException 记录不满足共同要求 */
+    static Instant checkedCreated(JsonNode hit, String id, ScanWindow window) {
         if (!hit.isObject()) {
             throw new IllegalArgumentException("记录必须是 JSON 对象");
         }
@@ -227,16 +262,7 @@ final class ZenodoDatasetParser {
             throw new IllegalArgumentException("/created 位于本次 UTC 窗口之外");
         }
 
-        String date = text(hit, "/metadata/publication_date");
-        LocalDate publicationDate;
-        try {
-            // LocalDate 只表达完整日历日期。缺日、日期时间或不存在的闰日都无法无损映射。
-            publicationDate = LocalDate.parse(date);
-        } catch (DateTimeParseException invalid) {
-            throw new IllegalArgumentException("/metadata/publication_date 需要有效的 ISO 完整日期", invalid);
-        }
-        return new Dataset(id, text(hit, "/metadata/title"), readDescription(hit),
-                "Zenodo", publicationDate, pageLink(text(hit, "/links/self_html")));
+        return timestamp;
     }
 
     /**
@@ -262,7 +288,7 @@ final class ZenodoDatasetParser {
      * @param node 顶层 id 节点
      * @return 用于来源与 ID 联合身份的原文，缺失或类型不受支持时返回 null
      */
-    private static String recordId(JsonNode node) {
+    static String recordId(JsonNode node) {
         if (node.isIntegralNumber() && node.bigIntegerValue().signum() > 0) {
             return node.asText();
         }
@@ -279,7 +305,7 @@ final class ZenodoDatasetParser {
      * @return 字段原文
      * @throws IllegalArgumentException 缺失、null、空白或字段并非字符串
      */
-    private static String text(JsonNode hit, String pointer) {
+    static String text(JsonNode hit, String pointer) {
         JsonNode value = hit.at(pointer);
         if (!value.isTextual() || value.textValue().isBlank()) {
             throw new IllegalArgumentException(pointer + " 需要非空字符串");
@@ -293,7 +319,7 @@ final class ZenodoDatasetParser {
      * @return 带主机名的绝对 HTTP 或 HTTPS 地址
      * @throws IllegalArgumentException 链接格式、协议或主机无效
      */
-    private static URI pageLink(String value) {
+    static URI pageLink(String value) {
         URI link;
         try {
             link = URI.create(value);

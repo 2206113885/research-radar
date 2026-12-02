@@ -44,6 +44,31 @@ final class DataCiteResponseParser {
      * @return 本页有效项、跳过清单和平台计数
      * @throws IOException 整页 JSON、资源集合或分页信息无效 */
     Page parse(String body, ScanWindow window) throws IOException {
+        MetadataPage page = readPage(body);
+        JsonNode data = page.rows();
+        List<DataCiteRecord> records = new ArrayList<>();
+        List<String> skipped = new ArrayList<>();
+        for (int i = 0; i < data.size(); i++) {
+            try {
+                DataCiteRecord record = toRecord(data.get(i), window);
+                // 独立预览沿用 V0.1.4 对后备年份的校验；统一候选可显示未识别原文。
+                var date = record.publication();
+                if (date != null && date.field().equals("publicationYear") && !date.value().matches("[0-9]{4}")) {
+                    throw new IllegalArgumentException("publicationYear 需要四位年份");
+                }
+                records.add(record);
+            } catch (IllegalArgumentException invalid) {
+                skipped.add("第 " + (i + 1) + " 条：" + invalid.getMessage());
+            }
+        }
+        return new Page(page.total(), page.hasNext(), records, skipped);
+    }
+
+    /** 校验整页的共同前提，供两个 DataCite 入口使用。
+     * @param body 首页原文
+     * @return 带页级证据的原始数组
+     * @throws IOException JSON 或首页结构错误 */
+    MetadataPage readPage(String body) throws IOException {
         JsonNode root;
         try {
             root = mapper.readTree(body);
@@ -68,16 +93,7 @@ final class DataCiteResponseParser {
             throw new IOException("DataCite 首页条数与页容量、meta.total 或 links.next 不符");
         }
 
-        List<DataCiteRecord> records = new ArrayList<>();
-        List<String> skipped = new ArrayList<>();
-        for (int i = 0; i < data.size(); i++) {
-            try {
-                records.add(toRecord(data.get(i), window));
-            } catch (IllegalArgumentException invalid) {
-                skipped.add("第 " + (i + 1) + " 条：" + invalid.getMessage());
-            }
-        }
-        return new Page(total.longValue(), hasNext, records, skipped);
+        return new MetadataPage(data, total.longValue(), true, hasNext);
     }
 
     /** 只读取官方列表响应的链接信号，无需解析、请求或保存下一页地址。
@@ -106,7 +122,7 @@ final class DataCiteResponseParser {
      * @param window 已发给平台的闭区间
      * @return 独立于六字段历史模型的一条预览
      * @throws IllegalArgumentException 资源身份、字段类型、标题或创建时间无效 */
-    private static DataCiteRecord toRecord(JsonNode item, ScanWindow window) {
+    static DataCiteRecord toRecord(JsonNode item, ScanWindow window) {
         if (!"dois".equals(item.path("type").textValue()) || !item.path("attributes").isObject()) {
             throw new IllegalArgumentException("需要 type=dois 和 attributes 对象");
         }
@@ -114,15 +130,15 @@ final class DataCiteResponseParser {
         if (!"Dataset".equals(attributes.at("/types/resourceTypeGeneral").textValue())) {
             throw new IllegalArgumentException("attributes.types.resourceTypeGeneral 需要 Dataset");
         }
-        String id = text(item.path("id"), "id");
-        String doi = text(attributes.path("doi"), "attributes.doi");
+        String id = CandidateFields.readText(item.path("id"), "id");
+        String doi = CandidateFields.readText(attributes.path("doi"), "attributes.doi");
         // 在 /dois 中顶层 id 本身就是 DOI。双份身份同时存在时须相符，保留原始拼写。
-        if (!id.matches("10\\.[0-9]+(?:\\.[0-9]+)*/\\S+") || (!doi.isEmpty() && !id.equalsIgnoreCase(doi))) {
+        if (!DoiIdentity.isName(id) || (!doi.isEmpty() && !DoiIdentity.same(id, doi))) {
             throw new IllegalArgumentException("id 需要 DOI，且须与已给出的 attributes.doi 一致");
         }
         Instant created;
         try {
-            created = OffsetDateTime.parse(text(attributes.path("created"), "attributes.created")).toInstant();
+            created = OffsetDateTime.parse(CandidateFields.readText(attributes.path("created"), "attributes.created")).toInstant();
         } catch (DateTimeParseException invalid) {
             throw new IllegalArgumentException("attributes.created 需要带时区偏移的 ISO 时间", invalid);
         }
@@ -134,9 +150,9 @@ final class DataCiteResponseParser {
             throw new IllegalArgumentException("attributes.titles 至少需要一个非空标题");
         }
         List<String> descriptions = texts(attributes, "descriptions", "description");
-        String repository = text(item.at("/relationships/client/data/id"), "relationships.client.data.id");
+        String repository = CandidateFields.readText(item.at("/relationships/client/data/id"), "relationships.client.data.id");
         return new DataCiteRecord(doi.isEmpty() ? id : doi, titles, descriptions, publication(attributes),
-                created, repository, landingPage(text(attributes.path("url"), "attributes.url")));
+                created, repository, landingPage(CandidateFields.readText(attributes.path("url"), "attributes.url")));
     }
 
     /** 按响应顺序读取嵌套数组中的每段非空白文字，分别保留多语言标题和多种描述。
@@ -147,7 +163,7 @@ final class DataCiteResponseParser {
     private static List<String> texts(JsonNode attributes, String array, String field) {
         List<String> values = new ArrayList<>();
         for (JsonNode entry : arrayEntries(attributes, array)) {
-            String value = text(entry.path(field), array + "[]." + field);
+            String value = CandidateFields.readText(entry.path(field), array + "[]." + field);
             if (!value.isEmpty()) {
                 values.add(value);
             }
@@ -161,23 +177,20 @@ final class DataCiteResponseParser {
     private static DataCiteRecord.Publication publication(JsonNode attributes) {
         for (JsonNode date : arrayEntries(attributes, "dates")) {
             if ("Issued".equals(date.path("dateType").textValue())) {
-                String value = text(date.path("date"), "dates[Issued].date");
+                String value = CandidateFields.readText(date.path("date"), "dates[Issued].date");
                 if (!value.isEmpty()) {
                     return new DataCiteRecord.Publication("dates[Issued]", value);
                 }
             }
         }
-        String published = text(attributes.path("published"), "attributes.published");
+        String published = CandidateFields.readText(attributes.path("published"), "attributes.published");
         if (!published.isEmpty()) {
             return new DataCiteRecord.Publication("published", published);
         }
         JsonNode year = attributes.path("publicationYear");
-        String value = year.isIntegralNumber() ? year.asText() : text(year, "attributes.publicationYear");
+        String value = year.isIntegralNumber() ? year.asText() : CandidateFields.readText(year, "attributes.publicationYear");
         if (value.isEmpty()) {
             return null;
-        }
-        if (!value.matches("[0-9]{4}")) {
-            throw new IllegalArgumentException("publicationYear 需要四位年份");
         }
         return new DataCiteRecord.Publication("publicationYear", value);
     }
@@ -201,21 +214,6 @@ final class DataCiteResponseParser {
             }
         }
         return value;
-    }
-
-    /** 读一个文本属性，空白、null 和缺键统一为空串，实质内容保留原文。
-     * @param value 已定位到的字段节点，也可能是缺失节点
-     * @param field 出错时显示的字段路径
-     * @return 可为空的原文
-     * @throws IllegalArgumentException 已提供的值并非文本 */
-    private static String text(JsonNode value, String field) {
-        if (value.isMissingNode() || value.isNull()) {
-            return "";
-        }
-        if (!value.isTextual()) {
-            throw new IllegalArgumentException(field + " 需要字符串");
-        }
-        return value.textValue().isBlank() ? "" : value.textValue();
     }
 
     /** 页面地址只取 attributes.url，缺失时由报告显示。预览不会访问这个地址。

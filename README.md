@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 用一份科研词表查询最近 168 小时内创建的记录。V0.1.4 新增 `--scan-datacite`，可从 DOI 元数据索引只读预览最多 25 条数据集候选。已有的 `--scan-zenodo` 从数据仓储分页采集，将本地命中的新记录保存到历史。
+Research Radar 用一份科研词表查询最近 168 小时内创建的数据集记录。V0.1.5 的 `--preview-sources` 分别从 Zenodo 仓储与 DataCite DOI 索引读取首页，列出命中原因和相同 DOI 的记录对。需要保存新发现时，仍可单独运行 Zenodo 分页扫描。
 
 ## 第一次运行
 
@@ -11,7 +11,7 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.4-all.jar --scan-datacite
+java -jar target/research-radar-0.1.5-all.jar --preview-sources
 ~~~
 
 上面的命令匿名获取元数据并将结果打印到终端。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -31,9 +31,9 @@ developer-LLM interaction
 
 从源码运行时，可先执行 `mkdir -p config`，再用 `cp -n src/main/resources/researchradar/keywords.txt config/keywords.txt` 复制一份起始词表。个人词表已加入 Git 忽略规则。每次扫描都会打印实际采用的来源和完整词表。[默认词表](src/main/resources/researchradar/keywords.txt)
 
-## 七种命令
+## 八种命令
 
-以下参数接在 `java -jar target/research-radar-0.1.4-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.5-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -44,8 +44,15 @@ developer-LLM interaction
 | `--fetch-zenodo` | 固定用 `"software engineering"` 请求一页五条，打印 HTTP 状态与原始正文 |
 | `--scan-zenodo` | 读取本次词表，在同一窗口串行翻页，统一筛选、保存并报告每条新发现的命中词 |
 | `--scan-datacite` | 在 DOI 索引中请求 Dataset 首页，显示每条有效候选、原始出版值、仓储账户、页面链接及本地命中词 |
+| `--preview-sources` | 使用同一词表与 UTC 窗口，分别读取两张首页、按相同规则匹配、报告 DOI 配对 |
 
 单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
+
+## 怎样读双源预览
+
+先看每个来源的查询状态和下一页信号，再看“首页实收 = 有效 + 跳过”。关键词命中数和缺 DOI 数均以该来源的有效记录为分母。一个来源失败时，错误流说明平台及原因，另一个来源仍可提供本页结果，进程退出码为 1。两个来源都成功时，末尾按记录自身 DOI 逐对显示来源、平台 ID 和原始拼写。
+
+例如，同一数据集可在 Zenodo 和 DataCite 各出现一次，两边的创建时间分别代表仓储记录创建和 DOI 记录进入索引。相同概念下的两个版本可各有 DOI，题名也可能完全相同。本次真实预览各取得 25 条有效候选，Zenodo 命中 15 条，DataCite 命中 20 条，两页有 5 对记录 DOI 相同。这些数字的观察范围仅限这两页。[实测窗口、配对与复现](docs/reports/V0.1.5.md)
 
 ## 怎样读 DataCite 预览
 
@@ -89,7 +96,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.4-all.jar"
+jar_path="$PWD/target/research-radar-0.1.5-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -110,9 +117,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.4.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.4-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.1.5.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.5-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-本版在 JDK 21 上通过 179 项测试，包括上一版的 124 项和新增的 55 项。DataCite 测试使用一份 1,815 字节的合成响应、随机回环端口和临时目录，覆盖日期精度、多值文本、请求预算、超时与历史字节。依赖已缓存时可用 `./mvnw -o test` 复跑。
+JDK 21 完整构建通过 210 项测试，其中 179 项来自原回归集，31 项覆盖统一接口、字段映射、身份边界、故障和只读约束。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 

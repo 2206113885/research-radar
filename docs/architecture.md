@@ -1,4 +1,26 @@
-# V0.1.4 架构
+# V0.1.5 架构
+
+## 双源预览的调用路径
+
+~~~mermaid
+flowchart TD
+    M[Main 建立一次 ScanWindow] --> P[SourcePreviewCommand 加载一次 KeywordConfig]
+    P --> I[DatasetSource.fetchFirstPage]
+    I --> Z[ZenodoSource + ZenodoClient]
+    I --> D[DataCiteSource + DataCiteClient]
+    Z --> ZP[ZenodoDatasetParser 校验页、类型、ID 与窗口]
+    D --> DP[DataCiteResponseParser 校验页并读取平台 DTO]
+    ZP --> C[SourcePage 包含 DatasetCandidate 与逐条诊断]
+    DP --> C
+    C --> F[DatasetFilter 逐段匹配]
+    F --> R[按来源输出并比较两个成功页的自身 DOI]
+~~~
+
+`Main` 负责组合对象。适配器知道客户端、平台字段和创建事件，命令只依赖 `DatasetSource`。接口的 `channel()` 提供类型化的渠道名及创建事件，失败时也可报告来源。`fetchFirstPage` 的返回类型固定为 `SourcePage`，业务代码可以直接读取每个 `DatasetCandidate`。平台数组在包内的 `MetadataPage` 完成映射后就不再向外传递。[接口](../src/main/java/researchradar/DatasetSource.java) · [适配器与统一报告](../src/main/java/researchradar/SourcePreviewCommand.java)
+
+`ZenodoDatasetParser.readPage` 同时服务于旧分页保存与新首页预览。保存路径仍检查完整出版日、页面、分页页号和重放身份，新预览直接读取丰富元数据。`DataCiteResponseParser` 提供页级校验和已有 DOI 预览 DTO，适配器从同一个元素补读顶层 ID、版本标签及关系。两个旧命令继续使用自己的输出契约。新命令的构造参数只有两个来源和词表路径。[Zenodo 适配器](../src/main/java/researchradar/ZenodoSource.java) · [DataCite 适配器](../src/main/java/researchradar/DataCiteSource.java)
+
+`DatasetCandidate` 用 `List.copyOf` 固定标题、描述和关系；页面 URI 与 UTC 时刻本身不可变。`SourcePage` 分开保存精确总数或下界、下一页信号、有序候选和跳过原因。逐条转换的输入要么产生一个候选，要么产生一个带原序号的诊断，因此实收数可以从两者长度计算。整页或网络故障以 `IOException` 交还给命令。完整字段表、日期分类和来源对照见本轮报告。[统一模型](../src/main/java/researchradar/DatasetCandidate.java) · [字段映射](reports/V0.1.5.md)
 
 ## DataCite 只读预览
 
@@ -23,13 +45,13 @@ flowchart LR
 | DataCite 输入 | 映射与校验 |
 | --- | --- |
 | `data[].type` 和 `attributes.types.resourceTypeGeneral` | 前者取 `dois`，后者逐条核对为 `Dataset` |
-| `id`、`attributes.doi` | 顶层 ID 应有 DOI 的前缀和后缀。双份 DOI 忽略大小写核对，报告保留 `attributes.doi` 的拼写。该属性缺失时使用资源 ID |
+| `id`、`attributes.doi` | 顶层 ID 应有 DOI 的前缀和后缀。双份 DOI 仅折叠 ASCII A–Z 核对，报告保留 `attributes.doi` 的拼写。该属性缺失时使用资源 ID |
 | `attributes.titles[].title`、`attributes.descriptions[].description` | 每段非空白文本单独保留，标题至少一项。描述缺失对应空列表，错误的数组或元素类型产生逐条诊断 |
 | `attributes.created` | 解析带时区偏移的时间并核对闭区间。`registered` 记录另一项操作，`published` 和 `publicationYear` 表达出版信息 |
 | `attributes.dates[]`、`published`、`publicationYear` | 取首个非空 `dateType=Issued` 的 `date`，然后依次尝试后两项。报告标明所用字段名，三处均缺失时显示“未提供” |
 | `relationships.client.data.id`、`attributes.url` | 前者是仓储账户，后者是仓储填写的 HTTP(S) 页面。两项都可以缺失。仓储线索优先采信账户，缺账户时只检查页面主机是否为 `zenodo.org` 或 `www.zenodo.org` |
 
-两套解析结果都有有效项和逐条诊断。Zenodo 的计数还可能只提供下界，DataCite 本版要求 `meta.total` 为非负整数。Zenodo 的有效项可以进入六字段存储，DataCite 的多值文本和可变精度日期由预览模型承载。开发报告给出了未来只读首页接口的签名、类型参数与适用范围。[字段对照与接口建议](reports/V0.1.4.md)
+两套解析结果都有有效项和逐条诊断。Zenodo 的计数还可能只提供下界，DataCite 本版要求 `meta.total` 为非负整数。Zenodo 的有效项可以进入六字段存储，DataCite 的多值文本和可变精度日期由预览模型承载。V0.1.4 报告记录了引入统一模型前的接口草案。[字段对照与接口建议](reports/V0.1.4.md)
 
 ## Zenodo 扫描的执行顺序
 

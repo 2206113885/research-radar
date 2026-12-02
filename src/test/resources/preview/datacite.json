@@ -1,0 +1,23 @@
+{
+  "data": [
+    {"id": "10.99999/version.a", "type": "dois",
+     "attributes": {"doi": "10.99999/VERSION.A", "types": {"resourceTypeGeneral": "Dataset"},
+       "titles": [{"title": "另一题名"}, {"title": "Code Review"}],
+       "descriptions": [{"description": "第一段"}, {"description": "第二段"}],
+       "created": "2026-12-01T12:00:00Z", "dates": [{"dateType": "Issued", "date": "2020-03"}],
+       "version": "v2", "relatedIdentifiers": [
+         {"relatedIdentifierType": "DOI", "relationType": "IsVersionOf", "relatedIdentifier": "10.99999/family"},
+         {"relatedIdentifierType": "DOI", "relationType": "IsPreviousVersionOf", "relatedIdentifier": "10.99999/next"},
+         {"relatedIdentifierType": "URL", "relationType": "HasVersion", "relatedIdentifier": "https://example.org/a"},
+         {"relatedIdentifierType": "DOI", "relationType": "Cites", "relatedIdentifier": "10.99999/paper"}]},
+     "relationships": {"client": {"data": {"id": "cern.zenodo"}}}},
+    {"id": "10.99999/family", "type": "dois", "attributes": {"types": {"resourceTypeGeneral": "Dataset"},
+       "titles": [{"title": "相同题名"}], "publicationYear": 2021, "created": "2026-12-01T12:15:00Z",
+       "relatedIdentifiers": [{"relatedIdentifierType": "DOI", "relationType": "HasVersion", "relatedIdentifier": "10.99999/version.a"}]}},
+    {"id": "10.99999/neighbour", "type": "dois", "attributes": {"types": {"resourceTypeGeneral": "Dataset"},
+       "titles": [{"title": "code"}, {"title": "review"}], "created": "2026-11-25T00:00:00.123Z"}},
+    {"id": "10.99999/Ä", "type": "dois", "attributes": {"types": {"resourceTypeGeneral": "Dataset"}, "doi": "10.99999/ä"}}
+  ],
+  "meta": {"total": 9, "page": 1},
+  "links": {"next": "?page%5Bnumber%5D=2"}
+}

@@ -1,5 +1,19 @@
 # Research Radar 学习笔记
 
+## V0.1.5 · 从两种 JSON 到同一段 Java 循环
+
+在 `Main` 中找到 `--preview-sources`。入口创建两个对象，一个内含 `ZenodoClient`，另一个内含 `DataCiteClient`。命令把循环变量声明为 `DatasetSource`，然后写一次 `source.fetchFirstPage(keywords, window)`。Java 编译器根据接口检查参数和返回类型，运行时根据当前对象选择实际方法。这就是这个命令用到的多态。[入口](../src/main/java/researchradar/Main.java) · [循环](../src/main/java/researchradar/SourcePreviewCommand.java)
+
+**适配器做了哪一步翻译？** 打开两个固定首页，沿第一个元素读进去。Zenodo 的 `id` 是 `001`，DataCite 的 `id` 是 `10.99999/version.a`。这两个值进入统一模型的 `recordId`，各自的 DOI 拼写进入 `doi`。DataCite 的 `relationships.client.data.id` 给出 `cern.zenodo`，所以它的发现渠道是 DataCite，负责登记的仓储账户是 Zenodo 的账户。平台 DTO（数据传输对象）贴近某个 API 的表达方式，领域模型则回答读者关心的“在哪里发现、是什么资源、哪一版本”。适配器负责建立两者之间的映射。[Zenodo 样本](../src/test/resources/preview/zenodo.json) · [DataCite 样本](../src/test/resources/preview/datacite.json)
+
+**组合与继承。** `ZenodoSource` 持有一个客户端，调用它发 HTTP，再解释返回的 JSON。这种“对象持有协作者”的关系叫组合。类继承意味着子类承接父类的类型和实现。这里的共同点是“能交付首页”，Java 接口足以表达这种能力，客户端仍各自负责查询参数。测试可以给适配器传入指向本机端口的客户端，调用方无需改代码。[两个实现](../src/main/java/researchradar/ZenodoSource.java) · [回环验证](../src/test/java/researchradar/SourcePreviewTest.java)
+
+**为什么同题名仍有两条？** 合成 Zenodo 首页中的 `001` 和 `002` 题名相同，也共享 `conceptdoi`。两条记录的自身 DOI 分别指向版本 A 与 B。DataCite 首页里的概念 DOI 还用 `HasVersion` 指向版本 A。试着画三行，每行一个 DOI，再画一条带方向的关系线。报告只在两个来源出现同一个自身 DOI 时输出一对，因此这一组输入只得到一对，同时保留其他候选。[版本关系例子](https://support.datacite.org/docs/connecting-versions-with-related-identifiers)
+
+**怎样安全地修改现有系统？** 从 V0.1.4 回归集开始，把两个入口确实共用的整页校验提取成方法，保留旧命令的测试。再给新接口写能区分两种行为的样本，例如用不存在的闰日检查预览仍能展示原文及“无法可靠解释”。Java 的 record 固定字段引用，`List.copyOf` 还会隔离传入的可变列表。模型测试清空输入集合、尝试修改返回列表，分别检查这两层保护。[模型与日期测试](../src/test/java/researchradar/DatasetCandidateTest.java)
+
+可以先预测把样本的第二个标题改成 `Code`、第三个改成 `Review` 会怎样影响命中。编辑临时副本或开发分支的样本后，运行 `./mvnw -Dtest=SourcePreviewTest test` 观察哪个计数断言变化。调整某个平台字段时从相应 Source 入手，调整两个来源共同的匹配规则时从 `DatasetFilter` 入手。发布前再运行 `./mvnw clean package`，用 all JAR 检查实际命令。[实测及命令](reports/V0.1.5.md)
+
 ## V0.1.4 · 同一个数据集为什么会出现在两个 API 中
 
 ### 从一个 DOI 找到两个来源

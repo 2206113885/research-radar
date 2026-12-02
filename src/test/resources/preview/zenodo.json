@@ -1,0 +1,22 @@
+{
+  "hits": {
+    "total": {"value": 8, "relation": "gte"},
+    "hits": [
+      {"id": "001", "doi": "10.99999/Version.A", "conceptdoi": "10.99999/family",
+       "created": "2026-12-02T00:00:00.123Z",
+       "metadata": {"title": "相同题名", "additional_titles": [{"title": "CODE REVIEW 实验"}],
+         "resource_type": {"type": "dataset"}, "publication_date": "2020/2022-03",
+         "version": "release-2", "relations": {"version": [{"index": 1}]},
+         "related_identifiers": [{"scheme": "doi", "relation": "isNewVersionOf", "identifier": "10.99999/previous"}]}},
+      {"id": "002", "doi": "10.99999/version.b", "conceptdoi": "10.99999/family",
+       "created": "2026-11-29T09:00:00Z", "links": {"self_html": "https://zenodo.example/records/002"},
+       "metadata": {"title": "相同题名", "resource_type": {"type": "dataset"},
+         "description": "第一段", "additional_descriptions": [{"description": "Code review 第二段"}],
+         "publication_date": "2021-02-29"}},
+      {"id": 3, "created": "2026-11-25T08:00:00.123+08:00",
+       "metadata": {"title": "相同题名", "resource_type": {"type": "dataset"}}},
+      {"id": 4, "metadata": {"resource_type": {"type": "software"}}}
+    ]
+  },
+  "links": {"next": "?page=2"}
+}
