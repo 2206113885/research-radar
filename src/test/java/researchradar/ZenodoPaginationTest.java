@@ -45,6 +45,7 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
      * @throws IOException 构造响应或读取历史失败 */
     @Test
     void collectsThreePagesInOneWindowAndReportsExactlyWhatReachedDisk() throws IOException {
+        writeKeywords("software engineering\ncode review\n");
         // 即便链接提供别的主机名、路径及业务参数，唯一可采信的提示仍是下一页号。
         String other = "http://localhost:" + server.getAddress().getPort() + "/unused?size=1&type=other&page=2";
         servePage(1, numberedPage(300, 25, 53, other));
@@ -65,7 +66,7 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
         assertEquals(3, requests.size());
         for (int i = 0; i < requests.size(); i++) {
             assertEquals("/api/records", requests.get(i).getPath());
-            assertEquals("q=\"software engineering\" AND created:[2026-11-25T00:00:00.123Z TO "
+            assertEquals("q=(\"software engineering\" OR \"code review\") AND created:[2026-11-25T00:00:00.123Z TO "
                     + "2026-12-02T00:00:00.123Z]&type=dataset&size=25&sort=mostrecent&page=" + (i + 1),
                     requests.get(i).getQuery());
         }
@@ -74,9 +75,42 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
                 .mapToObj(Integer::toString).toList();
         assertEquals(expected, disk.stream().map(Dataset::getId).toList());
         assertEquals(expected.stream().map(id -> "ID：" + id).toList(), detailIds(result));
-        // 不仅核对 ID。整个详情区逐字比对从磁盘恢复的六字段及次序。
-        String details = String.join(System.lineSeparator(), disk.stream().map(Main::formatDataset).toList());
+        // 从磁盘恢复六字段，再逐条补上样例已知的唯一命中词，核对整段详情和顺序。
+        String details = String.join(System.lineSeparator(), disk.stream()
+                .map(dataset -> Main.formatDataset(dataset) + System.lineSeparator() + "命中关键词：software engineering")
+                .toList());
         assertTrue(result.out().endsWith("本次新发现：" + System.lineSeparator() + details + System.lineSeparator()));
+    }
+
+    /** 服务端在第一页到来时改写磁盘词表。核对本轮两个请求、筛选和报告都使用启动快照，
+     * 再次启动才采用后来保存的词表。
+     * @throws IOException 准备临时配置和两个固定响应失败 */
+    @Test
+    void changingTheFileDuringPaginationOnlyAffectsTheNextScan() throws IOException {
+        writeKeywords("coding agent\nGitHub Actions");
+        var firstPage = numberedPage(1, 1, 2, "?page=2");
+        ((ObjectNode) firstPage.at("/hits/hits/0/metadata")).put("title", "coding agent traces");
+        var secondPage = numberedPage(2, 1, 2, null);
+        ((ObjectNode) secondPage.at("/hits/hits/0/metadata")).put("description", "Logs from GITHUB ACTIONS");
+        pages.put(1, exchange -> {
+            writeKeywords("replacement");
+            ZenodoClientTest.reply(exchange, 200, firstPage.toString());
+        });
+        servePage(2, secondPage);
+
+        Run original = scan();
+        assertReport(original, "启用关键词（2 个）：coding agent、GitHub Actions", "筛选命中数：2", "新增数量：2",
+                "  coding agent：1", "  GitHub Actions：1", "命中关键词：coding agent", "命中关键词：GitHub Actions");
+        String query = "q=(\"coding agent\" OR \"GitHub Actions\") AND created:[2026-11-25T00:00:00.123Z TO "
+                + "2026-12-02T00:00:00.123Z]&type=dataset&size=25&sort=mostrecent&page=";
+        assertEquals(List.of(query + 1, query + 2), requests.stream().map(URI::getQuery).toList());
+
+        requests.clear();
+        servePage(1, numberedPage(3, 1, 1, null));
+        assertReport(scan(), "启用关键词（1 个）：replacement", "  replacement：0", "筛选命中数：0",
+                "本次没有新发现。", "保存后的历史总数：2");
+        assertEquals(1, requests.size());
+        assertTrue(requests.getFirst().getQuery().startsWith("q=(\"replacement\") AND created:["));
     }
 
     /** 先建立旧历史，再让第二页重现第一页的末条。两类重复都计数，首次内容和顺序保留。
@@ -117,10 +151,10 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
         assertReport(result, "平台报告的候选总数：" + total, "实际请求页数：10", "实际获取记录数：250",
                 "是否达到页数上限：是", "新增数量：250");
         if (total == 251) {
-            assertReport(result, "分页结束原因：有限覆盖，已用完页数预算，平台仍指示有候选",
+            assertReport(result, "分页状态：有限覆盖（请求预算截断）", "分页结束原因：有限覆盖，已用完页数预算，平台仍指示有候选",
                     "是否存在尚未获取的候选记录：是（平台仍有后续信号）", "平台候选覆盖比例：250/251（99.6%）");
         } else {
-            assertReport(result, "分页结束原因：已达到平台报告总数且无下一页链接",
+            assertReport(result, "分页状态：完整分页（按返回信号自然结束）", "分页结束原因：已达到平台报告总数且无下一页链接",
                     "是否存在尚未获取的候选记录：否（按本次平台响应）");
         }
         assertEquals(IntStream.rangeClosed(1, 10).boxed().toList(),

@@ -12,6 +12,8 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.StringJoiner;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -21,15 +23,15 @@ import java.util.concurrent.TimeoutException;
  * 无需处理连接或后台任务，也无需创建本地 Dataset。客户端不持有历史目录的引用。
  */
 public final class ZenodoClient {
-    /** 平台搜索和 DatasetFilter 共用的短语。引号只在组装平台查询时加入。 */
-    static final String KEYWORD = "software engineering";
+    /** 原文演示使用固定短语，扫描使用启动时读取的词表。 */
+    private static final String RAW_KEYWORD = "software engineering";
     /** 原文命令沿用最初的五条样本，扫描使用 Zenodo Records 允许的匿名页容量。 */
     private static final int RAW_PAGE_SIZE = 5;
     /** 扫描请求与解析器共用的单页上限。 */
     static final int SCAN_PAGE_SIZE = 25;
     /** 让服务端能识别程序版本，并通过公开项目地址找到维护者。 */
     private static final String USER_AGENT =
-            "ResearchRadar/0.1.1 (+https://github.com/2206113885/research-radar)";
+            "ResearchRadar/0.1.2 (+https://github.com/2206113885/research-radar)";
     /** Records 列表地址，测试可传入本机随机端口。 */
     private final URI endpoint;
     /** 从发出请求到收齐正文的等待上限，两个命令共用。 */
@@ -56,18 +58,39 @@ public final class ZenodoClient {
      * @throws IOException 服务端返回非 2xx、连接失败、等待超时或调用线程被中断时抛出
      */
     public HttpResponse<String> fetch() throws IOException {
-        return fetchPage("\"" + KEYWORD + "\"", RAW_PAGE_SIZE, "");
+        return fetchPage(quotePhrase(RAW_KEYWORD), RAW_PAGE_SIZE, "");
     }
 
     /**
-     * 在已配置的端点上重建指定页的查询。服务端提供的链接不会成为请求地址。
+     * 把每个关键词放入独立的短语，再把整组 OR 条件与同一个创建时间范围相交。
+     * @param keywords 配置中至少一个有效关键词的有序快照
      * @param window 本次扫描固定的 UTC 闭区间
+     * @return 一次组成、逐页复用的查询表达式，此时仍是普通文本
+     */
+    static String recentQuery(List<String> keywords, ZenodoScanWindow window) {
+        var alternatives = new StringJoiner(" OR ", "(", ")");
+        for (String keyword : keywords) {
+            alternatives.add(quotePhrase(keyword));
+        }
+        return alternatives + " AND created:[" + window.start() + " TO " + window.end() + "]";
+    }
+
+    /** 在查询语言的双引号内部，反斜杠引入转义，双引号结束短语。先处理原反斜杠，
+     * 再处理原引号，括号、冒号、星号和 OR 等文字便留在同一个短语内。
+     * @param phrase 一个关键词的原文
+     * @return 带外层双引号和必要转义的查询短语 */
+    private static String quotePhrase(String phrase) {
+        return "\"" + phrase.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
+    }
+
+    /**
+     * 在已配置的端点上重建指定页的请求。服务端提供的链接只通过解析器贡献下一页号。
+     * @param query 本次扫描固定的完整查询，由 recentQuery 构造
      * @param page 从 1 开始的本地页号，由扫描循环递增
      * @return 已检查状态的整页原始响应
      * @throws IOException HTTP 状态或传输失败
      */
-    HttpResponse<String> fetchRecent(ZenodoScanWindow window, int page) throws IOException {
-        String query = "\"" + KEYWORD + "\" AND created:[" + window.start() + " TO " + window.end() + "]";
+    HttpResponse<String> fetchRecent(String query, int page) throws IOException {
         return fetchPage(query, SCAN_PAGE_SIZE, "&sort=mostrecent&page=" + page);
     }
 

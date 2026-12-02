@@ -7,7 +7,7 @@
     <!-- 三段坐标分别标识项目所属组织、构件名称和本轮发布版本。默认打包类型是 jar。 -->
     <groupId>io.github.2206113885</groupId>
     <artifactId>research-radar</artifactId>
-    <version>0.1.1</version>
+    <version>0.1.2</version>
 
     <properties>
         <!-- release 同时约束可用语法、JDK API 和生成的字节码。源码与测试资源统一为 UTF-8。 -->

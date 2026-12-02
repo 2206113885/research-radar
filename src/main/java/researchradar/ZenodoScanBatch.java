@@ -60,18 +60,21 @@ final class ZenodoScanBatch {
     private ZenodoScanBatch() {}
 
     /**
-     * 复用同一窗口和解析器，按本地页号串行 GET。任意异常整批抛出，并标明失败页号。
+     * 复用同一查询、窗口和解析器，按本地页号串行 GET。任意页异常整批抛出，并标明失败页号。
      * @param client 绑定了可信 Records 端点的客户端
      * @param window 入口只读取一次时钟后构造的闭区间
+     * @param keywords 启动时读出的词表快照，翻页期间无需访问配置文件
      * @return 已到末页或明确标为有限覆盖的批次
      * @throws IOException 任一页的传输、HTTP 状态、文档结构或分页信号有错
      */
-    static ZenodoScanBatch collect(ZenodoClient client, ZenodoScanWindow window) throws IOException {
+    static ZenodoScanBatch collect(ZenodoClient client, ZenodoScanWindow window, List<String> keywords)
+            throws IOException {
         var batch = new ZenodoScanBatch();
         var parser = new ZenodoDatasetParser();
+        String query = ZenodoClient.recentQuery(keywords, window);
         for (int number = 1; number <= MAX_PAGES && batch.end == End.CONTINUE; number++) {
             try {
-                var response = client.fetchRecent(window, number);
+                var response = client.fetchRecent(query, number);
                 var page = parser.parse(response.body(), window);
                 batch.accept(number, response.statusCode(), page);
             } catch (IOException failure) {
@@ -173,6 +176,8 @@ final class ZenodoScanBatch {
         out.println("可辨认的不同候选 ID 数：" + candidateIds.size());
         out.println("是否达到页数上限：" + (pageSummaries.size() == MAX_PAGES ? "是" : "否"));
         out.println("是否存在尚未获取的候选记录：" + remaining(exact));
+        boolean limited = end == End.LIMIT_MORE || end == End.LIMIT_UNKNOWN;
+        out.println("分页状态：" + (limited ? "有限覆盖（请求预算截断）" : "完整分页（按返回信号自然结束）"));
         out.println("分页结束原因：" + end.description);
         out.println("平台候选覆盖比例：" + coverage(exact));
         out.println("覆盖比例基于逐页观测，索引可能变化。领域数据集召回率需要独立的相关数据集全集。");

@@ -7,6 +7,7 @@ package researchradar;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
@@ -17,6 +18,7 @@ import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import researchradar.model.Dataset;
 import researchradar.store.DatasetStore;
@@ -42,13 +44,14 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
      * @throws IOException 读取保存的历史失败 */
     @Test
     void firstScanRequestsOnePageAndSavesOnlyLocalMatches() throws IOException {
+        writeKeywords("software engineering\n");
         Run first = scan();
         assertEquals(0, first.code(), first.err());
         assertEquals("", first.err());
         assertEquals(1, requests.size(), "末页按平台总数和缺省的下一页链接确认，只应请求一次");
         URI uri = requests.getFirst();
         assertEquals("/api/records", uri.getPath());
-        assertEquals("q=\"software engineering\" AND created:[2026-11-25T00:00:00.123Z TO 2026-12-02T00:00:00.123Z]"
+        assertEquals("q=(\"software engineering\") AND created:[2026-11-25T00:00:00.123Z TO 2026-12-02T00:00:00.123Z]"
                 + "&type=dataset&size=25&sort=mostrecent&page=1", uri.getQuery());
         List<String> lines = first.out().lines().toList();
         assertTrue(lines.containsAll(List.of("第 1 页：HTTP 200，5 条",
@@ -61,6 +64,102 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         assertEquals(List.of("101", "002"), saved.stream().map(Dataset::getId).toList());
         assertEquals("<p>中文 &amp; 转义</p>\n路径 C:\\data", saved.getFirst().getDescription());
         assertTrue(first.out().contains("数据集链接：https://zenodo.example/records/002"));
+    }
+
+    /** 从回环端点收到的原始参数入手，只解码一次，核对引号、尾随反斜杠、结构符和 UTF-8 文本。
+     * @throws IOException 临时词表写入失败 */
+    @Test
+    void sendsSpecialCharactersInsideQuotedPhrasesAndEncodesQOnce() throws IOException {
+        writeKeywords("C++ & 代码 #1 (v2): \"审查\" \\path/100%?\nx\") OR *:* OR (\"y\\\n");
+        Run run = scan();
+        assertEquals(0, run.code(), run.err());
+        assertEquals(1, requests.size());
+        URI uri = requests.getFirst();
+        assertNull(uri.getRawFragment());
+        // 先按原始 & 拆开再解码；若关键词中的 & 被当成参数分隔符，参数数量会变化。
+        String[] parameters = uri.getRawQuery().split("&");
+        assertEquals(5, parameters.length);
+        assertEquals(List.of("type=dataset", "size=25", "sort=mostrecent", "page=1"),
+                List.of(parameters[1], parameters[2], parameters[3], parameters[4]));
+        assertTrue(parameters[0].contains("%2B%2B%20%26%20%E4%BB%A3%E7%A0%81%20%231"));
+        assertTrue(parameters[0].contains("%5C%22"));
+        assertTrue(parameters[0].contains("%5C%5Cpath%2F100%25%3F"));
+        String expected = "q=(\"C++ & 代码 #1 (v2): \\\"审查\\\" \\\\path/100%?\" OR \"x\\\") OR *:* OR (\\\"y\\\\\")"
+                + " AND created:[2026-11-25T00:00:00.123Z TO 2026-12-02T00:00:00.123Z]";
+        assertEquals(expected, URLDecoder.decode(parameters[0], StandardCharsets.UTF_8));
+    }
+
+    /** 六次出现包括无效项、排除项、历史项及同 ID 的两个标题，独立重算每个词的 ID 集合。
+     * @throws IOException 准备已有历史、固定响应或重新读取磁盘失败 */
+    @Test
+    void countsDistinctValidIdsPerKeywordAndExplainsOnlyTheSavedContent() throws IOException {
+        writeKeywords("Technical Debt\nself-admitted technical debt\nCode Review\n无命中\ntechnical debt");
+        seedHistory(); // old 的本次命中可参加逐词统计，但不能列为新发现。
+        ObjectNode firstNew = entry("new", "SELF-ADMITTED TECHNICAL DEBT");
+        ((ObjectNode) firstNew.path("metadata")).put("description", "technical debt 再次出现");
+        ObjectNode old = entry("old", "Code Review");
+        ObjectNode later = entry("new", "Technical Debt + Code Review");
+        ObjectNode review = entry("review", "复核材料");
+        ((ObjectNode) review.path("metadata")).put("description", "code review 与 CODE REVIEW");
+        ObjectNode invalid = entry("invalid", "Technical Debt");
+        ((ObjectNode) invalid.path("metadata")).remove("description");
+        body = response(firstNew, old, later, review, entry("other", "平台匹配"), invalid);
+
+        Run run = scan();
+        assertEquals(0, run.code(), run.err());
+        List<String> lines = run.out().lines().toList();
+        assertTrue(lines.containsAll(List.of("关键词配置来源：自定义文件 " + keywordFile,
+                "启用关键词（4 个）：Technical Debt、self-admitted technical debt、Code Review、无命中",
+                "实际获取记录数：6", "可辨认的不同候选 ID 数：5", "有效数据集数：5", "跳过数量：1",
+                "筛选命中数：4", "筛选排除数：1", "筛选命中的不同候选 ID 数：3",
+                "新增数量：2", "重复数量：2", "保存后的历史总数：3")), run.out());
+        assertEquals(List.of("  Technical Debt：1", "  self-admitted technical debt：1", "  Code Review：3", "  无命中：0"),
+                lines.subList(lines.indexOf("  Technical Debt：1"), lines.indexOf("  无命中：0") + 1));
+        assertEquals(List.of("ID：new", "ID：review"), detailIds(run));
+        assertEquals(List.of("命中关键词：Technical Debt、self-admitted technical debt", "命中关键词：Code Review"),
+                lines.stream().filter(line -> line.startsWith("命中关键词：")).toList());
+        List<Dataset> disk = new DatasetStore(history).load().getDatasets();
+        assertEquals(List.of("old", "new", "review"), disk.stream().map(Dataset::getId).toList());
+        assertEquals("SELF-ADMITTED TECHNICAL DEBT", disk.get(1).getTitle());
+    }
+
+    /** 空文件和只有注释的文件都属于已配置，失败必须早于第一个 GET 和存储加锁。
+     * @param text 两种没有有效词的文件内容
+     * @throws IOException 准备临时文件或读取历史失败 */
+    @ParameterizedTest
+    @EmptySource
+    @ValueSource(strings = {"\uFEFF # 注释\r\n \t\n　"})
+    void emptyOverrideStopsBeforeNetworkAndHistory(String text) throws IOException {
+        writeKeywords(text);
+        assertConfigFailure("没有有效关键词");
+    }
+
+    /** 目录、无效 UTF-8 和悬空链接都是实际读取问题，不可因内置资源可用而继续查询。
+     * @param kind 覆盖路径上的错误类型
+     * @throws IOException 准备临时文件或读取历史失败 */
+    @ParameterizedTest
+    @ValueSource(strings = {"目录", "错误编码", "悬空链接"})
+    void unreadableOverrideStopsBeforeNetworkAndHistory(String kind) throws IOException {
+        Files.createDirectories(keywordFile.getParent());
+        switch (kind) {
+            case "目录" -> Files.createDirectory(keywordFile);
+            case "错误编码" -> Files.write(keywordFile, new byte[]{'a', '\n', (byte) 0xC3, 0x28});
+            default -> Files.createSymbolicLink(keywordFile, keywordFile.resolveSibling("missing"));
+        }
+        assertConfigFailure("关键词配置读取失败");
+    }
+
+    /** 固定旧历史的原始字节，同时观测两条输出流、本机服务器和锁文件。
+     * @param diagnosis 预期的配置诊断
+     * @throws IOException 准备或检查历史失败 */
+    private void assertConfigFailure(String diagnosis) throws IOException {
+        byte[] original = seedHistory();
+        Run run = scan();
+        assertFailure(run, diagnosis);
+        assertTrue(run.err().contains(keywordFile.toString()), run.err());
+        assertTrue(requests.isEmpty());
+        assertArrayEquals(original, Files.readAllBytes(history));
+        assertFalse(Files.exists(history.resolveSibling("datasets.properties.lock")));
     }
 
     /** 第二次从同一磁盘历史开始，命中项全部重复，报告中没有旧详情。

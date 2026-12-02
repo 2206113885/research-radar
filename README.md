@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-V0.1.1 按页查询 Zenodo 上最近 168 小时创建的软件工程数据集候选。每页最多 25 条，每次扫描最多请求 10 页。程序汇总各页，在标题和描述中筛选，再把首次命中的记录一次写入本机历史。终端同时显示本次覆盖了多少平台候选，以及哪些数据集已经保存。
+V0.1.2 可以用一份词表在 Zenodo 上发现最近 168 小时创建的软件工程数据集。默认启用 18 个短语，一次 OR 查询共用最多 10 页的预算。报告说明每个词命中了多少个有效候选、哪些记录是新发现，以及每条新发现为什么入选。
 
 ## 第一次运行
 
@@ -11,15 +11,30 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.1-all.jar --scan-zenodo
-java -jar target/research-radar-0.1.1-all.jar --list-saved
+java -jar target/research-radar-0.1.2-all.jar --scan-zenodo
+java -jar target/research-radar-0.1.2-all.jar --list-saved
 ~~~
 
-扫描匿名访问 Zenodo，读取元数据。报告列出 UTC 时间窗口、逐页 HTTP 状态和条数、分页结束原因，再逐条打印新增数据集的 ID、标题、描述、来源、发布日期和页面链接。第二次扫描同一批记录时，已保存的身份计入重复数。需要使用系统代理的环境可以在 `-jar` 前加入 `-Djava.net.useSystemProxies=true`。
+扫描匿名读取元数据，保存到启动目录下的 `data/datasets.properties`。需要系统代理时可在 `-jar` 前加入 `-Djava.net.useSystemProxies=true`。想先用隔离的历史体验扫描，可按开发报告中的临时目录命令运行。[真实扫描与复现方法](docs/reports/V0.1.2.md)
+
+## 调整本次扫描的关键词
+
+可执行 JAR 已内置默认词表。要按自己的研究主题检索，在**启动 Java 的目录**创建 UTF-8 文件 `config/keywords.txt`。例如，以下词表启用三个短语。
+
+~~~text
+# 代码智能体与代码评审
+coding agent
+code review
+developer-LLM interaction
+~~~
+
+每行是一个完整短语，直接写原文，无需在两侧加引号。程序去掉首尾空白，忽略空行及以 `#` 开头的整行注释，保留词内的空格和符号。大小写不同的重复词只启用一次，采用第一次出现的拼写和顺序。自定义文件**整份替换**内置词表，保存修改后从同一目录再次扫描即可生效。空词表、无效 UTF-8、目录或无法读取的文件会在第一次网络请求前报错。
+
+从源码运行时，可先执行 `mkdir -p config`，再用 `cp -n src/main/resources/researchradar/keywords.txt config/keywords.txt` 复制一份起始词表。个人词表已加入 Git 忽略规则。每次扫描都会打印实际采用的来源和完整词表。[默认词表](src/main/resources/researchradar/keywords.txt)
 
 ## 六种命令
 
-以下参数接在 `java -jar target/research-radar-0.1.1-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.2-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -27,21 +42,21 @@ java -jar target/research-radar-0.1.1-all.jar --list-saved
 | `'  持续集成  '` | 在模拟记录的标题、描述中查找关键词，示例命中 DEMO-002 |
 | `--save-demo` | 将三个模拟对象并入本地历史 |
 | `--list-saved` | 从磁盘读取历史，按首次加入顺序展示 |
-| `--fetch-zenodo` | 匿名请求一页五条，打印 HTTP 状态与原始正文 |
-| `--scan-zenodo` | 在同一创建时间窗口内串行翻页，统一筛选、去重、保存并报告新发现 |
+| `--fetch-zenodo` | 固定用 `"software engineering"` 请求一页五条，打印 HTTP 状态与原始正文 |
+| `--scan-zenodo` | 读取本次词表，在同一窗口串行翻页，统一筛选、保存并报告每条新发现的命中词 |
 
 单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
 
 ## 扫描选取哪些记录
 
-- **平台候选。** `q` 中的双引号要求匹配短语 `"software engineering"`，`AND created:[起点 TO 终点]` 限定创建时间。终点取启动时刻的 UTC 毫秒值，起点回溯 168 小时，包含两端。发送 `type=dataset&size=25&sort=mostrecent`，`page` 从 1 顺序递增。Zenodo 的运行配置将 `mostrecent` 映射到 `-created`。[搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [Zenodo 排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg)
+- **平台候选。** 例如 `("coding agent" OR "code review") AND created:[起点 TO 终点]` 将两个短语都限制在同一个 168 小时 UTC 闭区间。每页发送相同的 `q` 和 `type=dataset&size=25&sort=mostrecent`，只有页号递增。Zenodo 的搜索端点允许匿名每页最多 25 条、每分钟最多 30 次请求。[搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [搜索限流公告](https://newsletters.zenodo.org/archive/api-announcement-2026-nov)
 - **字段转换。** 从 `hits.hits` 逐条读取。模型需要完整的 ID、标题、描述、发布日期及页面链接，来源固定为 Zenodo。`created` 只用于核对候选窗口，`metadata.publication_date` 才写入发布日期。描述保留原始 HTML、换行和 Unicode。跳过项按页号与页内序号列出原因。[映射规则和字段表](docs/architecture.md)
-- **本地相关性。** `DatasetFilter` 在标题和描述原文中忽略大小写查找连续短语。平台可以命中其他索引字段，HTML 标签也可能打断短语，所以平台候选数和本地命中数会有差异。命中是字面规则的结果，主题相关性仍需研究者判断。
+- **本地筛选。** `DatasetFilter` 在标题和描述原文中忽略大小写查找连续子字符串。任意一词命中，当前输入就入选一次，同时保留它命中的全部词。平台还可以命中其他索引字段，HTML 标签也可能打断短语。主题相关性需要研究者判断。
 - **历史与报告。** 在同一次保存中按“来源原文 + ID 原文”判重，保留首次写入的内容和顺序。报告中有三组可核对的数量关系。原始数等于有效数加跳过数，有效数等于筛选命中数加筛选排除数，命中数等于新增数加重复数。保存后的历史总数还包括以前已存的记录和模拟记录。
 
 ## 怎样读分页结果
 
-本版真实运行收到了 25、25、10 条，三个请求共取得 60 个不同 ID。平台当时报告 60 个候选，所以平台候选覆盖比例为 60/60。标题或描述命中其中 21 条。要测量领域召回率，还需要独立标定窗口内所有相关数据集，包括平台查询遗漏的记录。[本次扫描与磁盘核对](docs/reports/V0.1.1.md)
+本版真实扫描五页分别收到 25、25、25、25、19 条，取得 119 个不同 ID，候选覆盖为 119/119。三条缺少有效描述，其余 116 条中有 51 条通过本地筛选。逐词计数合计 56，因为五条记录各命中两个词。以原有 21 条历史的副本为起点，临时历史新增 30 条。报告对每个词按有效候选 ID 去重，跨词可交叉。领域召回率需要另外标定包括漏检项在内的相关数据集全集。[逐词统计、真实窗口与磁盘核对](docs/reports/V0.1.2.md)
 
 | 观察到的分页信息 | 程序如何处理 |
 | --- | --- |
@@ -62,7 +77,7 @@ java -jar target/research-radar-0.1.1-all.jar --list-saved
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.1-all.jar"
+jar_path="$PWD/target/research-radar-0.1.2-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -83,14 +98,14 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.1.jar` 是普通 JAR，包含项目类，作为库或用类路径启动时需要另外提供运行依赖。`target/research-radar-0.1.1-all.jar` 是供用户运行的 JAR，包含入口清单以及 Jackson 的 databind、core、annotations。JUnit 仅用于测试。构建坐标、版本与插件都写在 [pom.xml](pom.xml)。
+`target/research-radar-0.1.2.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.2-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-本版在 JDK 21 上执行了 98 个 JUnit 用例。8 个旧入口各自运行一整组断言，另有 53 个解析用例、14 个原扫描集成用例和 23 个分页集成用例。测试使用固定 JSON、随机回环端口、临时文件和独立 JVM。依赖已经缓存时可用 `./mvnw -o test` 复跑。
+本版在 JDK 21 上通过 112 项测试，覆盖原有 98 项行为并新增 14 项。固定 JSON、随机回环端口和临时文件用于核对实际请求、筛选原因、保存结果及各阶段的失败保护。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 
 - 沿命令跟踪一次真实扫描。[入口](src/main/java/researchradar/Main.java) · [扫描命令](src/main/java/researchradar/ZenodoScanCommand.java) · [有界分页](src/main/java/researchradar/ZenodoScanBatch.java) · [HTTP 客户端](src/main/java/researchradar/ZenodoClient.java) · [JSON 解析器](src/main/java/researchradar/ZenodoDatasetParser.java)
 - 修改规则、预测重复扫描的结果，或学习如何区分单元测试与集成测试。[架构说明](docs/architecture.md) · [中文学习笔记](docs/learning-notes.md) · [固定响应](src/test/resources/zenodo/recent-page.json)
-- 查阅真实日期范围、发现记录、测试与打包证据。[V0.1.1 开发审阅报告](docs/reports/V0.1.1.md) · [V0.1.0 报告](docs/reports/V0.1.0.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
+- 查阅真实日期范围、逐词计数、测试与打包证据。[V0.1.2 开发审阅报告](docs/reports/V0.1.2.md) · [V0.1.1 分页报告](docs/reports/V0.1.1.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
 
-本版覆盖一个来源、一条短语，每次最多接收 250 条原始候选。创建时间用于发现近期开立的 Zenodo 记录，首次公开时间、同一 DOI 的跨记录关系与重大版本变化仍需另行核验。
+每次扫描最多接收 250 条原始候选。18 个默认短语提供一个可调整的起点。扩大词表也可能带入仅在背景介绍中提到相关术语的记录，或使同一窗口更快达到页数预算。学习笔记说明如何用人工标注评估词库。[中文学习笔记](docs/learning-notes.md)

@@ -1,34 +1,47 @@
-# V0.1.1 架构
+# V0.1.2 架构
 
 ## 一次扫描的执行顺序
 
 1. `Main` 识别 `--scan-zenodo`，绑定默认历史路径，以一次 `Instant.now()` 构造 `ZenodoScanWindow`。该对象固定截止时刻并计算七天前的起点，请求、验收每条记录和报告都使用同一对边界。
-2. `ZenodoScanCommand` 先调用 `ZenodoScanBatch.collect`。批次从页号 1 开始，每轮只调用一次 `ZenodoClient.fetchRecent(window, number)`。客户端从配置的端点编码请求，完整正文超时会取消等待，中断会恢复线程标志。非 2xx 在进入解析器前抛出异常。
+2. `ZenodoScanCommand` 先加载 `KeywordConfig`。配置快照给出来源和本次的 `DatasetFilter`。批次用筛选器的有序词表和窗口生成一个查询字符串，从页号 1 开始，每轮只调用一次 `ZenodoClient.fetchRecent(query, number)`。完整正文超时会取消等待，中断会恢复线程标志。非 2xx 在进入解析器前抛出异常。
 3. `ZenodoDatasetParser` 读取整份文档，验证 `hits.hits`、`hits.total` 和 `links.next`，分别返回有序的有效记录、跳过原因和原始候选身份。批次累积各页，依据分页信号决定是否需要下一次查询。任何页失败都会带页号抛出异常，此时尚未打开历史。
-4. `DatasetFilter` 复用已有的 `Locale.ROOT` 和连续子串比较，在标题或描述中寻找 `software engineering`。保留输入顺序，也保留重复项供存储层统计。
+4. `DatasetFilter.findMatches` 把每条有效记录与全部词比较。标题或描述命中任一词，就产生一个 `Match`，其中保留原对象及按词表顺序排列的全部命中词。结果保留输入顺序和跨页重现，供存储层逐项判重。
 5. `DatasetStore.mergeAndSave` 在原有锁的保护下加载历史，逐条调用 `DatasetCatalog.add`。只有首次加入的对象才进入本批新增清单。完整目录写入临时文件，关闭字符流后原子替换历史。返回的 `SaveResult` 提供新增清单、重复数和总数，`added()` 取清单长度。
-6. 命令从同一个 `SaveResult` 打印新增数和新增详情。报告同时列出逐页 HTTP 状态、UTC 边界、候选覆盖、结束原因、跨页总计和带位置的跳过原因。任一必须成功的环节抛出 `IOException` 时，入口得到退出码 1，原因进入标准错误。
+6. 命令从同一个 `SaveResult` 打印新增数和新增详情。对其中每个已保存的对象，使用原筛选器计算该版本标题和描述命中的词。逐词统计则来自本批全部有效命中，包含历史中已存的记录。报告还列出分页状态、候选覆盖和跳过原因。配置、传输、整页解析或保存抛出 `IOException` 时，入口得到退出码 1，原因进入标准错误。
 
 ## 类的职责
 
 | 类 | 管理的内容 | 主要协作方 |
 | --- | --- | --- |
 | `Main` | 参数分派、模拟目录、本地命令、共享六字段显示格式 | 用户、扫描命令及存储 |
+| `KeywordConfig` | 选择工作目录文件或类路径资源，严格解码 UTF-8，保存实际来源和筛选条件 | 扫描命令、DatasetFilter |
 | `ZenodoScanCommand` | 采集完成后筛选、保存一次，从同一个保存结果输出新增详情 | 分页批次、筛选器和存储 |
 | `ZenodoScanBatch` | 请求预算、是否继续翻页、按页累积、重复页识别和候选覆盖统计 | 客户端、解析器及扫描命令 |
 | `ZenodoScanWindow` | 精确到毫秒的 UTC 截止时刻、回溯 168 小时的闭区间 | 客户端、解析器及报告 |
 | `ZenodoClient` | Records 地址、时限、请求、完整响应和状态检查 | 原文命令及扫描命令 |
 | `ZenodoDatasetParser` | 平台字段、类型与日期校验，单条错误和整页错误 | Jackson 和 Dataset |
 | `Dataset` | 不可变的六字段及构造约束 | 解析器、模拟目录和历史读取 |
-| `DatasetFilter` | 关键词及标题、描述的比较规则 | 本地模拟筛选和真实扫描 |
+| `DatasetFilter` | 关键词首次拼写、顺序与大小写比较，筛选记录及各自命中原因 | 本地模拟筛选和真实扫描 |
 | `DatasetCatalog` | 来源与 ID 的精确身份、首次内容、插入顺序和快照 | 模拟目录及存储 |
 | `DatasetStore` | 历史路径、JVM 共享保存许可、文件锁和安全替换 | 目录与调用命令 |
 
 批次的构造方法为私有，调用方通过 `collect` 取得可处理的结果。发生错误时，调用者只收到异常。局部变量引用的部分批次随后可以由 JVM 回收。客户端与存储通过构造方法传给扫描命令。生产入口使用公开 HTTPS 和本机历史，测试用同一组类连接回环地址和临时文件。把传输、平台格式和持久化放在各自的类中，允许平台更换字段路径时只调整解析器及其测试。
 
+## 配置文本怎样进入一次请求
+
+文件读取只发生在扫描启动时。`Files.notExists(path, NOFOLLOW_LINKS)` 为真才读取类路径资源，已设置的悬空文件链接、目录、读权限错误、无效 UTF-8 或空词表都会产生配置诊断。默认资源名 `researchradar/keywords.txt` 同时适用于开发类目录和 JAR。词表用 `LinkedHashMap` 将小写比较键对应到首次拼写，`putIfAbsent` 同时保留原顺序。
+
+例如两行 `code review` 和 `CI "log"` 对应下面的查询骨架。第一个括号让同一范围约束每一个选项。
+
+~~~text
+("code review" OR "CI \"log\"") AND created:[起点 TO 终点]
+~~~
+
+`quotePhrase` 先转义反斜杠再转义双引号，确保每行在检索语法中是一个短语。`fetchPage` 再用 UTF-8 编码整个 `q` 参数值，例如短语中的 `&` 变成 `%26`。程序提供的 `&type=dataset` 仍是下一参数的边界。批次在循环外固定查询文本，原文命令单独构造五条样本的查询。[查询构造与传输](../src/main/java/researchradar/ZenodoClient.java) · [短语词法规则](https://github.com/apache/lucene/blob/main/lucene/queryparser/src/java/org/apache/lucene/queryparser/classic/QueryParser.jj)
+
 ## 分页如何终止
 
-`ZenodoScanBatch` 的本地页号只会加一，外层循环有 10 次硬上限。`ZenodoDatasetParser` 先把 `links.next` 的原始查询串按参数分开，再分别解码，要求有且只有一个正整数 `page`。批次核对它恰好等于当前页号加一。即使该链接更换主机或附上另一组查询，实际请求仍采用客户端原端点、固定短语、排序与窗口。HTTP 重定向交给失败处理。
+`ZenodoScanBatch` 的本地页号只会加一，外层循环有 10 次硬上限。`ZenodoDatasetParser` 先把 `links.next` 的原始查询串按参数分开，再分别解码，要求有且只有一个正整数 `page`。批次核对它恰好等于当前页号加一。即使该链接更换主机或附上另一组查询，实际请求仍采用客户端原端点、原 OR 表达式、排序与窗口。HTTP 重定向交给失败处理。
 
 | 当前页和已有证据 | 决策 |
 | --- | --- |
@@ -40,11 +53,13 @@
 
 `PageMembers` 将每页所有可辨认 ID 排序后保留为只读列表，重复次数也参加比较。缺 ID 的元素用另一份排序列表保存其 JSON 文本。两份列表相等就认作整页重放，能识别多页轮回和 ID 相同但顺序或标题发生变化的整页。这个检测用的排序副本与送往业务层的列表分开。只有部分成员重叠时，两页均进入正常流程。
 
-## 两个统计口径
+## 如何核对报告中的数量
 
 **平台候选覆盖。** 每个原始元素都进入实收条数。计算分子时，`HashSet` 对所有可辨认的候选 ID 去重，连标题不命中或缺描述的记录也包括在内。分母使用各页相容的精确 `hits.total`。实测为非负整数，解析器也能识别 `{value, relation}` 中的 `eq` 或 `gte`。只有下界、总数冲突、已见不同 ID 超过分母或存在无法辨认的 ID 时，报告注明覆盖比例无法核实。精确分母为零时显示“不适用”。
 
-**本地新增。** `DatasetFilter` 接收所有有效记录，每次命中都送入同一个 `DatasetStore.mergeAndSave` 调用。来源与 ID 的联合身份同时处理原有历史与本批早先出现的命中。于是原始数可以大于候选身份数，本地命中数也可以大于新增数。独立标定窗口内的全部相关数据集后，才有计算领域召回率所需的分母。
+**本地命中和逐词计数。** 一次有效输入带有三个命中词时，筛选命中数增加一。每词各有一个 `Set<String>` 收集与之匹配的 Zenodo ID，整批另用一个集合统计不同的命中 ID。若下一页再次出现相同 ID，同一词的集合大小保持原值。若后一次的标题含有新的词，该 ID 可以进入那个词的集合。零命中的词也有一行报告。每词可交叉，逐词数相加得到的是“词与 ID”的配对数。
+
+**本地新增。** 每次命中都送入同一个 `DatasetStore.mergeAndSave` 调用。来源与 ID 的联合身份同时处理原有历史与本批早先出现的命中。因此 `有效数 = 筛选命中数 + 排除数`，`筛选命中数 = 新增数 + 重复数`。新增详情的关键词取决于首次保存的内容，六字段模型和历史格式继续通用。
 
 ## 从一条 Zenodo 命中到一个 Dataset
 
@@ -77,4 +92,4 @@
 
 无参数及单关键词从三条模拟数据开始。`--save-demo` 把模拟记录交给同一存储，`--list-saved` 恢复已保存的全部来源。`--fetch-zenodo` 沿用原有短语、类型和页大小，成功时原样输出正文。真实扫描和模拟保存在同一工作目录中共用历史，来源不同的同 ID 仍各自独立。
 
-每页容量来自 Records 文档，创建时间字段与降序映射分别见搜索指南和项目配置。[Zenodo 搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg#L546-L549) · [本版测试与线上证据](reports/V0.1.1.md)
+每页容量来自 Records 文档，创建时间字段与降序映射分别见搜索指南和项目配置。[Zenodo 搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg#L546-L549) · [本版测试与线上证据](reports/V0.1.2.md)

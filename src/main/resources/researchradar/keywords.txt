@@ -1,0 +1,19 @@
+# 每行一个检索短语。可以复制到工作目录的 config/keywords.txt 后调整。
+software engineering
+mining software repositories
+coding agent
+agentic workflow
+LLM for software engineering
+code generation
+GitHub Actions
+continuous integration
+technical debt
+self-admitted technical debt
+software testing
+test generation
+bug report
+program repair
+code review
+software evolution
+requirements engineering
+developer-LLM interaction

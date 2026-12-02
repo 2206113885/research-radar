@@ -23,6 +23,8 @@ import researchradar.store.DatasetStore;
 public final class Main {
     /** 本地命令和真实扫描使用同一份历史；相对路径按启动 JVM 的工作目录解析。 */
     private static final Path HISTORY_FILE = Path.of("data", "datasets.properties");
+    /** 扫描专用的用户词表。改变工作目录可以分别管理不同研究主题及其历史。 */
+    private static final Path KEYWORD_FILE = Path.of("config", "keywords.txt");
 
     /** 入口只使用静态方法，隐藏构造方法可以避免创建无用途的 Main 对象。 */
     private Main() {
@@ -35,7 +37,7 @@ public final class Main {
     public static void main(String[] args) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.1-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo]");
+            System.out.println("用法：java -jar target/research-radar-0.1.2-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return;
         }
@@ -50,7 +52,7 @@ public final class Main {
         }
 
         if (args.length == 1 && args[0].equals("--scan-zenodo")) {
-            var scan = new ZenodoScanCommand(new ZenodoClient(), new DatasetStore(HISTORY_FILE));
+            var scan = new ZenodoScanCommand(new ZenodoClient(), new DatasetStore(HISTORY_FILE), KEYWORD_FILE);
             int exitCode = scan.run(new ZenodoScanWindow(Instant.now()), System.out, System.err);
             if (exitCode != 0) {
                 System.exit(exitCode);
@@ -71,7 +73,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.1 | 模拟数据");
+        System.out.println("Research Radar V0.1.2 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -128,7 +130,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.1 | 已保存的记录");
+        System.out.println("Research Radar V0.1.2 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

@@ -1,20 +1,35 @@
 /*
- * 筛选模块：供 Main 在展示前按关键词挑选记录。DatasetFilterTest 独立验证匹配规则。
+ * 筛选模块：本地模拟目录和 Zenodo 扫描共用标题、描述匹配规则。扫描同时取回命中原因。
  */
 package researchradar.filter;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import researchradar.model.Dataset;
 
 /**
- * 表示一次单关键词查询。对象封装固定的匹配条件，可以对不同列表重复使用。
+ * 封装一个或多个关键词的 OR 条件，可以对不同列表重复使用。
  * 只需通过 Dataset 的读取方法取得文本，因此筛选器无需持有或修改目录。
  */
 public final class DatasetFilter {
-    /** 用于比较的关键词。构造时统一大小写，每处理一条记录都能复用。 */
-    private final String keyword;
+    /** 键是用于比较的小写词，值是首次原文。按首次出现顺序迭代，只在构造时写入。 */
+    private final Map<String, String> keywords = new LinkedHashMap<>();
+
+    /** 一次输入中的一条命中和全部命中原因，供扫描分别统计记录和关键词。
+     * @param dataset 输入中的原对象
+     * @param keywords 实际命中的原文关键词，按词表顺序排列 */
+    public record Match(Dataset dataset, List<String> keywords) {
+        /** 复制原因列表，让调用方取得独立的只读快照。
+         * @param dataset 命中的原对象
+         * @param keywords 该对象的关键词清单 */
+        public Match {
+            keywords = List.copyOf(keywords);
+        }
+    }
 
     /**
      * 建立关键词筛选条件。
@@ -22,12 +37,55 @@ public final class DatasetFilter {
      * @throws IllegalArgumentException 输入为 null、空串或纯空白时抛出
      */
     public DatasetFilter(String keyword) {
-        // 空串是任何字符串的子串，必须先拒绝，否则空输入会命中全部记录。
-        if (keyword == null || keyword.isBlank()) {
-            throw new IllegalArgumentException("关键词必须包含非空白字符");
+        // singletonList 允许把 null 交给统一的参数校验，保留原单关键词构造方法的异常约定。
+        this(Collections.singletonList(keyword));
+    }
+
+    /** 从多个短语创建筛选器，调用后修改输入列表不会影响本次条件。
+     * @param keywords 依次启用的关键词，大小写重复时保留首次拼写
+     * @return 固定条件的筛选器
+     * @throws IllegalArgumentException 列表为空、为 null 或包含无效关键词 */
+    public static DatasetFilter forKeywords(List<String> keywords) {
+        return new DatasetFilter(keywords);
+    }
+
+    /** 将输入整理为有序的 OR 条件，单词入口与多词入口共用这条路径。
+     * @param phrases 至少含一个非空白关键词的列表
+     * @throws IllegalArgumentException 缺少有效输入 */
+    private DatasetFilter(List<String> phrases) {
+        if (phrases == null || phrases.isEmpty()) {
+            throw new IllegalArgumentException("至少需要一个关键词");
         }
-        // strip 只去掉两端空白。ROOT 给大小写转换指定与系统语言无关的规则。
-        this.keyword = keyword.strip().toLowerCase(Locale.ROOT);
+        for (String phrase : phrases) {
+            if (phrase == null || phrase.isBlank()) {
+                throw new IllegalArgumentException("关键词必须包含非空白字符");
+            }
+            String original = phrase.strip();
+            keywords.putIfAbsent(original.toLowerCase(Locale.ROOT), original);
+        }
+    }
+
+    /** @return 启用的关键词原文快照，平台请求与报告使用同一顺序 */
+    public List<String> keywords() {
+        return List.copyOf(keywords.values());
+    }
+
+    /**
+     * 两个字段各折叠一次大小写，再按词表顺序逐词做连续子字符串匹配。
+     * @param dataset 待判断的有效数据集
+     * @return 命中的关键词快照，同一词命中两个字段也只出现一次
+     * @throws NullPointerException 数据集为 null
+     */
+    public List<String> matchingKeywords(Dataset dataset) {
+        String title = dataset.getTitle().toLowerCase(Locale.ROOT);
+        String description = dataset.getDescription().toLowerCase(Locale.ROOT);
+        List<String> reasons = new ArrayList<>();
+        for (var entry : keywords.entrySet()) {
+            if (title.contains(entry.getKey()) || description.contains(entry.getKey())) {
+                reasons.add(entry.getValue());
+            }
+        }
+        return List.copyOf(reasons);
     }
 
     /**
@@ -37,16 +95,21 @@ public final class DatasetFilter {
      * @throws NullPointerException 列表或其中的元素为 null 时抛出
      */
     public List<Dataset> filter(List<Dataset> datasets) {
-        // 每次调用都有独立的收集列表；增强 for 只读取输入，不删除未命中的元素。
-        List<Dataset> matches = new ArrayList<>();
+        return findMatches(datasets).stream().map(Match::dataset).toList();
+    }
+
+    /** 按输入顺序筛选并保留每条记录的原因，供报告在同一批结果上计算交叉命中。
+     * @param datasets 待筛选的记录，列表和元素都须非 null
+     * @return 每条命中的输入对应一个结果，跨页重复输入仍可送往存储判重
+     * @throws NullPointerException 列表或其中的元素为 null */
+    public List<Match> findMatches(List<Dataset> datasets) {
+        List<Match> matches = new ArrayList<>();
         for (Dataset dataset : datasets) {
-            // contains 查找连续子串。|| 短路求值，标题命中时就可以跳过描述。
-            if (dataset.getTitle().toLowerCase(Locale.ROOT).contains(keyword)
-                    || dataset.getDescription().toLowerCase(Locale.ROOT).contains(keyword)) {
-                matches.add(dataset);
+            List<String> reasons = matchingKeywords(dataset);
+            if (!reasons.isEmpty()) {
+                matches.add(new Match(dataset, reasons));
             }
         }
-        // 复制列表结构即可，Dataset 本身不可变，可以安全地共享引用。
         return List.copyOf(matches);
     }
 }

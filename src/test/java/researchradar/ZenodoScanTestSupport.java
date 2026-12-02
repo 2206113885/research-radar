@@ -28,6 +28,8 @@ abstract class ZenodoScanTestSupport {
     Path directory;
     /** 临时目录中的真实历史路径，故意包含一级起初不存在的父目录。 */
     Path history;
+    /** 与历史隔离的配置位置，防止开发者自己的词表干扰回归测试。 */
+    Path keywordFile;
     /** 本例的回环服务器。连接失败用例会在请求前关闭监听。 */
     HttpServer server;
     /** 客户端沿用正式命令的传输逻辑，仅替换地址与等待时间。 */
@@ -46,11 +48,20 @@ abstract class ZenodoScanTestSupport {
      * @throws IOException 本地监听失败 */
     void startServer(HttpHandler handler) throws IOException {
         history = directory.resolve("data/datasets.properties");
+        keywordFile = directory.resolve("config/keywords.txt");
         server = ZenodoClientTest.serve(exchange -> {
             requests.add(exchange.getRequestURI());
             handler.handle(exchange);
         });
         client = ZenodoClientTest.client(server, Duration.ofSeconds(5));
+    }
+
+    /** 写入本例自定义词表，真实命令将从该路径加载。
+     * @param text 含换行的完整配置文本
+     * @throws IOException 临时文件写入失败 */
+    void writeKeywords(String text) throws IOException {
+        Files.createDirectories(keywordFile.getParent());
+        Files.writeString(keywordFile, text, StandardCharsets.UTF_8);
     }
 
     /** 不论断言是否通过都关闭仍在监听的测试服务器。 */
@@ -87,7 +98,7 @@ abstract class ZenodoScanTestSupport {
         var errors = new ByteArrayOutputStream();
         try (var out = new PrintStream(output, true, StandardCharsets.UTF_8);
              var err = new PrintStream(errors, true, StandardCharsets.UTF_8)) {
-            int code = new ZenodoScanCommand(client, new DatasetStore(history)).run(WINDOW, out, err);
+            int code = new ZenodoScanCommand(client, new DatasetStore(history), keywordFile).run(WINDOW, out, err);
             return new Run(code, output.toString(StandardCharsets.UTF_8), errors.toString(StandardCharsets.UTF_8));
         }
     }

@@ -1,6 +1,53 @@
 # Research Radar 学习笔记
 
-## V0.1.1 · 从一张结果页到一次完整的保存
+## V0.1.2 · 从一份词表追踪到一条新发现
+
+### 改哪份文件，什么时候生效
+
+原文演示的 `software engineering` 是写在 Java 类中的常量，修改后要重新编译并打包。扫描把可调整的研究词汇移到了 UTF-8 文本里。若你手中只有 JAR，在启动目录创建 `config/keywords.txt`，每行写一个词或短语，保存后再次执行 `--scan-zenodo` 即可。想更换随软件分发的默认词表，则编辑源码树中的资源并重新打包。两种位置适合不同的修改周期。[默认词表](../src/main/resources/researchradar/keywords.txt)
+
+`ClassLoader` 按资源名在运行时类路径（classpath）查找内容。Maven 执行 `process-resources` 时，把 `src/main/resources/researchradar/keywords.txt` 复制为 `target/classes/researchradar/keywords.txt`。打包插件把类目录装进普通 JAR，Shade 再把项目和运行依赖装进 all 包。代码用 `getResourceAsStream("researchradar/keywords.txt")` 取得字节流，严格按 UTF-8 解码。JAR 内的条目可直接从流中读取，程序可以在没有源码树的目录运行。[读取实现](../src/main/java/researchradar/KeywordConfig.java) · [Maven 默认目录布局](https://maven.apache.org/guides/introduction/introduction-to-the-standard-directory-layout.html)
+
+在项目根目录做一个拆开检查的练习，下面的最后一条命令只把词表打印到终端。
+
+~~~sh
+./mvnw clean package
+jar tf target/research-radar-0.1.2-all.jar | grep 'researchradar/keywords.txt'
+unzip -p target/research-radar-0.1.2-all.jar researchradar/keywords.txt
+~~~
+
+### 为什么既用 List 又用 Set
+
+假设配置依次写有 `Code Review`、`technical debt`、`CODE REVIEW`。加载器按行用 `List` 保留输入顺序。筛选器把去掉首尾空白的词按 `Locale.ROOT` 转为小写作为键，用 `LinkedHashMap.putIfAbsent` 记下第一次出现的拼写。得到的只读列表是 `[Code Review, technical debt]`。这个顺序也用于构造查询和解释结果。运行中的词表是快照，用户编辑文件的影响从下次扫描开始。
+
+现在令记录 A 的标题含有 `code review`，描述含有 `technical debt`，记录 B 只有描述命中 `code review`。外层循环按列表顺序访问 A、B，内层对每个词检查“标题包含或描述包含”。A 产生一个带两个原因的结果，B 产生一个带一个原因的结果。如果 A 下一页又出现一次，存储依次收到 A、B、A，原来为空的历史会新增两个、重复一个。逐词统计中的 `Set` 让每个 ID 在一个词下只计一次，于是 `Code Review` 为 2，`technical debt` 为 1，命中的不同 ID 共 2 个。[筛选实现](../src/main/java/researchradar/filter/DatasetFilter.java) · [逐词计数与新增详情](../src/main/java/researchradar/ZenodoScanCommand.java)
+
+### 为什么要先处理检索语法，再做 URL 编码
+
+假设一行写的是 `CI "log" & review`。程序先用反斜杠保护原文里的双引号，组成查询短语 `"CI \"log\" & review"`。原文自身的反斜杠要先写成两个，以免它改变紧随其后的引号。圆括号把所有短语组成一个 OR 组，再用 AND 对整组限定创建时间。这样配置中的括号、星号、冒号、OR 等字符都留在短语内部。
+
+第二步解决 URL 的参数边界。`q` 的值只编码一次，内部的 `&` 变成 `%26`，字面加号变成 `%2B`，程序另外添加的 `&size=25` 则是一个独立参数。回环测试从服务器收到的原始查询串拆出五个参数，对 `q` 解码一次，逐字比较短语、转义、括号和两端时刻。Zenodo 仍会对短语做索引分析，本地的 `String.contains` 则直接比较标题或描述内的连续字符。[查询与编码用例](../src/test/java/researchradar/ZenodoScanCommandTest.java) · [搜索指南](https://help.zenodo.org/guides/search/)
+
+### 119/119、51/116 分别能回答什么
+
+本次五个响应中看到了 119 个不同候选，平台一直报告总数 119，所以**候选覆盖率**为 119/119。三条缺少有效描述，116 条进入本地筛选，其中 51 条字面命中。51/116 表示有效输入的筛选通过比例。研究者还要判读数据内容和预先定义的主题，才能评价结果是否相关。[本次观测与逐词统计](reports/V0.1.2.md)
+
+| 指标 | 分子 / 分母 | 怎样取得依据 |
+| --- | --- | --- |
+| 平台候选覆盖率 | 已取得的不同候选 ID / 同一查询可核实的精确平台总数 | 页响应、ID、相容的总数。分母为 0 时比例不适用 |
+| 检索查准率（precision，检索中也称准确率） | 返回的不同记录中人工判定相关的数量 / 返回的不同记录数 | 先确定评价的是平台候选还是最终筛选结果，再按同一相关性标准标注 |
+| 检索召回率（recall） | 系统找到的相关记录数 / 评价范围内全部相关记录数 | 需要含漏检项的独立参照集，并固定时间窗、来源与纳入条件 |
+| 分类准确率（accuracy） | 正确判为相关和正确判为不相关的记录数之和 / 全部已标注记录数 | 需要同时标注入选和排除的评价样本 |
+
+### 用自己的研究问题改进词库
+
+词表扩大会让更多主题进入候选集合。比如研究目标是“用于验证代码智能体的测试数据”，一个数据集可能只在工具安装说明里提到 GitHub Actions，字面命中却与研究目标相距很远。另一方面，过窄的固定短语也会漏掉使用其他措辞的相关工作。18 个起始短语的价值要用实际样本检验。
+
+1. 先写明什么样的数据集算相关。保留每轮词表、UTC 窗口和分页覆盖状态，对命中记录抽样或逐条标注，记录误匹配发生在哪个字段。
+2. 对照新增详情里的逐条原因，区分某个词独自找到的相关样本和多个词共同找到的样本。对已知漏检的数据集核查其元数据用词及排除原因，据此考虑新增同义短语或收窄宽泛词。
+3. 用固定候选样本比较不同词表的本地效果，用独立标注的窗口评估检索查准率和召回率。保持相同页数预算，另外记录是否截断。查询扩大到超过预算时，即使平台匹配更多，排在较后页的相关记录也可能没有机会进入本地筛选。
+
+## V0.1.1 · 从一张结果页到一次完整的保存（对应当时版本）
 
 ### 为什么还要请求第二页
 
