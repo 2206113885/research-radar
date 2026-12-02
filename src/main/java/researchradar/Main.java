@@ -50,7 +50,7 @@ public final class Main {
     static int run(String[] args, ZenodoClient zenodo, DataCiteClient dataCite, Clock clock) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.5-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources]");
+            System.out.println("用法：java -jar target/research-radar-0.1.6-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
@@ -63,6 +63,11 @@ public final class Main {
         if (args.length == 1 && args[0].equals("--scan-zenodo")) {
             var scan = new ZenodoScanCommand(zenodo, new DatasetStore(HISTORY_FILE), KEYWORD_FILE);
             return scan.run(new ScanWindow(clock.instant()), System.out, System.err);
+        }
+
+        if (args.length == 1 && args[0].equals("--scan-sources-preview")) {
+            var preview = new SourcesScanCommand(new ZenodoSource(zenodo), new DataCiteSource(dataCite), KEYWORD_FILE);
+            return preview.run(new ScanWindow(clock.instant()), System.out, System.err);
         }
 
         if (args.length == 1 && args[0].equals("--preview-sources")) {
@@ -89,7 +94,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.5 | 模拟数据");
+        System.out.println("Research Radar V0.1.6 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -147,7 +152,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.5 | 已保存的记录");
+        System.out.println("Research Radar V0.1.6 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

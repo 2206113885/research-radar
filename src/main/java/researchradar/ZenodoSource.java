@@ -17,10 +17,23 @@ record ZenodoSource(ZenodoClient client) implements DatasetSource {
     /** {@inheritDoc} */
     @Override
     public SourcePage fetchFirstPage(List<String> keywords, ScanWindow window) throws IOException {
+        return fetchPage(keywords, window, 1).page();
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public int pageSize() {
+        return ZenodoClient.SCAN_PAGE_SIZE;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public NumberedPage fetchPage(List<String> keywords, ScanWindow window, int number) throws IOException {
         String query = KeywordQuery.createdWithin(keywords, window);
-        var page = new ZenodoDatasetParser().readPage(client.fetchRecent(query, 1).body());
-        return new MetadataPage(page.hits(), page.total().value(), page.total().exact(), page.nextPage().isPresent())
-                .candidates(row -> candidate(row, window));
+        var page = new ZenodoDatasetParser().readPage(client.fetchRecent(query, number).body());
+        var mapped = MetadataPage.map(page.hits(), page.total().value(), page.total().exact(),
+                page.nextPage().isPresent(), row -> candidate(row, window));
+        return new NumberedPage(mapped, PageMembers.read(page.hits(), ZenodoDatasetParser::recordId), page.nextPage());
     }
 
     /** 按 Records 字段读取候选，conceptrecid 与版本 index 都不能推导出 DOI。
@@ -35,8 +48,8 @@ record ZenodoSource(ZenodoClient client) implements DatasetSource {
         var titles = segments(primary, meta, "additional_titles", "title");
         var descriptions = segments(CandidateFields.text(meta, "description"), meta,
                 "additional_descriptions", "description");
-        String doi = CandidateFields.doi(CandidateFields.text(row, "doi"));
-        String metadataDoi = CandidateFields.doi(CandidateFields.text(meta, "doi"));
+        String doi = DoiIdentity.optionalName(CandidateFields.text(row, "doi"));
+        String metadataDoi = DoiIdentity.optionalName(CandidateFields.text(meta, "doi"));
         if (!doi.isEmpty() && !metadataDoi.isEmpty() && !DoiIdentity.same(doi, metadataDoi)) {
             throw new IllegalArgumentException("doi 与 metadata.doi 冲突");
         }
@@ -46,7 +59,7 @@ record ZenodoSource(ZenodoClient client) implements DatasetSource {
         return new DatasetCandidate(channel(), id, doi.isEmpty() ? metadataDoi : doi, titles, descriptions,
                 PublicationDate.read("metadata.publication_date", CandidateFields.text(meta, "publication_date")),
                 created, channel().label, link.isEmpty() ? null : ZenodoDatasetParser.pageLink(link),
-                CandidateFields.doi(CandidateFields.text(row, "conceptdoi")), CandidateFields.text(meta, "version"),
+                DoiIdentity.optionalName(CandidateFields.text(row, "conceptdoi")), CandidateFields.text(meta, "version"),
                 index.isIntegralNumber() ? index.asText() : "", relations);
     }
 

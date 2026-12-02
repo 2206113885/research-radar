@@ -1,5 +1,16 @@
 # Research Radar 学习笔记
 
+## V0.1.6 · 沿一次命令读懂分页和身份
+
+1. **先看调用者能依赖什么。** 首页调用者仍执行 `fetchFirstPage(keywords, window)`。新调用者需要知道请求哪一页、下一页是否可信，因而使用 `fetchPage(keywords, window, number)`。两个实现各自声明多页容量。循环只调用接口方法，Java 运行时会选中真实对象的实现。这让 DataCite 的 50 条分页和原有 25 条首页可以并存。[接口](../src/main/java/researchradar/DatasetSource.java)
+2. **沿一次翻页看数据流。** 假设 DataCite 返回的 next 只带 `page[number]=2`。适配器从中取出 2，共享策略核对上次请求是第 1 页，客户端用同一个词表、窗口和排序重新构造 URI。读完第二页才发现 JSON 截断时，该端两页的候选均不会进入分组。另一个来源有独立的批次和十页预算。[采集循环](../src/main/java/researchradar/SourcesScanCommand.java)
+3. **把业务规则放进构造器。** 创建时间决定能否核验窗口，标题用于匹配，来源 ID 是追溯记录的起点。构造器检查这些字段并复制集合。空串表示 DOI 缺失，非空值须通过平台元数据字段的外形检查。检查包括控制字符及孤立代理项；一对合法代理项可以代表一个补充平面字符。确认某 DOI 已注册需要注册机构证据。[领域模型](../src/main/java/researchradar/DatasetCandidate.java)
+4. **亲自算一个 Map 的键。** `10.987/Test.1` 与 `10.987/test.1` 对应同一字符串键；`10.987/Ä` 与 `10.987/ä` 得到两个键。Java record 会用字段值实现 `equals` 和 `hashCode`。程序为 DOI 和缺 DOI 的来源身份定义不同的 record 类型，避免一个平台 ID 碰巧长得像 DOI 而产生误合并。[比较规则](../src/main/java/researchradar/DoiIdentity.java)
+5. **再算组内成员。** 固定用例中，Zenodo 和 DataCite 各发现了一次 Test.1，只有 Zenodo 的标题命中两个词。用 `computeIfAbsent` 找到组列表再追加成员，便保留了两个来源的原文和理由。若只保存第一条，另一个渠道的不同题名、日期或版本关系便会丢失。来源内出现冲突时可以分别查看各自声称的 DOI。[组与成员](../src/main/java/researchradar/CandidateGroups.java)
+6. **沿版本关系读证据。** 用例中 test.1 和 test.2 共享概念 test.0，索引还收录了 test.0 自身，并声明 `HasVersion → test.1`。纸上画三个 DOI 节点，再画有方向的边。概念 DOI 描述一系列版本；每条记录的创建时间描述相应平台的事件。要断定历史上新增了哪个版本，还需要跨时间观测。[带两页响应的可运行用例](../src/test/java/researchradar/SourcesScanTest.java)
+
+修改页容量时可先运行 `./mvnw -Dtest=SourcesScanTest test`，观察实际请求参数断言。修改 DOI 比较时运行 `./mvnw -Dtest=DatasetCandidateTest test`，再以完整构建核验旧命令。研究主题通过运行目录的 `config/keywords.txt` 调整。
+
 ## V0.1.5 · 从两种 JSON 到同一段 Java 循环
 
 在 `Main` 中找到 `--preview-sources`。入口创建两个对象，一个内含 `ZenodoClient`，另一个内含 `DataCiteClient`。命令把循环变量声明为 `DatasetSource`，然后写一次 `source.fetchFirstPage(keywords, window)`。Java 编译器根据接口检查参数和返回类型，运行时根据当前对象选择实际方法。这就是这个命令用到的多态。[入口](../src/main/java/researchradar/Main.java) · [循环](../src/main/java/researchradar/SourcePreviewCommand.java)

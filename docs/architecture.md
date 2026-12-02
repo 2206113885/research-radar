@@ -1,4 +1,18 @@
-# V0.1.5 架构
+# V0.1.6 架构
+
+## 双源多页预览的调用路径
+
+`Main` 读取一次时钟。`SourcesScanCommand` 用一个 `KeywordConfig` 构造请求词表和匹配器，将同一窗口交给两个 `DatasetSource`。每个来源拥有独立分页状态和暂存列表。两端均已尝试之后才输出组报告。
+
+| 边界 | 职责 |
+| --- | --- |
+| `DatasetSource.fetchFirstPage` / `fetchPage` | 原方法维持首页容量。新增编号页方法返回 `NumberedPage`，携带已映射的 `SourcePage`、原始成员和下一页号 |
+| `ZenodoSource` / `DataCiteSource` | 将平台参数及 JSON 转译为公共结果。DataCite 用 `page[number]`，后页继续发送 `sort=-created`，每次只访问构造器绑定的端点 |
+| `PageNumbers` / `PageMembers` | 链接只贡献一个可核对的正整数；已排序的原始成员副本保留重数，被跳过的行也参与整页重放检查 |
+| `Pagination` | 每次实际取页消耗预算，综合页长、总数或下界及 next 决定继续、探测或结束。使用跨页不同 ID 与相容的精确总数衡量本次候选覆盖 |
+| `CandidateGroups` | 每条有效发现连同匹配词进入相应的组；第二个映射记录每个来源身份声称过的键，列出冲突。每个成员仍持有完整的不可变候选对象 |
+
+自然分页结束与数据覆盖有不同证据。例如跨页部分重叠时，原始条数可以达到平台总数，而已见不同 ID 仍然较少。总数漂移时报告逐页实收及观测到的总数。后页失败的批次停留在收集器内部，其他成功来源可独立输出并分组。[共享分页策略](../src/main/java/researchradar/Pagination.java) · [读命令](../src/main/java/researchradar/SourcesScanCommand.java) · [身份组](../src/main/java/researchradar/CandidateGroups.java)
 
 ## 双源预览的调用路径
 
@@ -38,7 +52,7 @@ flowchart LR
 ~~~
 
 1. `Main` 取得一次 `clock.instant()` 并创建 `ScanWindow`。`DataCiteScanCommand` 先通过 `KeywordConfig` 载入本轮配置。词表无效会在访问网络之前结束。
-2. `DataCiteClient.fetchFirstPage` 用 `KeywordQuery` 生成带 OR 的短语组和 `created` 闭区间。客户端明确指定 `query`、`resource-type-id=dataset`、`sort=-created`、`page[size]=25` 和 `page[number]=1`。`MetadataHttpClient` 检查状态并限时收齐正文。DataCite 客户端的调用签名只接受词表与窗口。
+2. `DataCiteClient.fetchFirstPage` 用 `KeywordQuery` 生成带 OR 的短语组和 `created` 闭区间。客户端明确指定 `query`、`resource-type-id=dataset`、`sort=-created`、`page[size]=25` 和 `page[number]=1`。`MetadataHttpClient` 检查状态并限时收齐正文。首页方法的调用签名只接受词表与窗口。
 3. `DataCiteResponseParser` 读顶层 `data` 和 `meta.total`，核对页容量、返回的页号和首页计数。`links.next` 只产生“是否提供链接”的信号。JSON:API 错误文档、截断或结构错误使整次预览失败。单个坏资源带原数组序号列入跳过清单，其他有效资源继续展示。
 4. 解析器为每个有效资源构造一个 `DataCiteRecord`。命令把各段标题、描述传入 `DatasetFilter.matchingKeywords`，展示命中和未命中的有效候选。字段缺失与可能属于 Zenodo 的条数都以本页有效记录为分母。平台总数来自 `meta.total`。[客户端](../src/main/java/researchradar/DataCiteClient.java) · [解析器](../src/main/java/researchradar/DataCiteResponseParser.java) · [报告](../src/main/java/researchradar/DataCiteScanCommand.java)
 
@@ -97,7 +111,7 @@ flowchart LR
 
 ## Zenodo 分页如何终止
 
-`ZenodoScanBatch` 的本地页号只会加一，外层循环有 10 次硬上限。`ZenodoDatasetParser` 先把 `links.next` 的原始查询串按参数分开，再分别解码，要求有且只有一个正整数 `page`。批次核对它恰好等于当前页号加一。即使该链接更换主机或附上另一组查询，实际请求仍采用客户端原端点、原 OR 表达式、排序与窗口。HTTP 重定向交给失败处理。
+`ZenodoScanBatch` 的本地页号只会加一，共享的 `Pagination` 在第 10 页后关闭继续请求的入口。`PageNumbers` 先把 `links.next` 的原始查询串按参数分开，再分别解码，要求有且只有一个正整数 `page`。批次核对它恰好等于当前页号加一。即使该链接更换主机或附上另一组查询，实际请求仍采用客户端原端点、原 OR 表达式、排序与窗口。HTTP 重定向交给失败处理。
 
 | 当前页和已有证据 | 决策 |
 | --- | --- |

@@ -38,16 +38,6 @@ final class CandidateFields {
         return value.textValue().isBlank() ? "" : value.textValue();
     }
 
-    /** @param raw 平台 DOI 字段的原文
-     * @return 经基本语法核验的原文，可缺失
-     * @throws IllegalArgumentException 字段有值但无法解释为 DOI 名称 */
-    static String doi(String raw) {
-        if (!raw.isEmpty() && !DoiIdentity.isName(raw)) {
-            throw new IllegalArgumentException("DOI 名称无效：" + raw);
-        }
-        return raw;
-    }
-
     /** 将平台各自的属性名映射成同方向的关系；其他类型的关联与本轮版本无关。
      * @param entries 平台关联数组，允许缺键
      * @param scheme 标识符类型的键
@@ -66,7 +56,7 @@ final class CandidateFields {
             }
             String type = text(entry, relation);
             if ("DOI".equalsIgnoreCase(text(entry, scheme)) && VERSION_TYPES.stream().anyMatch(type::equalsIgnoreCase)) {
-                String target = doi(text(entry, identifier));
+                String target = DoiIdentity.optionalName(text(entry, identifier));
                 if (target.isEmpty()) {
                     throw new IllegalArgumentException(identifier + " 缺少版本关系的目标 DOI");
                 }

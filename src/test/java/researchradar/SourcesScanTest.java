@@ -1,0 +1,309 @@
+/* 多页命令集成测试：随机回环端口回答固定编号页，子进程的工作目录和时钟独立可控。 */
+package researchradar;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import static org.junit.jupiter.api.Assertions.*;
+import static researchradar.DataCiteFixtures.JSON;
+
+/** 从 Main 分派到真实客户端再返回控制台，对照请求、批次计数、组成员及落盘副作用。 */
+class SourcesScanTest {
+    /** 本次子 JVM 的空工作目录。 */
+    @TempDir Path directory;
+    /** 两种平台协议由不同路径分派，未登记页返回 503。 */
+    private HttpServer server;
+    /** 测试线程写入，HTTP 线程按路径和请求中的编号读取固定响应。 */
+    private final Map<String, String> replies = new ConcurrentHashMap<>();
+    /** 捕获实际 URI，包含可信端点、查询窗口、排序、页号与容量。 */
+    private final List<URI> requests = new CopyOnWriteArrayList<>();
+    /** 为快照用例允许服务端在首个请求时替换词表。 */
+    private volatile boolean replaceKeywords;
+
+    /** 给两端预置合法空首页，具体用例按需替换其中一端或两端。 */
+    @BeforeEach
+    void start() throws IOException {
+        replies.put("/records1", ZenodoFixtures.response());
+        replies.put("/dois1", dataPage(1, 0, 0, 0).toString());
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            var uri = exchange.getRequestURI();
+            requests.add(uri);
+            if (requests.size() == 1 && replaceKeywords) {
+                Files.writeString(directory.resolve("config/keywords.txt"), "replacement");
+            }
+            // 两个客户端均把本地页号放在最后；下方测试逐项断言完整的请求参数。
+            String query = uri.getQuery();
+            String body = replies.get(uri.getPath() + query.substring(query.lastIndexOf('=') + 1));
+            ZenodoClientTest.reply(exchange, body == null ? 503 : 200, body == null ? "" : body);
+        });
+        server.start();
+    }
+
+    /** 每个用例独享一个端口，结束时立即释放。 */
+    @AfterEach
+    void stop() {
+        server.stop(0);
+    }
+
+    /** @param number 响应声明的页号
+     * @param first 首个合成 DOI 的尾号
+     * @param count 行数
+     * @param total 平台全查询计数
+     * @return 可修改的固定响应树 */
+    private ObjectNode dataPage(int number, int first, int count, int total) {
+        var root = JSON.createObjectNode();
+        root.putObject("meta").put("page", number).put("total", total);
+        var data = root.putArray("data");
+        for (int i = 0; i < count; i++) {
+            var attrs = data.addObject().put("id", "10.987/test." + (first + i)).put("type", "dois")
+                    .putObject("attributes");
+            attrs.put("created", "2026-11-30T10:00:00Z").putObject("types").put("resourceTypeGeneral", "Dataset");
+            attrs.putArray("titles").addObject().put("title", "索引标题");
+        }
+        return root;
+    }
+
+    /** 两端各翻一页。故意在 next 中改路径并省略 sort，首请求时替换词表。
+     * 已存在的损坏历史和占用中的锁可检验命令全程只读。 */
+    @Test
+    void scansTwoSourcesInOneWindowAndKeepsEvidence() throws Exception {
+        var config = Files.createDirectory(directory.resolve("config")).resolve("keywords.txt");
+        Files.writeString(config, "software engineering\n样本");
+        replaceKeywords = true;
+        var data = Files.createDirectory(directory.resolve("data"));
+        var history = Files.write(data.resolve("datasets.properties"), new byte[]{-1, 0, 2});
+        var lock = Files.writeString(data.resolve("datasets.properties.lock"), "已有锁");
+        var historyTime = Files.getLastModifiedTime(history);
+        var lockTime = Files.getLastModifiedTime(lock);
+        var before = entries();
+
+        var first = ZenodoFixtures.numberedPage(1, 2, 4, "/unused?page=2");
+        var a = (ObjectNode) first.at("/hits/hits/0");
+        a.put("doi", "10.987/Test.1").put("conceptdoi", "10.987/test.0");
+        ((ObjectNode) first.at("/hits/hits/1")).put("doi", "10.987/test.2").put("conceptdoi", "10.987/test.0");
+        var second = ZenodoFixtures.numberedPage(2, 2, 4, null);
+        // 同一来源 ID 2 声称另一自身 DOI；ID 3 缺 DOI。均须保留。
+        ((ObjectNode) second.at("/hits/hits/0")).put("doi", "10.987/conflict");
+        replies.put("/records1", first.toString());
+        replies.put("/records2", second.toString());
+        var dc = dataPage(1, 0, 2, 3);
+        ((ObjectNode) dc.at("/data/0/attributes")).putArray("relatedIdentifiers").addObject()
+                .put("relatedIdentifierType", "DOI").put("relationType", "HasVersion")
+                .put("relatedIdentifier", "10.987/test.1");
+        dc.putObject("links").put("next", "/unused?page%5Bnumber%5D=2");
+        replies.put("/dois1", dc.toString());
+        var last = dataPage(2, 3, 1, 3);
+        ((ObjectNode) last.at("/data/0")).remove("attributes");
+        replies.put("/dois2", last.toString());
+
+        String report;
+        try (var channel = java.nio.channels.FileChannel.open(lock, java.nio.file.StandardOpenOption.WRITE);
+             var held = channel.lock()) {
+            assertTrue(held.isValid());
+            report = run(0);
+        }
+        String q = "(\"software engineering\" OR \"样本\") AND created:[2026-11-25T00:00:00.123Z TO 2026-12-02T00:00:00.123Z]";
+        assertEquals(List.of("/records?q=" + q + "&type=dataset&size=25&sort=mostrecent&page=1",
+                "/records?q=" + q + "&type=dataset&size=25&sort=mostrecent&page=2",
+                "/dois?query=" + q + "&resource-type-id=dataset&sort=-created&page[size]=50&page[number]=1",
+                "/dois?query=" + q + "&resource-type-id=dataset&sort=-created&page[size]=50&page[number]=2"),
+                requests.stream().map(uri -> uri.getPath() + "?" + uri.getQuery()).toList());
+        contains(report, "Zenodo 查询成功：请求 2 页，平台总数 4，实收 4，有效 4，跳过 0，命中记录 4",
+                "DataCite 查询成功：请求 2 页，平台总数 3，实收 3，有效 2，跳过 1，命中记录 0",
+                "第 2 页第 1 条", "身份组 10.987/Test.1 | 推荐 | 2 条发现",
+                "DataCite[10.987/test.1] 自身 DOI 10.987/test.1 | 索引标题 | 命中 无",
+                "身份组 10.987/test.2 | 推荐", "身份组 10.987/test.0 | 未命中",
+                "同概念的不同版本：10.987/test.0 → [10.987/test.1, 10.987/test.2]",
+                "HasVersion → 10.987/test.1", "概念 DOI [10.987/test.0]", "身份冲突：Zenodo[2]",
+                "命中记录 4，逐词命中次数 8", "自身 DOI 身份组 4，跨来源重复组 1，缺 DOI 保守身份组 1，推荐候选组 4");
+        assertEquals(before, entries());
+        assertEquals(historyTime, Files.getLastModifiedTime(history));
+        assertEquals(lockTime, Files.getLastModifiedTime(lock));
+        assertArrayEquals(new byte[]{-1, 0, 2}, Files.readAllBytes(history));
+        assertEquals("已有锁", Files.readString(lock));
+    }
+
+    /** 在第二页引入 HTTP、解析、页号、重放或计数矛盾。另一来源的结果仍可见，
+     * DataCite 的第一张有效页始终不进入最终分组。
+     * @param fault 后页故障种类 */
+    @ParameterizedTest
+    @ValueSource(strings = {"HTTP", "JSON", "meta.page", "重复页面", "空页", "跳页", "双页号", "容量", "总数"})
+    void excludesFailedBatch(String fault) throws Exception {
+        var first = dataPage(1, 1, 2, 3);
+        replies.put("/dois1", first.toString());
+        replies.put("/records1", ZenodoFixtures.numberedPage(1, 1, 1, null).toString());
+        var second = dataPage(2, 3, 1, 3);
+        switch (fault) {
+            case "JSON" -> replies.put("/dois2", "{");
+            case "meta.page" -> replies.put("/dois2", dataPage(1, 3, 1, 3).toString());
+            case "重复页面" -> replies.put("/dois2", dataPage(2, 1, 2, 3).toString());
+            case "空页" -> replies.put("/dois2", dataPage(2, 3, 0, 3).toString());
+            case "容量" -> replies.put("/dois2", dataPage(2, 3, 51, 60).toString());
+            case "总数" -> replies.put("/dois2", dataPage(2, 3, 2, 1).toString());
+            case "跳页", "双页号" -> {
+                String link = fault.equals("跳页") ? "?page[number]=4" : "?page[number]=3&page[number]=3";
+                second.putObject("links").put("next", link);
+                replies.put("/dois2", second.toString());
+            }
+            case "HTTP" -> { /* 未登记的第二页返回 503。 */ }
+            default -> throw new AssertionError(fault);
+        }
+        // 确认每条异常走到预期检查，避免所有失败都被同一个无关异常掩盖。
+        String reason = switch (fault) {
+            case "HTTP" -> "503";
+            case "JSON" -> "JSON 无效";
+            case "跳页" -> "预期第 3 页";
+            case "双页号" -> "唯一的正整数";
+            case "容量", "总数" -> "页容量、meta.total";
+            default -> fault;
+        };
+        var report = run(1);
+        contains(report, reason, "DataCite 查询失败：第 2 页", "已核验页实收 2，有效 2，跳过 0，命中记录 0", "成功来源 1/2，预览不完整",
+                "自身 DOI 身份组 0，跨来源重复组 0，缺 DOI 保守身份组 1");
+        assertFalse(report.contains("身份组 10.987/test.1"));
+        assertEquals(3, requests.size());
+        assertEquals(List.of(""), entries());
+    }
+
+    /** 第十页恰好自然结束与预算后仍有候选分别验证；首页实际接收 50 条。
+     * @param limited 是否还需要第十一页 */
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void respectsIndependentBudget(boolean limited) throws Exception {
+        int total = limited ? 60 : 59;
+        replies.put("/dois1", dataPage(1, 1, 50, total).toString());
+        for (int page = 2; page <= 10; page++) {
+            replies.put("/dois" + page, dataPage(page, 49 + page, 1, total).toString());
+        }
+        var report = run(0);
+        contains(report, "DataCite 查询成功：请求 10 页，平台总数 " + total + "，实收 59",
+                limited ? "有限覆盖（请求预算截断）" : "完整分页（按返回信号自然结束）");
+        assertEquals(11, requests.size());
+    }
+
+    /** 第二页报告较小的总数时记录两个精确值，可以自然停页，不能声称 100% 覆盖。 */
+    @Test
+    void exposesDriftingDenominator() throws Exception {
+        replies.put("/dois1", dataPage(1, 1, 2, 4).toString());
+        replies.put("/dois2", dataPage(2, 3, 1, 3).toString());
+        contains(run(0), "各页精确值 [4, 3]", "自然分页结束，候选覆盖无法核实", "自身 DOI 身份组 3");
+    }
+
+    /** 缺 DOI 的同 ID 两次发现同组；补报 DOI 后保留单独的 DOI 组并指出证据变化。 */
+    @Test
+    void preservesRepeatedLocalDiscoveriesAndMissingDoiConflict() throws Exception {
+        var page = ZenodoFixtures.numberedPage(1, 3, 3, null);
+        ((ObjectNode) page.at("/hits/hits/1")).put("id", 1);
+        ((ObjectNode) page.at("/hits/hits/2")).put("id", 1).put("doi", "10.987/Ä");
+        replies.put("/records1", page.toString());
+        contains(run(0), "身份组 Zenodo[1] | 推荐 | 2 条发现", "身份组 10.987/Ä | 推荐 | 1 条发现",
+                "身份冲突：Zenodo[1] 对应 [缺 DOI, 10.987/Ä]", "自身 DOI 身份组 1，跨来源重复组 0，缺 DOI 保守身份组 1");
+    }
+
+    /** 两个页的无效行按相反顺序出现，DOI 还改变 ASCII 大小写；即使零有效候选也能识别重放。 */
+    @Test
+    void detectsReorderedRejectedRows() throws Exception {
+        var first = dataPage(1, 1, 2, 3);
+        ((ObjectNode) first.at("/data/0")).remove("attributes");
+        ((ObjectNode) first.at("/data/1")).remove("attributes");
+        var second = first.deepCopy();
+        ((ObjectNode) second.at("/meta")).put("page", 2);
+        ((ObjectNode) second.at("/data/0")).put("id", "10.987/TEST.2");
+        ((ObjectNode) second.at("/data/1")).put("id", "10.987/TEST.1");
+        replies.put("/dois1", first.toString());
+        replies.put("/dois2", second.toString());
+        contains(run(1), "DataCite 查询失败：第 2 页：重复页面", "已核验页实收 2，有效 0，跳过 2");
+    }
+
+    /** 第一个来源后页 503 仍须查询第二个来源。 */
+    @Test
+    void continuesAfterFirstSourceFails() throws Exception {
+        replies.put("/records1", ZenodoFixtures.numberedPage(1, 1, 2, null).toString());
+        replies.put("/dois1", dataPage(1, 1, 1, 1).toString());
+        contains(run(1), "Zenodo 查询失败：第 2 页", "已核验页实收 1，有效 1，跳过 0，命中记录 1", "成功来源 1/2", "自身 DOI 身份组 1，跨来源重复组 0，缺 DOI 保守身份组 0");
+        assertEquals(3, requests.size());
+    }
+
+    /** @param text 报告全文
+     * @param fragments 每段独立期望，缺失时输出实际报告 */
+    private static void contains(String text, String... fragments) {
+        for (String fragment : fragments) {
+            assertTrue(text.contains(fragment), () -> fragment + "\n" + text);
+        }
+    }
+
+    /** @return 含目录本身的全树名字，有额外临时文件也会被发现 */
+    private List<String> entries() throws IOException {
+        try (var paths = Files.walk(directory)) {
+            return paths.map(directory::relativize).map(Path::toString).sorted().toList();
+        }
+    }
+
+    /** 子进程日志写到工作目录以外，长报告也不会写满管道阻塞退出。
+     * @param expected 预期的进程状态
+     * @return 标准输出与诊断 */
+    private String run(int expected) throws Exception {
+        var log = Files.createTempFile("radar-preview-test-", ".log");
+        String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", cp, getClass().getName(), Integer.toString(server.getAddress().getPort()))
+                .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
+        try {
+            assertTrue(process.waitFor(20, TimeUnit.SECONDS));
+            String text = Files.readString(log, StandardCharsets.UTF_8);
+            assertEquals(expected, process.exitValue(), text);
+            return text;
+        } finally {
+            process.destroyForcibly();
+            Files.deleteIfExists(log);
+        }
+    }
+
+    /** 通过真实入口分派，仅替换端点和时钟；额外的时钟读取会立即导致测试失败。
+     * @param args 随机回环端口 */
+    public static void main(String[] args) {
+        var base = URI.create("http://127.0.0.1:" + args[0]);
+        var timeout = Duration.ofSeconds(3);
+        var clock = new Clock() {
+            /** 防止各来源、各页各自获取不同截止时刻。 */
+            private boolean read;
+            /** @return 固定 UTC 时区 */
+            @Override public ZoneId getZone() { return ZoneOffset.UTC; }
+            /** @param zone 调用方指定的时区
+             * @return 该测试时钟只供 UTC 查询使用 */
+            @Override public Clock withZone(ZoneId zone) { throw new UnsupportedOperationException(); }
+            /** @return 首次调用读取固定边界 */
+            @Override public Instant instant() {
+                if (read) {
+                    throw new AssertionError("重复读取时钟");
+                }
+                read = true;
+                return DataCiteFixtures.WINDOW.end();
+            }
+        };
+        System.exit(Main.run(new String[]{"--scan-sources-preview"}, new ZenodoClient(base.resolve("/records"), timeout),
+                new DataCiteClient(base.resolve("/dois"), timeout), clock));
+    }
+}

@@ -20,7 +20,48 @@ class DatasetCandidateTest {
             "İ, i, false", "ß, ss, false", "Σ, σ, false", "é, é, false", "🧪A, 🧪a, true"})
     void followsAsciiOnlyEquivalence(String left, String right, boolean same) {
         assertEquals(same, DoiIdentity.same("10.99999/" + left, "10.99999/" + right));
+        assertEquals(same, DoiIdentity.key("10.99999/" + left).equals(DoiIdentity.key("10.99999/" + right)));
         assertFalse(DoiIdentity.same("", ""));
+    }
+
+    /** 用码点生成控制字符、空白和孤立代理项，避免源码本身含不可见控制字节。
+     * @param point 插入 DOI 后缀中间的非法码点 */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(ints = {0, 10, 32, 127, 159, 160, 0x2028, 0xd800, 0xdfff})
+    void rejectsInvalidSuffix(int point) {
+        String name = "10.99/a" + Character.toString(point) + "b";
+        assertFalse(DoiIdentity.isName(name));
+        assertThrows(IllegalArgumentException.class, () -> candidate("id", name, List.of("title"), Instant.EPOCH));
+    }
+
+    /** 合法代理对、分解序列、多级前缀及带斜线后缀都保留。 */
+    @Test
+    void keepsSupplementaryCharactersAndCombiningSequences() {
+        assertTrue(DoiIdentity.isName("10.123.45/🧪/é"));
+        assertNotEquals(DoiIdentity.key("10.1/é"), DoiIdentity.key("10.1/é"));
+    }
+
+    /** 直接调用构造器，验证平台适配器以外的调用者也只能创建可用候选。 */
+    @Test
+    void enforcesCandidateIdentityAndEvent() {
+        var titles = List.of("原始标题");
+        assertThrows(IllegalArgumentException.class, () -> candidate(" ", "", titles, Instant.EPOCH));
+        assertThrows(NullPointerException.class, () -> candidate("id", null, titles, Instant.EPOCH));
+        assertThrows(IllegalArgumentException.class, () -> candidate("id", "", List.of(), Instant.EPOCH));
+        assertThrows(IllegalArgumentException.class, () -> candidate("id", "", List.of(" "), Instant.EPOCH));
+        assertThrows(NullPointerException.class, () -> candidate("id", "", titles, null));
+        assertEquals(" ID ", candidate(" ID ", "", titles, Instant.EPOCH).recordId());
+    }
+
+    /** 其余字段使用合法的缺省值，每次只改变待检验的构造参数。
+     * @param id 平台 ID
+     * @param doi 自身名称
+     * @param titles 标题集
+     * @param created 创建时间
+     * @return 可用的候选或由构造器抛出异常 */
+    private DatasetCandidate candidate(String id, String doi, List<String> titles, Instant created) {
+        return new DatasetCandidate(DatasetCandidate.Channel.ZENODO, id, doi, titles, List.of(), null,
+                created, "", null, "", "", "", List.of());
     }
 
     /** 日期解析只分类，范围的端点、时区偏移及小数秒全部保留。

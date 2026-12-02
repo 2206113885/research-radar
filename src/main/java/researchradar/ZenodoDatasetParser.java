@@ -9,8 +9,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URLDecoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -30,21 +28,6 @@ final class ZenodoDatasetParser {
      * @param value 非负计数或下界
      * @param exact 是否为精确计数，只有精确值可以用作覆盖比例的分母 */
     record Total(long value, boolean exact) {}
-
-    /**
-     * 标识整页的成员。用排序后的只读副本比较两页，即使次序或已知 ID 的标题变了也能识别重放。
-     * @param ids 本页所有可辨认的原始 ID，包括后来会因其他字段不合格而跳过的记录
-     * @param unidentified 没有合法 ID 的元素以 JSON 文本参与重复页检查，与真正的 ID 分开存放
-     */
-    record PageMembers(List<String> ids, List<String> unidentified) {
-        /** 仅排序识别重放的副本，业务记录和跳过诊断始终保留返回时的顺序。
-         * @param ids 全部可辨认的 ID，重复出现也保留
-         * @param unidentified 没有可辨认 ID 的原始元素 */
-        PageMembers {
-            ids = ids.stream().sorted().toList();
-            unidentified = unidentified.stream().sorted().toList();
-        }
-    }
 
     /**
      * 一页同时携带分页依据和映射结果。有效记录保持原顺序，重复身份留给存储层判定。
@@ -85,16 +68,9 @@ final class ZenodoDatasetParser {
         JsonNode hits = page.hits();
         List<Dataset> datasets = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
-        List<String> ids = new ArrayList<>();
-        List<String> unidentified = new ArrayList<>();
         for (int i = 0; i < hits.size(); i++) {
             JsonNode hit = hits.get(i);
             String id = recordId(hit.path("id"));
-            if (id == null) {
-                unidentified.add(hit.toString());
-            } else {
-                ids.add(id);
-            }
             try {
                 datasets.add(toDataset(hit, id, window));
             } catch (IllegalArgumentException invalidRecord) {
@@ -102,7 +78,7 @@ final class ZenodoDatasetParser {
                 skipped.add("第 " + (i + 1) + " 条：" + invalidRecord.getMessage());
             }
         }
-        return new ParsedPage(datasets, skipped, new PageMembers(ids, unidentified), page.total(), page.nextPage());
+        return new ParsedPage(datasets, skipped, PageMembers.read(hits, ZenodoDatasetParser::recordId), page.total(), page.nextPage());
     }
 
     /** 两个 Zenodo 入口共享结构校验；分页保存还需要具体的下一页页号。
@@ -184,31 +160,7 @@ final class ZenodoDatasetParser {
         if (!next.isTextual()) {
             throw new IOException("分页字段 links.next 需要带页号的链接");
         }
-        try {
-            URI link = URI.create(next.textValue());
-            if (link.getRawQuery() == null || (link.isAbsolute() && !isHttpAddress(link))) {
-                throw new IOException("links.next 需要带查询参数的 HTTP(S) 或相对链接");
-            }
-            // 先按结构分隔，再分别解码。q 内编码的 &page= 只是普通查询文字。
-            OptionalInt page = OptionalInt.empty();
-            for (String parameter : link.getRawQuery().split("&")) {
-                String[] pair = parameter.split("=", 2);
-                if (!"page".equals(URLDecoder.decode(pair[0], StandardCharsets.UTF_8))) {
-                    continue;
-                }
-                String number = pair.length == 2 ? URLDecoder.decode(pair[1], StandardCharsets.UTF_8) : "";
-                if (page.isPresent() || !number.matches("[1-9][0-9]*")) {
-                    throw new IOException("links.next 需要唯一的正整数 page");
-                }
-                page = OptionalInt.of(Integer.parseInt(number));
-            }
-            if (page.isEmpty()) {
-                throw new IOException("links.next 缺少 page");
-            }
-            return page;
-        } catch (IllegalArgumentException invalid) {
-            throw new IOException("links.next 的 URI 或 page 无效", invalid);
-        }
+        return PageNumbers.read(next.textValue(), "page");
     }
 
     /**
@@ -335,7 +287,7 @@ final class ZenodoDatasetParser {
     /** 检查绝对链接的协议和主机，供单条页面和分页链接复用。
      * @param link 已成功解析的 URI
      * @return 地址含主机且使用 HTTP 或 HTTPS 时为真 */
-    private static boolean isHttpAddress(URI link) {
+    static boolean isHttpAddress(URI link) {
         return link.getHost() != null && ("https".equalsIgnoreCase(link.getScheme())
                 || "http".equalsIgnoreCase(link.getScheme()));
     }

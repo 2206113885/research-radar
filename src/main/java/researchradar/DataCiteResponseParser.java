@@ -69,6 +69,16 @@ final class DataCiteResponseParser {
      * @return 带页级证据的原始数组
      * @throws IOException JSON 或首页结构错误 */
     MetadataPage readPage(String body) throws IOException {
+        return readPage(body, 1, DataCiteClient.PAGE_SIZE);
+    }
+
+    /** 按调用者实际请求的页号、容量校验。后页的非零总数属于全查询，空尾页交由批次核验。
+     * @param body 响应原文
+     * @param number 请求编号
+     * @param capacity 本次请求的容量
+     * @return 带原始后页提示的合法数组
+     * @throws IOException 整页结构、页号或计数无效 */
+    MetadataPage readPage(String body, int number, int capacity) throws IOException {
         JsonNode root;
         try {
             root = mapper.readTree(body);
@@ -84,37 +94,37 @@ final class DataCiteResponseParser {
             throw new IOException("meta.total 需要非负整数");
         }
         JsonNode page = root.at("/meta/page");
-        if (!page.isMissingNode() && !(page.isIntegralNumber() && page.canConvertToInt() && page.intValue() == 1)) {
-            throw new IOException("meta.page 与请求的第一页不符");
+        if (!page.isMissingNode() && !(page.isIntegralNumber() && page.canConvertToInt() && page.intValue() == number)) {
+            throw new IOException("meta.page 与请求的第 " + number + " 页不符");
         }
-        boolean hasNext = hasNextLink(root.path("links"));
-        if (data.size() > DataCiteClient.PAGE_SIZE || total.longValue() < data.size()
-                || (data.isEmpty() && (total.longValue() > 0 || hasNext))) {
-            throw new IOException("DataCite 首页条数与页容量、meta.total 或 links.next 不符");
+        String next = nextLink(root.path("links"));
+        if (data.size() > capacity || total.longValue() < data.size()
+                || (data.isEmpty() && ((number == 1 && total.longValue() > 0) || !next.isEmpty()))) {
+            throw new IOException("DataCite 页面条数与页容量、meta.total 或 links.next 不符");
         }
 
-        return new MetadataPage(data, total.longValue(), true, hasNext);
+        return new MetadataPage(data, total.longValue(), true, next);
     }
 
     /** 只读取官方列表响应的链接信号，无需解析、请求或保存下一页地址。
      * @param links 顶层链接对象，允许省略
-     * @return 是否提供非空链接
+     * @return 链接原文，缺失时为空字符串
      * @throws IOException links 或 next 的形状有误 */
-    private static boolean hasNextLink(JsonNode links) throws IOException {
+    private static String nextLink(JsonNode links) throws IOException {
         if (links.isMissingNode() || links.isNull()) {
-            return false;
+            return "";
         }
         if (!links.isObject()) {
             throw new IOException("links 需要对象");
         }
         JsonNode next = links.path("next");
         if (next.isMissingNode() || next.isNull()) {
-            return false;
+            return "";
         }
         if (!next.isTextual() || next.textValue().isBlank()) {
             throw new IOException("links.next 需要非空链接");
         }
-        return true;
+        return next.textValue();
     }
 
     /** 区分 JSON:API 资源类型 dois 和科研资源类型 Dataset，并重新核对候选的创建时间。

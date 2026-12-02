@@ -1,0 +1,100 @@
+/* 只读控制台：在一个词表和窗口中分页，按来源隔离错误，最后输出内存身份组。 */
+package researchradar;
+
+import java.io.IOException;
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import researchradar.filter.DatasetFilter;
+
+/** 组合两个来源与本地配置，所有业务数据只存在本次调用的内存中。
+ * @param first 第一发现渠道
+ * @param second 第二发现渠道
+ * @param keywordFile 启动目录内的词表覆盖文件 */
+record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywordFile) {
+    /** @param window Main 读取一次时钟生成的窗口
+     * @param out 分页证据与身份报告
+     * @param err 来源或配置失败的诊断
+     * @return 全部来源正常结束为 0，任一来源或配置出错为 1 */
+    int run(ScanWindow window, PrintStream out, PrintStream err) {
+        KeywordConfig config;
+        try {
+            config = KeywordConfig.load(keywordFile);
+        } catch (IOException failure) {
+            err.println("多源预览配置失败：" + failure.getMessage());
+            return 1;
+        }
+        out.println("Research Radar V0.1.6 | 双源有界分页只读预览");
+        out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
+        out.println("关键词配置来源：" + config.source());
+        var keywords = config.filter().keywords();
+        out.println("启用关键词：" + String.join("、", keywords));
+        var groups = new CandidateGroups();
+        int successes = 0;
+        for (var source : List.of(first, second)) {
+            if (collect(source, config.filter(), keywords, window, groups, out, err)) {
+                successes++;
+            }
+        }
+        out.printf("%n成功来源 %d/2%s。以下分组仅使用成功批次，尚未比较历史。%n",
+                successes, successes == 2 ? "" : "，预览不完整");
+        groups.print(out);
+        return successes == 2 ? 0 : 1;
+    }
+
+    /** 一个来源暂存全部发现，只有自然到末页或预算耗尽才向 groups 交付。
+     * @param source 负责构造请求及解释平台字段的适配器
+     * @param keywords 只提取一次的有序请求词表
+     * @param filter 本次唯一词表生成的筛选器
+     * @param window 各页共享的创建窗口
+     * @param groups 接收成功批次的索引
+     * @param out 每一页的计数和跳过证据
+     * @param err 失败页的错误原因
+     * @return 当前来源能否参与身份分组 */
+    private static boolean collect(DatasetSource source, DatasetFilter filter, List<String> keywords,
+                                   ScanWindow window,
+                                   CandidateGroups groups, PrintStream out, PrintStream err) {
+        var pagination = new Pagination();
+        var batch = new ArrayList<CandidateGroups.Observation>();
+        int raw = 0;
+        int requests = 0;
+        int hitRows = 0;
+        String label = source.channel().label;
+        out.printf("%n%s（%s），每页 %d 条，预算 %d 页%n", label, source.channel().createdEvent,
+                source.pageSize(), Pagination.MAX_PAGES);
+        try {
+            while (pagination.needsPage()) {
+                requests++;
+                var numbered = source.fetchPage(keywords, window, requests);
+                var page = numbered.page();
+                pagination.accept(requests, source.pageSize(), page.received(), page.total(),
+                        page.exact(), numbered.next(), numbered.members());
+                raw += page.received();
+                out.printf("第 %d 页：平台%s%d，实收 %d，有效 %d，跳过 %d%n", requests,
+                        page.exact() ? " " : "至少 ", page.total(), page.received(),
+                        page.candidates().size(), page.skipped().size());
+                for (String reason : page.skipped()) {
+                    out.printf("  第 %d 页%s%n", requests, reason);
+                }
+                for (var row : page.candidates()) {
+                    var reasons = filter.matchingKeywords(row.titles(), row.descriptions());
+                    if (!reasons.isEmpty()) {
+                        hitRows++;
+                    }
+                    batch.add(new CandidateGroups.Observation(row, reasons));
+                }
+            }
+        } catch (IOException failure) {
+            err.printf("%s 查询失败：第 %d 页：%s%n", label, requests, failure.getMessage());
+            out.printf("请求 %d 页，已核验页实收 %d，有效 %d，跳过 %d，命中记录 %d。批次不完整，排除于分组。%n",
+                    requests, raw, batch.size(), raw - batch.size(), hitRows);
+            return false;
+        }
+        groups.add(batch);
+        out.printf("%s 查询成功：请求 %d 页，平台总数 %s，实收 %d，有效 %d，跳过 %d，命中记录 %d%n",
+                label, requests, pagination.totalText(), raw, batch.size(), raw - batch.size(), hitRows);
+        pagination.printCoverage(out, requests);
+        return true;
+    }
+}

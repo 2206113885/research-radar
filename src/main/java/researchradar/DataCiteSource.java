@@ -20,6 +20,24 @@ record DataCiteSource(DataCiteClient client) implements DatasetSource {
         return new DataCiteResponseParser().readPage(body).candidates(row -> candidate(row, window));
     }
 
+    /** {@inheritDoc} */
+    @Override
+    public int pageSize() {
+        return DataCiteClient.SCAN_PAGE_SIZE;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public NumberedPage fetchPage(List<String> keywords, ScanWindow window, int number) throws IOException {
+        var response = client.fetchPage(keywords, window, number, pageSize());
+        var raw = new DataCiteResponseParser().readPage(response.body(), number, pageSize());
+        var next = raw.hasNext() ? PageNumbers.read(raw.nextHint(), "page[number]") : java.util.OptionalInt.empty();
+        // JSON:API 的顶层 id 是 DOI，原文保留在候选里；分页覆盖依据同一 DOI 比较规则。
+        var members = PageMembers.read(raw.rows(), id -> DoiIdentity.isName(id.textValue())
+                ? DoiIdentity.key(id.textValue()) : null);
+        return new NumberedPage(raw.candidates(row -> candidate(row, window)), members, next);
+    }
+
     /** @param row data 数组元素
      * @param window 查询窗口
      * @return 保留顶层 id 和 attributes.doi 各自拼写的统一候选 */

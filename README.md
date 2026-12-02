@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 用一份科研词表查询最近 168 小时内创建的数据集记录。V0.1.5 的 `--preview-sources` 分别从 Zenodo 仓储与 DataCite DOI 索引读取首页，列出命中原因和相同 DOI 的记录对。需要保存新发现时，仍可单独运行 Zenodo 分页扫描。
+Research Radar 用一份科研词表查询最近 168 小时内创建的数据集记录。V0.1.6 的 `--scan-sources-preview` 对两个来源有界翻页，按自身 DOI 展示候选组及各条发现的命中理由。 `--preview-sources` 分别从 Zenodo 仓储与 DataCite DOI 索引读取首页，列出命中原因和相同 DOI 的记录对。需要保存新发现时，仍可单独运行 Zenodo 分页扫描。
 
 ## 第一次运行
 
@@ -11,7 +11,7 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.5-all.jar --preview-sources
+java -jar target/research-radar-0.1.6-all.jar --scan-sources-preview
 ~~~
 
 上面的命令匿名获取元数据并将结果打印到终端。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -31,9 +31,9 @@ developer-LLM interaction
 
 从源码运行时，可先执行 `mkdir -p config`，再用 `cp -n src/main/resources/researchradar/keywords.txt config/keywords.txt` 复制一份起始词表。个人词表已加入 Git 忽略规则。每次扫描都会打印实际采用的来源和完整词表。[默认词表](src/main/resources/researchradar/keywords.txt)
 
-## 八种命令
+## 九种命令
 
-以下参数接在 `java -jar target/research-radar-0.1.5-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.6-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -45,14 +45,21 @@ developer-LLM interaction
 | `--scan-zenodo` | 读取本次词表，在同一窗口串行翻页，统一筛选、保存并报告每条新发现的命中词 |
 | `--scan-datacite` | 在 DOI 索引中请求 Dataset 首页，显示每条有效候选、原始出版值、仓储账户、页面链接及本地命中词 |
 | `--preview-sources` | 使用同一词表与 UTC 窗口，分别读取两张首页、按相同规则匹配、报告 DOI 配对 |
+| `--scan-sources-preview` | 同一窗口内分别翻页，展示成功批次的身份组、逐条命中、版本关系与身份冲突 |
 
 单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
 
-## 怎样读双源预览
+## 怎样读多页身份组报告
+
+先核对每端的「实收 = 有效 + 跳过」、请求页数及结束原因。Zenodo 每页 25 条，DataCite 每页 50 条，每端最多 10 页。自然停页说明本轮没有继续请求的信号。总数漂移或原始 ID 缺失时，覆盖比例仍可能无法核实。某来源后页失败会保留该端已核验页的诊断，进程退出 1，组数只计成功来源。
+
+再看每组保留的发现。两个渠道的同一自身 DOI 各出现一次，就有两条记录和一个 DOI 组。若仅一条匹配两个词，报告计一条命中记录、两次逐词命中和一个推荐组。缺 DOI 时使用渠道与原始 ID。同一概念下的两个版本 DOI 可各自成组，版本标签及关系方向保留在声明它们的记录下。全部分组只在内存中进行，报告中的推荐候选尚未与历史比较。[设计、固定样例和线上证据](docs/reports/V0.1.6.md)
+
+## 怎样读双源首页预览
 
 先看每个来源的查询状态和下一页信号，再看“首页实收 = 有效 + 跳过”。关键词命中数和缺 DOI 数均以该来源的有效记录为分母。一个来源失败时，错误流说明平台及原因，另一个来源仍可提供本页结果，进程退出码为 1。两个来源都成功时，末尾按记录自身 DOI 逐对显示来源、平台 ID 和原始拼写。
 
-例如，同一数据集可在 Zenodo 和 DataCite 各出现一次，两边的创建时间分别代表仓储记录创建和 DOI 记录进入索引。相同概念下的两个版本可各有 DOI，题名也可能完全相同。本次真实预览各取得 25 条有效候选，Zenodo 命中 15 条，DataCite 命中 20 条，两页有 5 对记录 DOI 相同。这些数字的观察范围仅限这两页。[实测窗口、配对与复现](docs/reports/V0.1.5.md)
+例如，同一数据集可在 Zenodo 和 DataCite 各出现一次，两边的创建时间分别代表仓储记录创建和 DOI 记录进入索引。相同概念下的两个版本可各有 DOI，题名也可能完全相同。V0.1.5 真实首页预览各取得 25 条有效候选，Zenodo 命中 15 条，DataCite 命中 20 条，两页有 5 对记录 DOI 相同。这些数字的观察范围仅限这两页。[实测窗口、配对与复现](docs/reports/V0.1.5.md)
 
 ## 怎样读 DataCite 预览
 
@@ -62,7 +69,7 @@ developer-LLM interaction
 
 出版值旁标明字段出处。程序优先显示提交者的 `Issued` 日期，其次采用 `published`，最后采用 `publicationYear`。例如 `2020-03` 就按年月显示。仓储由 `relationships.client.data.id` 标识，`cern.zenodo` 算作可能来自 Zenodo。账户缺失时才检查页面主机是否恰为 `zenodo.org` 或 `www.zenodo.org`。
 
-一次打包 JAR 实测得到 **292 个平台候选、25 条首页有效记录、8 条本地命中**。25 条的仓储账户均为 `cern.zenodo`，其中包含同一资源的概念 DOI 和版本 DOI。这里的计数单位是本页 DOI 记录，跨来源身份合并留待后续版本。[窗口、输出节选与两个来源的实物对照](docs/reports/V0.1.4.md)
+一次打包 JAR 实测得到 **292 个平台候选、25 条首页有效记录、8 条本地命中**。25 条的仓储账户均为 `cern.zenodo`，其中包含同一资源的概念 DOI 和版本 DOI。这里的计数单位是本页 DOI 记录，V0.1.6 可用多页命令单独查看跨来源身份组。[窗口、输出节选与两个来源的实物对照](docs/reports/V0.1.4.md)
 
 ## Zenodo 扫描选取哪些记录
 
@@ -96,7 +103,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.5-all.jar"
+jar_path="$PWD/target/research-radar-0.1.6-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -117,9 +124,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.5.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.5-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.1.6.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.6-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 完整构建通过 210 项测试，其中 179 项来自原回归集，31 项覆盖统一接口、字段映射、身份边界、故障和只读约束。依赖已缓存时可用 `./mvnw -o test` 复跑。
+JDK 21 完整构建通过 237 项测试，其中包括原有 210 项回归和本轮新增的 27 项。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 
@@ -128,4 +135,4 @@ JDK 21 完整构建通过 210 项测试，其中 179 项来自原回归集，31 
 - 修改规则、预测重复扫描的结果，或学习如何区分单元测试与集成测试。[架构说明](docs/architecture.md) · [中文学习笔记](docs/learning-notes.md) · [固定响应](src/test/resources/zenodo/recent-page.json)
 - 查阅字段规则、同输入对照和真实验收。[V0.1.3 开发审阅报告](docs/reports/V0.1.3.md) · [V0.1.2 关键词报告](docs/reports/V0.1.2.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
 
-每轮 Zenodo 扫描最多接收 250 条原始候选，DataCite 首页预览最多 25 条。两个来源共用 18 个默认短语。扩大自定义词表可能带入仅在背景介绍中提到相关术语的记录，也可能使同一窗口更快达到页数预算。[词表与人工标注练习](docs/learning-notes.md)
+每轮 Zenodo 扫描最多接收 250 条原始候选，DataCite 首页预览最多 25 条，多页预览最多 500 条。两个来源共用 18 个默认短语。扩大自定义词表可能带入仅在背景介绍中提到相关术语的记录，也可能使同一窗口更快达到页数预算。[词表与人工标注练习](docs/learning-notes.md)
