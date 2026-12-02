@@ -1,6 +1,6 @@
 {
   "hits": {
-    "total": 17,
+    "total": 5,
     "hits": [
       {
         "id": 101,
@@ -52,5 +52,5 @@
       }
     ]
   },
-  "links": {"next": "/api/records?page=2"}
+  "links": {"self": "/api/records?page=1"}
 }

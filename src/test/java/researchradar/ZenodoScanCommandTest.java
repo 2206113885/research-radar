@@ -5,10 +5,7 @@
 package researchradar;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import com.sun.net.httpserver.HttpServer;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.PrintStream;
 import java.net.URI;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -16,13 +13,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.time.Duration;
 import java.util.List;
-import java.util.concurrent.CopyOnWriteArrayList;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import researchradar.model.Dataset;
@@ -31,48 +24,18 @@ import static org.junit.jupiter.api.Assertions.*;
 import static researchradar.ZenodoFixtures.*;
 
 /** 从请求地址、控制台详情和重新打开的磁盘历史三个位置独立观察同一批扫描。 */
-class ZenodoScanCommandTest {
-    /** JUnit 为每个用例创建并清理独立目录，连坏历史和写锁也只在此处产生。 */
-    @TempDir
-    Path directory;
-    /** 临时目录中的真实历史路径，故意包含一级起初不存在的父目录。 */
-    private Path history;
-    /** 本例的回环服务器。连接失败用例会在请求前关闭监听。 */
-    private HttpServer server;
-    /** 客户端沿用正式命令的传输逻辑，仅替换地址与等待时间。 */
-    private ZenodoClient client;
+class ZenodoScanCommandTest extends ZenodoScanTestSupport {
     /** 同一用例可在两次扫描之间更换服务器响应；volatile 使处理请求的线程能看到新值。 */
     private volatile String body;
     /** 服务端预设状态，配合坏正文核对先检查状态再解析的顺序。 */
     private volatile int status = 200;
-    /** 服务端线程按收到的顺序登记 URI，测试线程检查实际请求的页数与参数。 */
-    private final List<URI> requests = new CopyOnWriteArrayList<>();
-
-    /** 保存一次命令实际产生的三个观测值，便于分别验证诊断和成功报告。
-     * @param code 返回给 CLI 的状态码
-     * @param out 标准输出
-     * @param err 标准错误 */
-    private record Run(int code, String out, String err) {}
 
     /** 建立正式命令可访问的回环端点，装入五条合成样例。
      * @throws IOException 测试资源或本地监听不可用 */
     @BeforeEach
     void openServer() throws IOException {
-        history = directory.resolve("data/datasets.properties");
         body = page();
-        server = ZenodoClientTest.serve(exchange -> {
-            requests.add(exchange.getRequestURI());
-            ZenodoClientTest.reply(exchange, status, body);
-        });
-        client = ZenodoClientTest.client(server, Duration.ofSeconds(5));
-    }
-
-    /** 不论断言是否通过都关闭仍在监听的测试服务器。 */
-    @AfterEach
-    void closeServer() {
-        if (server != null) {
-            server.stop(0);
-        }
+        startServer(exchange -> ZenodoClientTest.reply(exchange, status, body));
     }
 
     /** 核对线上查询的起止、排序、页大小及请求次数，再检查保存的详情和全部统计。
@@ -82,17 +45,17 @@ class ZenodoScanCommandTest {
         Run first = scan();
         assertEquals(0, first.code(), first.err());
         assertEquals("", first.err());
-        assertEquals(1, requests.size(), "响应含下一页链接也只应请求一次");
+        assertEquals(1, requests.size(), "末页按平台总数和缺省的下一页链接确认，只应请求一次");
         URI uri = requests.getFirst();
         assertEquals("/api/records", uri.getPath());
         assertEquals("q=\"software engineering\" AND created:[2026-11-25T00:00:00.123Z TO 2026-12-02T00:00:00.123Z]"
-                + "&type=dataset&size=5&sort=mostrecent&page=1", uri.getQuery());
+                + "&type=dataset&size=25&sort=mostrecent&page=1", uri.getQuery());
         List<String> lines = first.out().lines().toList();
-        assertTrue(lines.containsAll(List.of("HTTP 200",
+        assertTrue(lines.containsAll(List.of("第 1 页：HTTP 200，5 条",
                 "记录创建时间（UTC，含两端）：2026-11-25T00:00:00.123Z 至 2026-12-02T00:00:00.123Z",
-                "原始记录数：5", "有效数据集数：3", "跳过数量：2", "筛选命中数：2", "筛选排除数：1",
-                "新增数量：2", "重复数量：0", "保存后的历史总数：2", "  第 4 条：/metadata/resource_type/type 不是 dataset",
-                "  第 5 条：/metadata/description 需要非空字符串")), first.out());
+                "实际获取记录数：5", "有效数据集数：3", "跳过数量：2", "筛选命中数：2", "筛选排除数：1",
+                "新增数量：2", "重复数量：0", "保存后的历史总数：2", "  第 1 页第 4 条：/metadata/resource_type/type 不是 dataset",
+                "  第 1 页第 5 条：/metadata/description 需要非空字符串")), first.out());
         assertEquals(List.of("ID：101", "ID：002"), detailIds(first));
         List<Dataset> saved = new DatasetStore(history).load().getDatasets();
         assertEquals(List.of("101", "002"), saved.stream().map(Dataset::getId).toList());
@@ -141,11 +104,14 @@ class ZenodoScanCommandTest {
      * @throws IOException 读取保存结果失败 */
     @Test
     void emptyPageIsASuccessfulScan() throws IOException {
-        body = "{\"hits\":{\"hits\":[]}}";
+        body = "{\"hits\":{\"total\":0,\"hits\":[]}}";
         Run empty = scan();
         assertEquals(0, empty.code(), empty.err());
-        assertTrue(empty.out().lines().toList().containsAll(List.of("原始记录数：0", "有效数据集数：0",
-                "跳过数量：0", "筛选命中数：0", "新增数量：0", "重复数量：0", "保存后的历史总数：0")));
+        assertTrue(empty.out().lines().toList().containsAll(List.of("实际获取记录数：0", "有效数据集数：0",
+                "跳过数量：0", "筛选命中数：0", "新增数量：0", "重复数量：0", "保存后的历史总数：0",
+                "实际请求页数：1", "平台报告的候选总数：0", "分页结束原因：空页，分页结束",
+                "是否存在尚未获取的候选记录：否（按本次平台响应）", "平台候选覆盖比例：不适用（平台候选为 0）")));
+        assertEquals(1, requests.size());
         assertTrue(Files.isRegularFile(history));
         assertEquals(0, new DatasetStore(history).load().size());
     }
@@ -158,8 +124,8 @@ class ZenodoScanCommandTest {
         body = response(JSON.nullNode(), first().putNull("created"));
         Run result = scan();
         assertEquals(0, result.code(), result.err());
-        assertTrue(result.out().lines().toList().containsAll(List.of("原始记录数：2", "有效数据集数：0",
-                "跳过数量：2", "  第 1 条：记录必须是 JSON 对象", "  第 2 条：/created 需要非空字符串",
+        assertTrue(result.out().lines().toList().containsAll(List.of("实际获取记录数：2", "有效数据集数：0",
+                "跳过数量：2", "  第 1 页第 1 条：记录必须是 JSON 对象", "  第 1 页第 2 条：/created 需要非空字符串",
                 "筛选命中数：0", "新增数量：0", "重复数量：0", "保存后的历史总数：2")));
         assertTrue(detailIds(result).isEmpty());
         assertEquals(2, new DatasetStore(history).load().size());
@@ -246,28 +212,6 @@ class ZenodoScanCommandTest {
         assertEquals(List.of("ID：101", "ID：002"), detailIds(retry));
     }
 
-    /** 不借助产品代码创建旧格式的有效空历史，保留原字节以捕捉任何意外重写。
-     * @return 写入的字节数组
-     * @throws IOException 临时目录或文件不可写 */
-    private byte[] seedHistory() throws IOException {
-        Files.createDirectories(history.getParent());
-        byte[] bytes = "# 旧格式历史\ncount=0\n".getBytes(StandardCharsets.UTF_8);
-        Files.write(history, bytes);
-        return bytes;
-    }
-
-    /** 为每轮扫描重建存储实例，通过正式命令路径运行，同时捕获两个独立输出流。
-     * @return 本轮真实返回码与输出 */
-    private Run scan() {
-        var output = new ByteArrayOutputStream();
-        var errors = new ByteArrayOutputStream();
-        try (var out = new PrintStream(output, true, StandardCharsets.UTF_8);
-             var err = new PrintStream(errors, true, StandardCharsets.UTF_8)) {
-            int code = new ZenodoScanCommand(client, new DatasetStore(history)).run(WINDOW, out, err);
-            return new Run(code, output.toString(StandardCharsets.UTF_8), errors.toString(StandardCharsets.UTF_8));
-        }
-    }
-
     /** 修改单条合成输入的身份、标题和对应页面，保留其余有效字段。
      * @param id 新字符串 ID
      * @param title 新标题
@@ -278,21 +222,5 @@ class ZenodoScanCommandTest {
         ((ObjectNode) hit.path("metadata")).put("title", title);
         ((ObjectNode) hit.path("links")).put("self_html", "https://zenodo.example/records/" + id);
         return hit;
-    }
-
-    /** 逐行读出详情中的 ID，检查展示的具体对象和顺序。
-     * @param run 一轮命令输出
-     * @return 保留 ID 标签和首现顺序的行列表 */
-    private static List<String> detailIds(Run run) {
-        return run.out().lines().filter(line -> line.startsWith("ID：")).toList();
-    }
-
-    /** 同时检查失败码、成功输出为空和预期错误原因，防止报告尚未保存的候选项。
-     * @param run 待验证的失败调用
-     * @param diagnosis 期望的失败阶段或原因 */
-    private static void assertFailure(Run run, String diagnosis) {
-        assertEquals(1, run.code());
-        assertEquals("", run.out());
-        assertTrue(run.err().contains(diagnosis), run.err());
     }
 }

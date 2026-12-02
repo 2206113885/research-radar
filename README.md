@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-V0.1.0 可以把一次 Zenodo 扫描的结果留到下次运行。程序查询过去七天创建的软件工程数据集，检查标题与描述，把首次命中的记录写入本机历史，并在终端列出本次新增的六项详情。
+V0.1.1 按页查询 Zenodo 上最近 168 小时创建的软件工程数据集候选。每页最多 25 条，每次扫描最多请求 10 页。程序汇总各页，在标题和描述中筛选，再把首次命中的记录一次写入本机历史。终端同时显示本次覆盖了多少平台候选，以及哪些数据集已经保存。
 
 ## 第一次运行
 
@@ -11,15 +11,15 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.0-all.jar --scan-zenodo
-java -jar target/research-radar-0.1.0-all.jar --list-saved
+java -jar target/research-radar-0.1.1-all.jar --scan-zenodo
+java -jar target/research-radar-0.1.1-all.jar --list-saved
 ~~~
 
-扫描匿名访问 Zenodo，读取元数据。报告先给出 UTC 时间窗口与计数，再逐条打印新增数据集的 ID、标题、描述、来源、发布日期和页面链接。第二次扫描同一批记录时，已保存的身份计入重复数。需要使用系统代理的环境可以在 `-jar` 前加入 `-Djava.net.useSystemProxies=true`。
+扫描匿名访问 Zenodo，读取元数据。报告列出 UTC 时间窗口、逐页 HTTP 状态和条数、分页结束原因，再逐条打印新增数据集的 ID、标题、描述、来源、发布日期和页面链接。第二次扫描同一批记录时，已保存的身份计入重复数。需要使用系统代理的环境可以在 `-jar` 前加入 `-Djava.net.useSystemProxies=true`。
 
 ## 六种命令
 
-以下参数接在 `java -jar target/research-radar-0.1.0-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.1-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -27,19 +27,31 @@ java -jar target/research-radar-0.1.0-all.jar --list-saved
 | `'  持续集成  '` | 在模拟记录的标题、描述中查找关键词，示例命中 DEMO-002 |
 | `--save-demo` | 将三个模拟对象并入本地历史 |
 | `--list-saved` | 从磁盘读取历史，按首次加入顺序展示 |
-| `--fetch-zenodo` | 执行 V0.0.5 的短语和类型查询，打印 HTTP 状态与原始正文 |
-| `--scan-zenodo` | 执行带创建时间窗口的查询、筛选、去重、保存和新发现报告 |
+| `--fetch-zenodo` | 匿名请求一页五条，打印 HTTP 状态与原始正文 |
+| `--scan-zenodo` | 在同一创建时间窗口内串行翻页，统一筛选、去重、保存并报告新发现 |
 
 单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
 
 ## 扫描选取哪些记录
 
-- **平台候选。** `q` 中的双引号要求匹配短语 `"software engineering"`，`AND created:[起点 TO 终点]` 限定创建时间。终点取启动时刻的 UTC 毫秒值，起点回溯 168 小时，包含两端。`type=dataset&size=5&sort=mostrecent&page=1` 只取按创建时间降序的第一页。Zenodo 的运行配置将 `mostrecent` 映射到 `-created`。[搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [Zenodo 排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg)
-- **字段转换。** 从 `hits.hits` 逐条读取。模型需要完整的 ID、标题、描述、发布日期及页面链接，来源固定为 Zenodo。`created` 只用于核对候选窗口，`metadata.publication_date` 才写入发布日期。描述保留原始 HTML、换行和 Unicode。跳过项按页内序号列出原因。[映射规则和字段表](docs/architecture.md)
+- **平台候选。** `q` 中的双引号要求匹配短语 `"software engineering"`，`AND created:[起点 TO 终点]` 限定创建时间。终点取启动时刻的 UTC 毫秒值，起点回溯 168 小时，包含两端。发送 `type=dataset&size=25&sort=mostrecent`，`page` 从 1 顺序递增。Zenodo 的运行配置将 `mostrecent` 映射到 `-created`。[搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [Zenodo 排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg)
+- **字段转换。** 从 `hits.hits` 逐条读取。模型需要完整的 ID、标题、描述、发布日期及页面链接，来源固定为 Zenodo。`created` 只用于核对候选窗口，`metadata.publication_date` 才写入发布日期。描述保留原始 HTML、换行和 Unicode。跳过项按页号与页内序号列出原因。[映射规则和字段表](docs/architecture.md)
 - **本地相关性。** `DatasetFilter` 在标题和描述原文中忽略大小写查找连续短语。平台可以命中其他索引字段，HTML 标签也可能打断短语，所以平台候选数和本地命中数会有差异。命中是字面规则的结果，主题相关性仍需研究者判断。
 - **历史与报告。** 在同一次保存中按“来源原文 + ID 原文”判重，保留首次写入的内容和顺序。报告中有三组可核对的数量关系。原始数等于有效数加跳过数，有效数等于筛选命中数加筛选排除数，命中数等于新增数加重复数。保存后的历史总数还包括以前已存的记录和模拟记录。
 
-合法空页报告原始数 0。全页字段不合格会报告正数的原始条数和逐条跳过原因。网络失败、非 2xx、整页 JSON 或结构错误、历史损坏和保存失败均以状态 1 退出，原因写到标准错误。成功报告在安全保存返回后才打印。
+## 怎样读分页结果
+
+本版真实运行收到了 25、25、10 条，三个请求共取得 60 个不同 ID。平台当时报告 60 个候选，所以平台候选覆盖比例为 60/60。标题或描述命中其中 21 条。要测量领域召回率，还需要独立标定窗口内所有相关数据集，包括平台查询遗漏的记录。[本次扫描与磁盘核对](docs/reports/V0.1.1.md)
+
+| 观察到的分页信息 | 程序如何处理 |
+| --- | --- |
+| 非空页有合法的下一页号，或计数显示尚有记录 | 从已配置的端点构造下一页，继续使用原查询条件 |
+| 没有下一页链接且页已满 | 可用精确计数已取足时结束，计数未知时在预算内再探测一页 |
+| 短页或空页，且没有后续信号 | 到达自然终点。第一页就是空页时，获取数为 0 |
+| 第十页仍需继续 | 保存已获取的批次，注明“有限覆盖”及剩余候选是否可确认 |
+| 任一页失败、整页重放、页号异常或空页仍指示有后续 | 以状态 1 退出，标准错误注明页号和原因，历史保留原字节 |
+
+覆盖比例的分子统计所有可辨认的不同候选 ID，包括未通过字段校验或本地筛选的候选。跨页重复仍计入实际获取条数。各页总数变化、只有下界或候选缺 ID 时，报告给出无法核实的原因。各次请求看到的搜索索引可能变化。
 
 ## 历史文件放在哪里
 
@@ -50,7 +62,7 @@ java -jar target/research-radar-0.1.0-all.jar --list-saved
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.0-all.jar"
+jar_path="$PWD/target/research-radar-0.1.1-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -71,14 +83,14 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.0.jar` 是普通 JAR，包含项目类，作为库或用类路径启动时需要另外提供运行依赖。`target/research-radar-0.1.0-all.jar` 是供用户运行的 JAR，包含入口清单以及 Jackson 的 databind、core、annotations。JUnit 仅用于测试。构建坐标、版本与插件都写在 [pom.xml](pom.xml)。
+`target/research-radar-0.1.1.jar` 是普通 JAR，包含项目类，作为库或用类路径启动时需要另外提供运行依赖。`target/research-radar-0.1.1-all.jar` 是供用户运行的 JAR，包含入口清单以及 Jackson 的 databind、core、annotations。JUnit 仅用于测试。构建坐标、版本与插件都写在 [pom.xml](pom.xml)。
 
-本版在 JDK 21 上执行了 67 个 JUnit 用例，其中 8 个入口各自运行一整组旧断言，45 个解析用例和 14 个扫描集成用例包含参数化输入。测试使用固定 JSON、随机回环端口、临时文件和独立 JVM。依赖已经缓存时可用 `./mvnw -o test` 复跑。
+本版在 JDK 21 上执行了 98 个 JUnit 用例。8 个旧入口各自运行一整组断言，另有 53 个解析用例、14 个原扫描集成用例和 23 个分页集成用例。测试使用固定 JSON、随机回环端口、临时文件和独立 JVM。依赖已经缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 
-- 沿命令跟踪一次真实扫描。[入口](src/main/java/researchradar/Main.java) · [扫描命令](src/main/java/researchradar/ZenodoScanCommand.java) · [HTTP 客户端](src/main/java/researchradar/ZenodoClient.java) · [JSON 解析器](src/main/java/researchradar/ZenodoDatasetParser.java)
+- 沿命令跟踪一次真实扫描。[入口](src/main/java/researchradar/Main.java) · [扫描命令](src/main/java/researchradar/ZenodoScanCommand.java) · [有界分页](src/main/java/researchradar/ZenodoScanBatch.java) · [HTTP 客户端](src/main/java/researchradar/ZenodoClient.java) · [JSON 解析器](src/main/java/researchradar/ZenodoDatasetParser.java)
 - 修改规则、预测重复扫描的结果，或学习如何区分单元测试与集成测试。[架构说明](docs/architecture.md) · [中文学习笔记](docs/learning-notes.md) · [固定响应](src/test/resources/zenodo/recent-page.json)
-- 查阅真实日期范围、发现记录、测试与打包证据。[V0.1.0 开发审阅报告](docs/reports/V0.1.0.md) · [V0.0.5 报告](docs/reports/V0.0.5.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
+- 查阅真实日期范围、发现记录、测试与打包证据。[V0.1.1 开发审阅报告](docs/reports/V0.1.1.md) · [V0.1.0 报告](docs/reports/V0.1.0.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
 
-本版覆盖一个来源、一条短语和一页候选。创建时间用于发现近期开立的 Zenodo 记录，首次公开时间、同一 DOI 的跨记录关系与重大版本变化仍需另行核验。
+本版覆盖一个来源、一条短语，每次最多接收 250 条原始候选。创建时间用于发现近期开立的 Zenodo 记录，首次公开时间、同一 DOI 的跨记录关系与重大版本变化仍需另行核验。

@@ -1,5 +1,5 @@
 /*
- * 联网模块：为 Main 的原文命令和 ZenodoScanCommand 的近期扫描发送一次 Records 查询。
+ * 联网模块：Main 的原文命令和近期扫描共用传输逻辑，每次调用只请求指定的一页。
  */
 package researchradar;
 
@@ -23,11 +23,13 @@ import java.util.concurrent.TimeoutException;
 public final class ZenodoClient {
     /** 平台搜索和 DatasetFilter 共用的短语。引号只在组装平台查询时加入。 */
     static final String KEYWORD = "software engineering";
-    /** 每次只取一页，扫描解析器也用此值检查服务端返回的条数。 */
-    static final int PAGE_SIZE = 5;
+    /** 原文命令沿用最初的五条样本，扫描使用 Zenodo Records 允许的匿名页容量。 */
+    private static final int RAW_PAGE_SIZE = 5;
+    /** 扫描请求与解析器共用的单页上限。 */
+    static final int SCAN_PAGE_SIZE = 25;
     /** 让服务端能识别程序版本，并通过公开项目地址找到维护者。 */
     private static final String USER_AGENT =
-            "ResearchRadar/0.1.0 (+https://github.com/2206113885/research-radar)";
+            "ResearchRadar/0.1.1 (+https://github.com/2206113885/research-radar)";
     /** Records 列表地址，测试可传入本机随机端口。 */
     private final URI endpoint;
     /** 从发出请求到收齐正文的等待上限，两个命令共用。 */
@@ -54,35 +56,38 @@ public final class ZenodoClient {
      * @throws IOException 服务端返回非 2xx、连接失败、等待超时或调用线程被中断时抛出
      */
     public HttpResponse<String> fetch() throws IOException {
-        return fetchPage("\"" + KEYWORD + "\"", "");
+        return fetchPage("\"" + KEYWORD + "\"", RAW_PAGE_SIZE, "");
     }
 
     /**
-     * 给软件工程短语加上服务端创建时间条件，显式指定第一页并按创建时间从新到旧排列。
+     * 在已配置的端点上重建指定页的查询。服务端提供的链接不会成为请求地址。
      * @param window 本次扫描固定的 UTC 闭区间
+     * @param page 从 1 开始的本地页号，由扫描循环递增
      * @return 已检查状态的整页原始响应
      * @throws IOException HTTP 状态或传输失败
      */
-    HttpResponse<String> fetchRecent(ZenodoScanWindow window) throws IOException {
+    HttpResponse<String> fetchRecent(ZenodoScanWindow window, int page) throws IOException {
         String query = "\"" + KEYWORD + "\" AND created:[" + window.start() + " TO " + window.end() + "]";
-        return fetchPage(query, "&sort=mostrecent&page=1");
+        return fetchPage(query, SCAN_PAGE_SIZE, "&sort=mostrecent&page=" + page);
     }
 
     /**
      * 两条命令共用请求头、超时、状态检查和 UTF-8 正文读取，差异只在查询参数。
      * @param query 平台使用的查询表达式，尚未进行 URL 编码
-     * @param options 固定的附加参数，原文命令传空串
+     * @param size 此命令需要的每页条数
+     * @param options 本地构造的附加参数，原文命令传空串
      * @return 2xx 响应
      * @throws IOException 连接、等待、响应状态异常或线程被中断
      */
-    private HttpResponse<String> fetchPage(String query, String options) throws IOException {
+    private HttpResponse<String> fetchPage(String query, int size, String options) throws IOException {
         // 单独编码 q，保留 ?、= 和 & 的结构作用。引号、空格及日期范围只编码一次。
         String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8).replace("+", "%20");
-        URI uri = URI.create(endpoint + "?q=" + encoded + "&type=dataset&size=" + PAGE_SIZE + options);
+        URI uri = URI.create(endpoint + "?q=" + encoded + "&type=dataset&size=" + size + options);
         HttpRequest request = HttpRequest.newBuilder(uri).GET()
                 .header("Accept", "application/json").header("User-Agent", USER_AGENT).timeout(timeout).build();
-        // connectTimeout 仅用于建立新连接。此命令只取一页，结束时一并关闭客户端资源。
-        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()) {
+        // 每次调用在收齐这一页后释放连接。3xx 交给状态检查，重定向也无法改变扫描的目的地。
+        try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10))
+                .followRedirects(HttpClient.Redirect.NEVER).build()) {
             var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             HttpResponse<String> response;
             try {

@@ -1,5 +1,5 @@
 /*
- * 数据转换模块：读取 Zenodo 的一页 JSON，为扫描命令提供六字段 Dataset 和逐条跳过原因。
+ * 数据转换模块：为 ZenodoScanBatch 读取一页 Records JSON 的分页信号、候选身份和六字段数据集。
  */
 package researchradar;
 
@@ -9,12 +9,15 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.OptionalInt;
 import researchradar.model.Dataset;
 
 /** 封装平台 JSON 到领域对象的映射规则。解析只访问内存，调用者可在整页读取成功后再打开历史。 */
@@ -23,15 +26,42 @@ final class ZenodoDatasetParser {
     private final ObjectMapper mapper = new ObjectMapper().enable(
             DeserializationFeature.FAIL_ON_TRAILING_TOKENS, DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY);
 
+    /** 平台给出的候选数量。缺失的总数仅能保证下界为零。
+     * @param value 非负计数或下界
+     * @param exact 是否为精确计数，只有精确值可以用作覆盖比例的分母 */
+    record Total(long value, boolean exact) {}
+
     /**
-     * 两份只读列表共同说明原始数组每个元素的去向。有效记录保持原顺序，重复身份留给存储层判定。
+     * 标识整页的成员。用排序后的只读副本比较两页，即使次序或已知 ID 的标题变了也能识别重放。
+     * @param ids 本页所有可辨认的原始 ID，包括后来会因其他字段不合格而跳过的记录
+     * @param unidentified 没有合法 ID 的元素以 JSON 文本参与重复页检查，与真正的 ID 分开存放
+     */
+    record PageMembers(List<String> ids, List<String> unidentified) {
+        /** 仅排序识别重放的副本，业务记录和跳过诊断始终保留返回时的顺序。
+         * @param ids 全部可辨认的 ID，重复出现也保留
+         * @param unidentified 没有可辨认 ID 的原始元素 */
+        PageMembers {
+            ids = ids.stream().sorted().toList();
+            unidentified = unidentified.stream().sorted().toList();
+        }
+    }
+
+    /**
+     * 一页同时携带分页依据和映射结果。有效记录保持原顺序，重复身份留给存储层判定。
      * @param datasets 通过类型、时间窗口与六字段校验的对象
      * @param skipped 每条被跳过记录在原数组中的位置及首个不符合的条件
+     * @param members 用于核对不同候选 ID 数和整页重放
+     * @param total 平台当前页提供的总数信息
+     * @param nextPage 平台链接声明的页号，链接缺省时为空
      */
-    record ParsedPage(List<Dataset> datasets, List<String> skipped) {
+    record ParsedPage(List<Dataset> datasets, List<String> skipped, PageMembers members,
+                      Total total, OptionalInt nextPage) {
         /** 保存列表快照，使调用方只能读取本次解析结果。
          * @param datasets 有效记录
-         * @param skipped 跳过原因 */
+         * @param skipped 跳过原因
+         * @param members 原始候选成员
+         * @param total 总数信息
+         * @param nextPage 下一页号提示 */
         ParsedPage {
             datasets = List.copyOf(datasets);
             skipped = List.copyOf(skipped);
@@ -47,8 +77,8 @@ final class ZenodoDatasetParser {
      * 先读取完整 JSON 树并验证 hits.hits 数组，再分别处理每个元素。空数组是有效的一页。
      * @param body 已成功获取的响应正文
      * @param window 请求使用的同一创建时间窗口
-     * @return 本页的有效记录与逐条诊断
-     * @throws IOException JSON 不完整、整体结构错误或服务端超出请求的页大小
+     * @return 分页信号、有效记录与逐条诊断
+     * @throws IOException JSON 不完整、整体结构或分页字段错误、服务端超出请求的页大小
      */
     ParsedPage parse(String body, ZenodoScanWindow window) throws IOException {
         JsonNode root;
@@ -62,31 +92,119 @@ final class ZenodoDatasetParser {
         if (hits == null || !hits.isArray()) {
             throw new IOException("Zenodo 响应缺少合法的 hits.hits 数组");
         }
-        if (hits.size() > ZenodoClient.PAGE_SIZE) {
+        if (hits.size() > ZenodoClient.SCAN_PAGE_SIZE) {
             throw new IOException("Zenodo 响应超出请求的页大小：" + hits.size());
         }
 
+        Total total = readTotal(root.at("/hits/total"));
+        if (total.exact() && total.value() < hits.size()) {
+            throw new IOException("hits.total 小于当前页的记录数");
+        }
+        OptionalInt nextPage = readNextPage(root.path("links"));
         List<Dataset> datasets = new ArrayList<>();
         List<String> skipped = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        List<String> unidentified = new ArrayList<>();
         for (int i = 0; i < hits.size(); i++) {
+            JsonNode hit = hits.get(i);
+            String id = recordId(hit.path("id"));
+            if (id == null) {
+                unidentified.add(hit.toString());
+            } else {
+                ids.add(id);
+            }
             try {
-                datasets.add(toDataset(hits.get(i), window));
+                datasets.add(toDataset(hit, id, window));
             } catch (IllegalArgumentException invalidRecord) {
                 // 记录级错误只影响当前元素。序号从 1 开始，即使 ID 缺失也能定位回原文。
                 skipped.add("第 " + (i + 1) + " 条：" + invalidRecord.getMessage());
             }
         }
-        return new ParsedPage(datasets, skipped);
+        return new ParsedPage(datasets, skipped, new PageMembers(ids, unidentified), total, nextPage);
+    }
+
+    /**
+     * Zenodo 匿名响应实测为整数。也区分搜索接口常见的 eq 精确值、gte 下界与缺省值。
+     * @param node hits.total 字段，可能是缺失节点
+     * @return 可用于分页判断的计数及其精度
+     * @throws IOException 字段存在但类型、范围或关系无法解释
+     */
+    private static Total readTotal(JsonNode node) throws IOException {
+        if (node.isMissingNode() || node.isNull()) {
+            return new Total(0, false);
+        }
+        JsonNode value = node;
+        boolean exact = true;
+        if (node.isObject()) {
+            value = node.path("value");
+            exact = switch (node.path("relation").asText()) {
+                case "eq" -> true;
+                case "gte" -> false;
+                default -> throw new IOException("hits.total.relation 需要 eq 或 gte");
+            };
+        }
+        if (!value.isIntegralNumber() || !value.canConvertToLong() || value.longValue() < 0) {
+            throw new IOException("hits.total 需要可表示的非负整数");
+        }
+        return new Total(value.longValue(), exact);
+    }
+
+    /**
+     * 从绝对或相对链接的查询串读取唯一的正整数 page。只交回数字，调用方仍在原端点组装请求。
+     * @param links 响应顶层 links，允许省略或没有 next
+     * @return 下一页号或空值
+     * @throws IOException 链接类型、URI 或页号不合法
+     */
+    private static OptionalInt readNextPage(JsonNode links) throws IOException {
+        if (links.isMissingNode() || links.isNull()) {
+            return OptionalInt.empty();
+        }
+        if (!links.isObject()) {
+            throw new IOException("分页字段 links 需要对象");
+        }
+        JsonNode next = links.path("next");
+        if (next.isMissingNode() || next.isNull()) {
+            return OptionalInt.empty();
+        }
+        if (!next.isTextual()) {
+            throw new IOException("分页字段 links.next 需要带页号的链接");
+        }
+        try {
+            URI link = URI.create(next.textValue());
+            if (link.getRawQuery() == null || (link.isAbsolute() && !isHttpAddress(link))) {
+                throw new IOException("links.next 需要带查询参数的 HTTP(S) 或相对链接");
+            }
+            // 先按结构分隔，再分别解码。q 内编码的 &page= 只是普通查询文字。
+            OptionalInt page = OptionalInt.empty();
+            for (String parameter : link.getRawQuery().split("&")) {
+                String[] pair = parameter.split("=", 2);
+                if (!"page".equals(URLDecoder.decode(pair[0], StandardCharsets.UTF_8))) {
+                    continue;
+                }
+                String number = pair.length == 2 ? URLDecoder.decode(pair[1], StandardCharsets.UTF_8) : "";
+                if (page.isPresent() || !number.matches("[1-9][0-9]*")) {
+                    throw new IOException("links.next 需要唯一的正整数 page");
+                }
+                page = OptionalInt.of(Integer.parseInt(number));
+            }
+            if (page.isEmpty()) {
+                throw new IOException("links.next 缺少 page");
+            }
+            return page;
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("links.next 的 URI 或 page 无效", invalid);
+        }
     }
 
     /**
      * 提取顶层 ID、创建时间、页面链接及 metadata 中的字段，来源固定为 Zenodo。
      * @param hit 数组中的一个元素
+     * @param id 按原文读取的业务 ID，无合法 ID 时为空引用
      * @param window 请求使用的时间范围
      * @return 一条可按现有格式保存的 Dataset
      * @throws IllegalArgumentException 元素类型、字段或创建时间不符合本次扫描要求
      */
-    private static Dataset toDataset(JsonNode hit, ZenodoScanWindow window) {
+    private static Dataset toDataset(JsonNode hit, String id, ZenodoScanWindow window) {
         if (!hit.isObject()) {
             throw new IllegalArgumentException("记录必须是 JSON 对象");
         }
@@ -94,7 +212,9 @@ final class ZenodoDatasetParser {
             throw new IllegalArgumentException("/metadata/resource_type/type 不是 dataset");
         }
 
-        String id = recordId(hit.path("id"));
+        if (id == null) {
+            throw new IllegalArgumentException("/id 需要正整数或非空字符串");
+        }
         String created = text(hit, "/created");
         Instant timestamp;
         try {
@@ -122,8 +242,7 @@ final class ZenodoDatasetParser {
     /**
      * 将 JSON 正整数无损写成十进制字符串，平台若给出字符串 ID 则原样保留，包括前导零。
      * @param node 顶层 id 节点
-     * @return 用于来源与 ID 联合身份的原文
-     * @throws IllegalArgumentException ID 缺失、空白或类型不受支持
+     * @return 用于来源与 ID 联合身份的原文，缺失或类型不受支持时返回 null
      */
     private static String recordId(JsonNode node) {
         if (node.isIntegralNumber() && node.bigIntegerValue().signum() > 0) {
@@ -132,7 +251,7 @@ final class ZenodoDatasetParser {
         if (node.isTextual() && !node.textValue().isBlank()) {
             return node.textValue();
         }
-        throw new IllegalArgumentException("/id 需要正整数或非空字符串");
+        return null;
     }
 
     /**
@@ -163,10 +282,17 @@ final class ZenodoDatasetParser {
         } catch (IllegalArgumentException invalid) {
             throw new IllegalArgumentException("/links/self_html 的 URI 格式无效", invalid);
         }
-        if (link.getHost() == null || !("https".equalsIgnoreCase(link.getScheme())
-                || "http".equalsIgnoreCase(link.getScheme()))) {
+        if (!isHttpAddress(link)) {
             throw new IllegalArgumentException("/links/self_html 需要带主机名的 HTTP(S) 页面地址");
         }
         return link;
+    }
+
+    /** 检查绝对链接的协议和主机，供单条页面和分页链接复用。
+     * @param link 已成功解析的 URI
+     * @return 地址含主机且使用 HTTP 或 HTTPS 时为真 */
+    private static boolean isHttpAddress(URI link) {
+        return link.getHost() != null && ("https".equalsIgnoreCase(link.getScheme())
+                || "http".equalsIgnoreCase(link.getScheme()));
     }
 }

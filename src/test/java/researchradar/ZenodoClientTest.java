@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** 在测试进程内组合真实套接字与可控响应，独立观察请求、正文、诊断和中断标志。 */
@@ -89,10 +90,12 @@ public final class ZenodoClientTest {
      * @throws IOException 本地监听失败时抛出
      */
     private static void testSuccess() throws IOException {
-        String body = "{\r\n  \"title\": \"样本\\n🧪\",\r\n  \"list\": []\r\n}  ";
+        String body = "{\r\n  \"title\": \"样本\\n🧪\",\r\n  \"list\": [],\r\n  \"links\":{\"next\":\"?page=2\"}\r\n}  ";
+        var calls = new AtomicInteger();
         AtomicReference<List<String>> seen = new AtomicReference<>();
         HttpServer server = serve(exchange -> {
             // 在发送响应之前记录线上原始地址和请求头，断言在主测试线程执行。
+            calls.incrementAndGet();
             seen.set(List.of(exchange.getRequestMethod(), exchange.getRequestURI().toASCIIString(),
                     String.valueOf(exchange.getRequestHeaders().getFirst("Accept")),
                     String.valueOf(exchange.getRequestHeaders().getFirst("User-Agent")),
@@ -107,10 +110,11 @@ public final class ZenodoClientTest {
                 int code = Main.runZenodoCommand(client(server, NORMAL_TIMEOUT), out, err);
                 check(code == 0 && errors.size() == 0, "成功时的退出码或错误流异常：" + errors);
             }
+            check(calls.get() == 1, "即使响应带 next，原文命令也只请求一页");
             check(output.toString(StandardCharsets.UTF_8).equals("HTTP 200" + System.lineSeparator() + body),
                     "状态行或完整正文发生变化");
             check(List.of("GET", "/api/records?q=%22software%20engineering%22&type=dataset&size=5",
-                    "application/json", "ResearchRadar/0.1.0 (+https://github.com/2206113885/research-radar)",
+                    "application/json", "ResearchRadar/0.1.1 (+https://github.com/2206113885/research-radar)",
                     "false").equals(seen.get()), "实际请求不符：" + seen.get());
         } finally {
             server.stop(0);

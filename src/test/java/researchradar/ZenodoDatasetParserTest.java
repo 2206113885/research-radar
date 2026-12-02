@@ -49,6 +49,33 @@ class ZenodoDatasetParserTest {
         assertTrue(result.skipped().isEmpty());
     }
 
+    /** 数字及带关系的计数都保留精度。缺失总数的满页仍可能需要再请求一次。
+     * @throws IOException 构造或解析响应失败 */
+    @Test
+    void distinguishesExactCountsFromLowerBoundsAndUnknownCounts() throws IOException {
+        var root = numberedPage(1, 1, 26, "?page=2");
+        var integer = parser.parse(root.toString(), WINDOW);
+        assertEquals(new ZenodoDatasetParser.Total(26, true), integer.total());
+        assertEquals(2, integer.nextPage().orElseThrow());
+        var total = ((ObjectNode) root.path("hits")).putObject("total").put("value", 26);
+        total.put("relation", "eq");
+        assertEquals(new ZenodoDatasetParser.Total(26, true), parser.parse(root.toString(), WINDOW).total());
+        total.put("relation", "gte");
+        assertEquals(new ZenodoDatasetParser.Total(26, false), parser.parse(root.toString(), WINDOW).total());
+        assertEquals(new ZenodoDatasetParser.Total(0, false), parser.parse(response(), WINDOW).total());
+    }
+
+    /** 已提供的分页元数据类型或含义错误时拒绝整页。
+     * @param fields 插入外层 JSON 的完整字段组 */
+    @ParameterizedTest
+    @ValueSource(strings = {"\"hits\":{\"hits\":[],\"total\":-1}", "\"hits\":{\"hits\":[],\"total\":1.5}",
+            "\"hits\":{\"hits\":[],\"total\":\"2\"}", "\"hits\":{\"hits\":[],\"total\":{\"value\":2}}",
+            "\"hits\":{\"hits\":[{}],\"total\":0}", "\"hits\":{\"hits\":[]},\"links\":[]",
+            "\"hits\":{\"hits\":[]},\"links\":{\"next\":true}"})
+    void rejectsMalformedPaginationFields(String fields) {
+        assertThrows(IOException.class, () -> parser.parse("{" + fields + "}", WINDOW));
+    }
+
     /** 分别检查空正文、错误顶层类型及两层 hits 缺失或类型不符。
      * @param body 独立构造的无效整体结构 */
     @ParameterizedTest
@@ -69,11 +96,11 @@ class ZenodoDatasetParserTest {
         assertTrue(failure.getMessage().contains("JSON 无效"));
     }
 
-    /** 服务端违背页大小时整页失败，不能只取前五条而悄悄丢失其余元素。 */
+    /** 以独立写出的 26 个元素越过匿名页上限，整页拒绝可避免截断后继续保存。 */
     @Test
     void rejectsOversizedPage() {
-        String sixHits = String.join(",", Collections.nCopies(6, "{}"));
-        String body = "{\"hits\":{\"hits\":[" + sixHits + "]}}";
+        String oversized = String.join(",", Collections.nCopies(26, "{}"));
+        String body = "{\"hits\":{\"hits\":[" + oversized + "]}}";
         assertTrue(assertThrows(IOException.class, () -> parser.parse(body, WINDOW))
                 .getMessage().contains("页大小"));
     }
