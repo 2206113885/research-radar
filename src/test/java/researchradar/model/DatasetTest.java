@@ -34,19 +34,20 @@ public final class DatasetTest {
      * @throws AssertionError 任一字段的值发生变化时抛出
      */
     private static void testFieldValues() {
-        Dataset dataset = new Dataset("001", " 标题 ", "第一行\n第二行", "库", DATE, LINK);
+        Dataset dataset = new Dataset("001", " 标题 ", " 第一行\n第二行\t", "库", DATE, LINK);
         // equals 比较值，适用于 String、LocalDate 和 URI；用 == 会比较是否为同一对象。
         checkEqual("id", "001", dataset.getId());
         checkEqual("title", " 标题 ", dataset.getTitle());
-        checkEqual("description", "第一行\n第二行", dataset.getDescription());
+        checkEqual("description", " 第一行\n第二行\t", dataset.getDescription());
+        checkEqual("有描述", true, dataset.hasDescription());
         checkEqual("source", "库", dataset.getSource());
         checkEqual("publicationDate", DATE, dataset.getPublicationDate());
         checkEqual("link", LINK, dataset.getLink());
     }
 
     /**
-     * 每次只换掉一个有效字段，这样抛出的异常可以归因到该输入。
-     * @throws AssertionError 构造成功或抛出的异常类型与约定不符时抛出
+     * 每次只换掉一个字段。五项必填字段继续报错，描述的不同缺失形式都能安全读回。
+     * @throws AssertionError 构造、缺失值或异常类型与约定不符
      */
     private static void testMissingValues() {
         // () -> ... 表示一段稍后运行的动作。延迟执行才能在辅助方法内部检查异常。
@@ -54,8 +55,11 @@ public final class DatasetTest {
                 () -> new Dataset(null, "题", "文", "源", DATE, LINK));
         expectFailure("title", IllegalArgumentException.class,
                 () -> new Dataset("1", "", "文", "源", DATE, LINK));
-        expectFailure("description", IllegalArgumentException.class,
-                () -> new Dataset("1", "题", " \t", "源", DATE, LINK));
+        for (String absent : new String[]{null, "", " \t\r\n　"}) {
+            Dataset record = new Dataset("1", "题", absent, "源", DATE, LINK);
+            checkEqual("description", "", record.getDescription());
+            checkEqual("缺描述", false, record.hasDescription());
+        }
         expectFailure("source", IllegalArgumentException.class,
                 () -> new Dataset("1", "题", "文", "\n", DATE, LINK));
         expectFailure("publicationDate", NullPointerException.class,

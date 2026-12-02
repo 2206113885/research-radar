@@ -37,7 +37,7 @@ public final class Main {
     public static void main(String[] args) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.2-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo]");
+            System.out.println("用法：java -jar target/research-radar-0.1.3-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return;
         }
@@ -73,7 +73,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.2 | 模拟数据");
+        System.out.println("Research Radar V0.1.3 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -130,7 +130,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.2 | 已保存的记录");
+        System.out.println("Research Radar V0.1.3 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }
@@ -179,12 +179,14 @@ public final class Main {
      * @throws NullPointerException 传入空引用，无法读取字段时抛出
      */
     static String formatDataset(Dataset dataset) {
+        // 只在组织详情时加入阅读提示，筛选器与存储读取的始终是领域对象的原值。
+        String description = dataset.hasDescription() ? dataset.getDescription() : "未提供";
         // 每一行通过 getter 读取字段。连接日期和 URI 时 Java 会使用它们的字符串表示。
         // join 只在相邻行之间插入当前系统的换行符；最终输出的行尾由 println 补上。
         return String.join(System.lineSeparator(),
                 "ID：" + dataset.getId(),
                 "标题：" + dataset.getTitle(),
-                "描述：" + dataset.getDescription(),
+                "描述：" + description,
                 "数据来源：" + dataset.getSource(),
                 "发布日期：" + dataset.getPublicationDate(),
                 "数据集链接：" + dataset.getLink());

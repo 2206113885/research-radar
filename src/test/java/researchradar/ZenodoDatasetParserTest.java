@@ -27,9 +27,9 @@ class ZenodoDatasetParserTest {
     void mapsSixFieldsAndAccountsForEveryHit() throws IOException {
         var result = parser.parse(page(), WINDOW);
         assertEquals(5, result.rawCount());
-        assertEquals(List.of("101", "002", "103"), result.datasets().stream().map(Dataset::getId).toList());
-        assertEquals(List.of("第 4 条：/metadata/resource_type/type 不是 dataset",
-                "第 5 条：/metadata/description 需要非空字符串"), result.skipped());
+        assertEquals(List.of("101", "002", "103", "105"), result.datasets().stream().map(Dataset::getId).toList());
+        assertEquals(List.of("第 4 条：/metadata/resource_type/type 不是 dataset"), result.skipped());
+        assertEquals("", result.datasets().getLast().getDescription());
         Dataset first = result.datasets().getFirst();
         assertEquals("Software Engineering \"回归\" 🧪", first.getTitle());
         assertEquals("<p>中文 &amp; 转义</p>\n路径 C:\\data", first.getDescription());
@@ -143,7 +143,7 @@ class ZenodoDatasetParserTest {
      * @throws IOException 读取样本失败 */
     @ParameterizedTest
     @ValueSource(strings = {"/id", "/created", "/metadata/resource_type/type", "/metadata/title",
-            "/metadata/description", "/metadata/publication_date", "/links/self_html"})
+            "/metadata/publication_date", "/links/self_html"})
     void skipsMissingNullBlankOrWrongFields(String pointer) throws IOException {
         ObjectNode record = first();
         int slash = pointer.lastIndexOf('/');
@@ -157,6 +157,51 @@ class ZenodoDatasetParserTest {
         assertSkipped(record, pointer);
         parent.put(field, true);
         assertSkipped(record, pointer);
+    }
+
+    /** 缺键由固定响应的第 5 条覆盖。这里逐一解析显式 null、空串和纯空白三种 JSON 值。
+     * @param value 替换 description 的 JSON 字面量
+     * @throws IOException 创建或解析固定响应失败 */
+    @ParameterizedTest
+    @ValueSource(strings = {"null", "\"\"", "\" \\t\\r\\n　\""})
+    void acceptsAbsentDescriptionValues(String value) throws IOException {
+        ObjectNode record = first();
+        ((ObjectNode) record.path("metadata")).set("description", JSON.readTree(value));
+        var page = parser.parse(response(record), WINDOW);
+        assertTrue(page.skipped().isEmpty());
+        assertEquals(1, page.datasets().size());
+        assertEquals("", page.datasets().getFirst().getDescription());
+    }
+
+    /** 数字、布尔、数组与对象即使含关键词也属于类型错误，后面的合法记录仍能通过。
+     * @param value 非字符串且非 null 的 JSON 值
+     * @throws IOException 创建或解析固定响应失败 */
+    @ParameterizedTest
+    @ValueSource(strings = {"42", "true", "[\"code review\"]", "{\"text\":\"code review\"}"})
+    void skipsWrongDescriptionTypes(String value) throws IOException {
+        ObjectNode record = first();
+        ((ObjectNode) record.path("metadata")).set("description", JSON.readTree(value));
+        assertSkipped(record, "/metadata/description 需要字符串或 null");
+    }
+
+    /** 前后空白、HTML 与换行均属于有内容的原文，比较整串能检出误用 strip 或清理 HTML。
+     * @throws IOException 创建或解析固定响应失败 */
+    @Test
+    void keepsProvidedDescriptionVerbatim() throws IOException {
+        String original = " \t<p>回归 &amp; 🧪</p>\r\n第二行　";
+        ObjectNode record = first();
+        ((ObjectNode) record.path("metadata")).put("description", original);
+        assertEquals(original, parser.parse(response(record), WINDOW).datasets().getFirst().getDescription());
+    }
+
+    /** 同条记录既缺描述又缺链接，跳过原因必须指向仍为必填的页面链接。
+     * @throws IOException 创建或解析固定响应失败 */
+    @Test
+    void missingDescriptionStillRequiresAValidLink() throws IOException {
+        ObjectNode record = first();
+        ((ObjectNode) record.path("metadata")).remove("description");
+        ((ObjectNode) record.path("links")).remove("self_html");
+        assertSkipped(record, "/links/self_html");
     }
 
     /** 日期缺少精度、日历上不存在或含时刻时，不能用 created 填补发布日期。

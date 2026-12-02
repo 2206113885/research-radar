@@ -235,8 +235,26 @@ final class ZenodoDatasetParser {
         } catch (DateTimeParseException invalid) {
             throw new IllegalArgumentException("/metadata/publication_date 需要有效的 ISO 完整日期", invalid);
         }
-        return new Dataset(id, text(hit, "/metadata/title"), text(hit, "/metadata/description"),
+        return new Dataset(id, text(hit, "/metadata/title"), readDescription(hit),
                 "Zenodo", publicationDate, pageLink(text(hit, "/links/self_html")));
+    }
+
+    /**
+     * 读取可选描述。先区分 JSON 类型，字符串的空白判断由领域对象统一完成。
+     * @param hit 当前候选记录
+     * @return JSON 解码后的字符串原文，属性缺失或显式为 null 时返回 null
+     * @throws IllegalArgumentException 属性有值但类型不是字符串
+     */
+    private static String readDescription(JsonNode hit) {
+        JsonNode value = hit.at("/metadata/description");
+        if (value.isMissingNode() || value.isNull()) {
+            return null;
+        }
+        // textValue 只读取文本节点。先检查类型，防止数字、布尔值或容器被当作缺失。
+        if (!value.isTextual()) {
+            throw new IllegalArgumentException("/metadata/description 需要字符串或 null");
+        }
+        return value.textValue();
     }
 
     /**

@@ -72,6 +72,7 @@ public final class DatasetFilter {
 
     /**
      * 两个字段各折叠一次大小写，再按词表顺序逐词做连续子字符串匹配。
+     * 缺失描述在 Dataset 中是空串，所有关键词均非空，此时只有标题可能命中。
      * @param dataset 待判断的有效数据集
      * @return 命中的关键词快照，同一词命中两个字段也只出现一次
      * @throws NullPointerException 数据集为 null

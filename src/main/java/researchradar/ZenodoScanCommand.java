@@ -51,13 +51,16 @@ final class ZenodoScanCommand {
             // 由存储在同一把锁内判重和写入，避免先读历史估算新增、随后被另一个写入者抢先保存。
             DatasetStore.SaveResult saved = store.mergeAndSave(matches.stream().map(Match::dataset).toList());
 
-            out.println("Research Radar V0.1.2 | Zenodo 扫描报告");
+            out.println("Research Radar V0.1.3 | Zenodo 扫描报告");
             out.println("记录创建时间（UTC，含两端）：" + window.start() + " 至 " + window.end());
             out.println("关键词配置来源：" + config.source());
             out.println("启用关键词（" + keywords.size() + " 个）：" + String.join("、", keywords));
             out.println("请求预算：每页 " + ZenodoClient.SCAN_PAGE_SIZE + " 条，最多 " + ZenodoScanBatch.MAX_PAGES + " 页");
             batch.printSummary(out);
             out.println("筛选命中数：" + matches.size());
+            // 这一子集说明有多少次有效输入凭标题入选；同一身份是否新增由锁内保存结果决定。
+            out.println("筛选命中且缺少描述的记录数："
+                    + matches.stream().filter(match -> !match.dataset().hasDescription()).count());
             out.println("筛选排除数：" + (candidates.size() - matches.size()));
             printKeywordCounts(out, keywords, matches);
             out.println("新增数量：" + saved.added());

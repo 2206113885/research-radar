@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-V0.1.2 可以用一份词表在 Zenodo 上发现最近 168 小时创建的软件工程数据集。默认启用 18 个短语，一次 OR 查询共用最多 10 页的预算。报告说明每个词命中了多少个有效候选、哪些记录是新发现，以及每条新发现为什么入选。
+Research Radar 用一份词表发现 Zenodo 最近 168 小时创建的软件工程数据集。V0.1.3 支持描述缺失的候选。只要其他字段合格且标题命中，就能入选并参与历史去重。扫描报告列出缺描述的有效记录数，以及其中凭标题入选的条数。
 
 ## 第一次运行
 
@@ -11,11 +11,11 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.2-all.jar --scan-zenodo
-java -jar target/research-radar-0.1.2-all.jar --list-saved
+java -jar target/research-radar-0.1.3-all.jar --scan-zenodo
+java -jar target/research-radar-0.1.3-all.jar --list-saved
 ~~~
 
-扫描匿名读取元数据，保存到启动目录下的 `data/datasets.properties`。需要系统代理时可在 `-jar` 前加入 `-Djava.net.useSystemProxies=true`。想先用隔离的历史体验扫描，可按开发报告中的临时目录命令运行。[真实扫描与复现方法](docs/reports/V0.1.2.md)
+扫描匿名读取元数据，保存到启动目录下的 `data/datasets.properties`。需要系统代理时可在 `-jar` 前加入 `-Djava.net.useSystemProxies=true`。想先用隔离的历史体验扫描，可按开发报告中的临时目录命令运行。[真实扫描与复现方法](docs/reports/V0.1.3.md)
 
 ## 调整本次扫描的关键词
 
@@ -34,7 +34,7 @@ developer-LLM interaction
 
 ## 六种命令
 
-以下参数接在 `java -jar target/research-radar-0.1.2-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.3-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -50,13 +50,13 @@ developer-LLM interaction
 ## 扫描选取哪些记录
 
 - **平台候选。** 例如 `("coding agent" OR "code review") AND created:[起点 TO 终点]` 将两个短语都限制在同一个 168 小时 UTC 闭区间。每页发送相同的 `q` 和 `type=dataset&size=25&sort=mostrecent`，只有页号递增。Zenodo 的搜索端点允许匿名每页最多 25 条、每分钟最多 30 次请求。[搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [搜索限流公告](https://newsletters.zenodo.org/archive/api-announcement-2026-nov)
-- **字段转换。** 从 `hits.hits` 逐条读取。模型需要完整的 ID、标题、描述、发布日期及页面链接，来源固定为 Zenodo。`created` 只用于核对候选窗口，`metadata.publication_date` 才写入发布日期。描述保留原始 HTML、换行和 Unicode。跳过项按页号与页内序号列出原因。[映射规则和字段表](docs/architecture.md)
+- **字段转换。** 每条数据集需要 ID、标题、来源、发布日期和页面链接，解析器把来源设为 Zenodo。`created` 用来核对窗口，`metadata.publication_date` 写入发布日期。描述可省略，JSON `null`、空串和纯空白也表示缺失。有正文时完整保留原文，包括首尾空白、HTML 和换行。描述类型错误会跳过该条，报告列出页号、序号和原因。[映射规则和字段表](docs/architecture.md)
 - **本地筛选。** `DatasetFilter` 在标题和描述原文中忽略大小写查找连续子字符串。任意一词命中，当前输入就入选一次，同时保留它命中的全部词。平台还可以命中其他索引字段，HTML 标签也可能打断短语。主题相关性需要研究者判断。
 - **历史与报告。** 在同一次保存中按“来源原文 + ID 原文”判重，保留首次写入的内容和顺序。报告中有三组可核对的数量关系。原始数等于有效数加跳过数，有效数等于筛选命中数加筛选排除数，命中数等于新增数加重复数。保存后的历史总数还包括以前已存的记录和模拟记录。
 
 ## 怎样读分页结果
 
-本版真实扫描五页分别收到 25、25、25、25、19 条，取得 119 个不同 ID，候选覆盖为 119/119。三条缺少有效描述，其余 116 条中有 51 条通过本地筛选。逐词计数合计 56，因为五条记录各命中两个词。以原有 21 条历史的副本为起点，临时历史新增 30 条。报告对每个词按有效候选 ID 去重，跨词可交叉。领域召回率需要另外标定包括漏检项在内的相关数据集全集。[逐词统计、真实窗口与磁盘核对](docs/reports/V0.1.2.md)
+本版一次真实扫描取得 121 个不同候选 ID，分五页自然结束，121 条均通过字段校验。**3 条缺少描述，其中 2 条标题命中并新增，1 条标题未命中。** 全批命中 54 条，相对于 21 条旧历史的副本，新增 33 条、重复 21 条。若要看字段规则本身的影响，可以复跑同一份五条固定响应，两个版本只在 `105` 的去留上有差别。[固定响应对照、真实窗口与磁盘核对](docs/reports/V0.1.3.md)
 
 | 观察到的分页信息 | 程序如何处理 |
 | --- | --- |
@@ -72,12 +72,14 @@ developer-LLM interaction
 
 默认历史是**启动 JVM 时所在目录**下的 `data/datasets.properties`。与旧版本共用 UTF-8 六字段 Properties，原有来源与 ID 可直接参与去重。首次列出空历史只读。首次成功保存（包括空批次）会创建文件。要保留自己的扫描历史，每次从同一工作目录启动。
 
+缺描述的记录会显式写出类似 `dataset.0.description=` 的一行。重新打开历史时，详情显示“描述：未提供”。单独删掉整个属性会使历史缺键，程序报告文件损坏并保留原文件。旧版 V0.1.2 要求描述有正文，含空描述的新历史请使用 V0.1.3 读取。
+
 想单独体验首次和重复保存，可以在项目根目录执行这组命令。先确认启动器显示 Java 21。如果系统按目录切换版本，可以把 `java_bin` 设为 JDK 21 中 `bin/java` 的绝对路径。
 
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.2-all.jar"
+jar_path="$PWD/target/research-radar-0.1.3-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -98,14 +100,14 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.2.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.2-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.1.3.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.3-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-本版在 JDK 21 上通过 112 项测试，覆盖原有 98 项行为并新增 14 项。固定 JSON、随机回环端口和临时文件用于核对实际请求、筛选原因、保存结果及各阶段的失败保护。依赖已缓存时可用 `./mvnw -o test` 复跑。
+本版在 JDK 21 上通过 124 项测试。固定 JSON、随机回环端口和临时文件覆盖描述的不同缺失形式、错误类型、标题命中、显式空属性、历史缺键保护，以及原有配置、分页、并发与超时行为。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 
 - 沿命令跟踪一次真实扫描。[入口](src/main/java/researchradar/Main.java) · [扫描命令](src/main/java/researchradar/ZenodoScanCommand.java) · [有界分页](src/main/java/researchradar/ZenodoScanBatch.java) · [HTTP 客户端](src/main/java/researchradar/ZenodoClient.java) · [JSON 解析器](src/main/java/researchradar/ZenodoDatasetParser.java)
 - 修改规则、预测重复扫描的结果，或学习如何区分单元测试与集成测试。[架构说明](docs/architecture.md) · [中文学习笔记](docs/learning-notes.md) · [固定响应](src/test/resources/zenodo/recent-page.json)
-- 查阅真实日期范围、逐词计数、测试与打包证据。[V0.1.2 开发审阅报告](docs/reports/V0.1.2.md) · [V0.1.1 分页报告](docs/reports/V0.1.1.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
+- 查阅字段规则、同输入对照和真实验收。[V0.1.3 开发审阅报告](docs/reports/V0.1.3.md) · [V0.1.2 关键词报告](docs/reports/V0.1.2.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md)
 
 每次扫描最多接收 250 条原始候选。18 个默认短语提供一个可调整的起点。扩大词表也可能带入仅在背景介绍中提到相关术语的记录，或使同一窗口更快达到页数预算。学习笔记说明如何用人工标注评估词库。[中文学习笔记](docs/learning-notes.md)

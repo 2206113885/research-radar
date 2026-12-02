@@ -1,13 +1,13 @@
-# V0.1.2 架构
+# V0.1.3 架构
 
 ## 一次扫描的执行顺序
 
 1. `Main` 识别 `--scan-zenodo`，绑定默认历史路径，以一次 `Instant.now()` 构造 `ZenodoScanWindow`。该对象固定截止时刻并计算七天前的起点，请求、验收每条记录和报告都使用同一对边界。
 2. `ZenodoScanCommand` 先加载 `KeywordConfig`。配置快照给出来源和本次的 `DatasetFilter`。批次用筛选器的有序词表和窗口生成一个查询字符串，从页号 1 开始，每轮只调用一次 `ZenodoClient.fetchRecent(query, number)`。完整正文超时会取消等待，中断会恢复线程标志。非 2xx 在进入解析器前抛出异常。
-3. `ZenodoDatasetParser` 读取整份文档，验证 `hits.hits`、`hits.total` 和 `links.next`，分别返回有序的有效记录、跳过原因和原始候选身份。批次累积各页，依据分页信号决定是否需要下一次查询。任何页失败都会带页号抛出异常，此时尚未打开历史。
+3. `ZenodoDatasetParser` 读取整份文档，验证 `hits.hits`、`hits.total` 和 `links.next`。对单条候选先核对平台字段和类型，再构造 `Dataset`。描述缺失时仍检查页面链接等必填项。批次按页累积有效记录、跳过原因和原始候选身份。任何页失败都会带页号抛出异常，此时尚未打开历史。
 4. `DatasetFilter.findMatches` 把每条有效记录与全部词比较。标题或描述命中任一词，就产生一个 `Match`，其中保留原对象及按词表顺序排列的全部命中词。结果保留输入顺序和跨页重现，供存储层逐项判重。
 5. `DatasetStore.mergeAndSave` 在原有锁的保护下加载历史，逐条调用 `DatasetCatalog.add`。只有首次加入的对象才进入本批新增清单。完整目录写入临时文件，关闭字符流后原子替换历史。返回的 `SaveResult` 提供新增清单、重复数和总数，`added()` 取清单长度。
-6. 命令从同一个 `SaveResult` 打印新增数和新增详情。对其中每个已保存的对象，使用原筛选器计算该版本标题和描述命中的词。逐词统计则来自本批全部有效命中，包含历史中已存的记录。报告还列出分页状态、候选覆盖和跳过原因。配置、传输、整页解析或保存抛出 `IOException` 时，入口得到退出码 1，原因进入标准错误。
+6. 保存成功后，批次和命令分别从有效记录和筛选命中计算缺描述条数。命令从同一个 `SaveResult` 打印新增数和新增详情，详情共享 `Main.formatDataset` 的“未提供”提示。每项新增的命中原因由已保存的首次内容决定。逐词统计来自本批全部有效命中，包含历史中已存的记录。配置、传输、整页解析或保存抛出 `IOException` 时，入口得到退出码 1，原因进入标准错误。
 
 ## 类的职责
 
@@ -59,6 +59,8 @@
 
 **本地命中和逐词计数。** 一次有效输入带有三个命中词时，筛选命中数增加一。每词各有一个 `Set<String>` 收集与之匹配的 Zenodo ID，整批另用一个集合统计不同的命中 ID。若下一页再次出现相同 ID，同一词的集合大小保持原值。若后一次的标题含有新的词，该 ID 可以进入那个词的集合。零命中的词也有一行报告。每词可交叉，逐词数相加得到的是“词与 ID”的配对数。
 
+**字段完整性。** `原始数 = 有效数 + 跳过数`。在有效列表上统计 `!dataset.hasDescription()`，得到进入筛选的缺描述条数。在命中列表上使用同一条件，得到其中凭标题入选的条数。两数之差是因标题未命中而排除的缺描述记录数。同一身份出现两次会分别参与这两项统计。已因其他字段错误跳过的候选只进入跳过数。
+
 **本地新增。** 每次命中都送入同一个 `DatasetStore.mergeAndSave` 调用。来源与 ID 的联合身份同时处理原有历史与本批早先出现的命中。因此 `有效数 = 筛选命中数 + 排除数`，`筛选命中数 = 新增数 + 重复数`。新增详情的关键词取决于首次保存的内容，六字段模型和历史格式继续通用。
 
 ## 从一条 Zenodo 命中到一个 Dataset
@@ -69,16 +71,16 @@
 | --- | --- | --- |
 | `id` | JSON 正整数按十进制无损转换，非空白字符串按原文保留。拒绝小数与其他类型 | `Dataset.id` |
 | `metadata.title` | 必填非空白字符串 | `Dataset.title` |
-| `metadata.description` | 必填非空白字符串，HTML 作为文本保存 | `Dataset.description` |
+| `metadata.description` | 缺键或 JSON `null` 传入空引用。字符串传原文，其他类型逐条报错。构造时将空引用、空串、纯空白统一为 `""` | `Dataset.description` |
 | 固定来源 `Zenodo` | 所有通过该解析器的记录共用 | `Dataset.source` |
 | `metadata.publication_date` | `LocalDate.parse` 要求有效、完整的 ISO 日历日期。年、年月和假闰日会跳过 | `Dataset.publicationDate` |
 | `links.self_html` | 必填，须为带主机的绝对 HTTP(S) URI。保留响应中明确给出的页面地址 | `Dataset.link` |
 | `metadata.resource_type.type` | 必填字符串且等于 `dataset` | 类型校验 |
 | 顶层 `created` | 必须是带偏移的 ISO 日期时间，换算到 UTC 后核对闭区间 | 近期候选校验，不写入历史 |
 
-字符串 `"002"` 保留前导零，数字 `101` 与字符串 `"101"` 都映射为身份中的 `101`。`links.self` 可以是 API 地址，缺少 `self_html` 时报告该字段缺失。缺失的发布日期和描述也各有诊断。两条来源与 ID 一致而内容不同的记录只保留首次内容。
+字符串 `"002"` 保留前导零，数字 `101` 与字符串 `"101"` 都映射为身份中的 `101`。`links.self` 可以是 API 地址，缺少 `self_html` 或发布日期会产生对应的诊断。两条来源与 ID 一致而内容不同的记录只保留首次内容。
 
-**记录级错误。** 元素不是对象、类型不是 dataset、字段缺失或为 null、类型错误、日期或地址无效、创建时间越界时，跳过这一条。页号和数组序号都从 1 开始，每条记录报告第一个未满足的条件。保留其余合格项继续筛选。
+**记录级错误。** 元素或资源类型错误、必填字段缺失、描述类型错误、日期或地址无效、创建时间越界时，跳过这一条。页号和数组序号都从 1 开始，每条记录报告第一个未满足的条件。保留其余合格项继续筛选。
 
 **整页错误。** JSON 截断、尾随内容、重复键、缺少合法数组，分页字段无效或服务端超出每页 25 条上限时，整次扫描失败。解析完成之前不会创建历史目录或打开锁文件。无后续信号的空数组会结束分页，首次成功保存空批次时文件包含 `count=0`。
 
@@ -88,8 +90,10 @@
 
 历史仍使用 UTF-8 Properties 的 `count` 和六个有编号的字段。有效或悬空的最终路径符号链接均不能作为保存目标。读取与编码失败、历史损坏、锁冲突和替换失败都会返回错误。此机制面向遵守同一保存协议的写入者，要求本机文件系统支持同目录原子替换。每次成功扫描都完整读写历史，包括零命中和全重复的批次。
 
+`DatasetStore.required` 先检查属性名是否存在，再把值传给构造方法。外部 JSON 允许来源省略描述，Research Radar 写出的快照要求六个属性名齐全。`dataset.0.description=` 的值可以合法读回为空串，删掉这一行会使整个快照读取失败。V0.1.3 可直接读取 V0.1.2 的合法文件，原有记录先于新增项进入目录。[六键兼容性测试](../src/test/java/researchradar/store/DatasetDescriptionStoreTest.java)
+
 ## 其他五种入口
 
 无参数及单关键词从三条模拟数据开始。`--save-demo` 把模拟记录交给同一存储，`--list-saved` 恢复已保存的全部来源。`--fetch-zenodo` 沿用原有短语、类型和页大小，成功时原样输出正文。真实扫描和模拟保存在同一工作目录中共用历史，来源不同的同 ID 仍各自独立。
 
-每页容量来自 Records 文档，创建时间字段与降序映射分别见搜索指南和项目配置。[Zenodo 搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg#L546-L549) · [本版测试与线上证据](reports/V0.1.2.md)
+每页容量来自 Records 文档，创建时间字段与降序映射分别见搜索指南和项目配置。[Zenodo 搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg#L546-L549) · [本版测试与线上证据](reports/V0.1.3.md)

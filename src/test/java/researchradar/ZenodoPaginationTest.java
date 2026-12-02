@@ -50,7 +50,8 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
         String other = "http://localhost:" + server.getAddress().getPort() + "/unused?size=1&type=other&page=2";
         servePage(1, numberedPage(300, 25, 53, other));
         var second = numberedPage(325, 25, 53, "?page=3");
-        ((ObjectNode) second.at("/hits/hits/9/metadata")).remove("description");
+        ((ObjectNode) second.at("/hits/hits/9/metadata")).put("description", 7);
+        ((ObjectNode) second.at("/hits/hits/10/metadata")).remove("description");
         servePage(2, second);
         var third = numberedPage(350, 3, 53, null);
         ((ObjectNode) third.at("/hits/hits/1/metadata")).put("title", "仅平台索引匹配");
@@ -61,7 +62,8 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
                 "第 3 页：HTTP 200，3 条", "实际获取记录数：53", "平台报告的候选总数：53",
                 "是否达到页数上限：否", "是否存在尚未获取的候选记录：否（按本次平台响应）",
                 "分页结束原因：不足一页且无后续信号", "平台候选覆盖比例：53/53（100.0%）",
-                "有效数据集数：52", "跳过数量：1", "  第 2 页第 10 条：/metadata/description 需要非空字符串",
+                "有效数据集数：52", "有效数据集中缺少描述的记录数：1", "筛选命中且缺少描述的记录数：1",
+                "跳过数量：1", "  第 2 页第 10 条：/metadata/description 需要字符串或 null",
                 "筛选命中数：51", "筛选排除数：1", "新增数量：51", "重复数量：0", "保存后的历史总数：51");
         assertEquals(3, requests.size());
         for (int i = 0; i < requests.size(); i++) {
@@ -118,22 +120,24 @@ class ZenodoPaginationTest extends ZenodoScanTestSupport {
     @Test
     void distinguishesSeenCandidatesFromNewDiscoveries() throws IOException {
         servePage(1, (ObjectNode) JSON.readTree(page()));
-        assertEquals(0, scan().code()); // 历史已有 101 和 002。
+        assertEquals(0, scan().code()); // 固定页先保存 101、002 和仅凭标题命中的 105。
         requests.clear();
         servePage(1, numberedPage(101, 25, 28, "?page=2"));
         var second = numberedPage(125, 3, 28, null);
         ((ObjectNode) second.at("/hits/hits/0/metadata")).put("title", "software engineering 跨页变更");
         servePage(2, second);
         Run result = scan();
-        assertReport(result, "实际获取记录数：28", "筛选命中数：28", "新增数量：26", "重复数量：2",
+        assertReport(result, "实际获取记录数：28", "筛选命中数：28", "新增数量：25", "重复数量：3",
                 "保存后的历史总数：28", "可辨认的不同候选 ID 数：27", "平台候选覆盖比例：27/28（96.4%）",
                 "是否存在尚未获取的候选记录：是（按平台总数与已见候选比较）");
         List<Dataset> disk = new DatasetStore(history).load().getDatasets();
         assertEquals("Software Engineering \"回归\" 🧪", disk.getFirst().getTitle());
         assertEquals("002", disk.get(1).getId());
+        assertEquals("105", disk.get(2).getId());
+        assertEquals("", disk.get(2).getDescription(), "已有的空描述也须保留首次内容");
         assertEquals("software engineering 样本 125", disk.get(25).getTitle());
-        List<String> added = IntStream.rangeClosed(102, 127).mapToObj(Integer::toString).toList();
-        assertEquals(added, disk.subList(2, disk.size()).stream().map(Dataset::getId).toList());
+        List<String> added = IntStream.rangeClosed(102, 127).filter(id -> id != 105).mapToObj(Integer::toString).toList();
+        assertEquals(added, disk.subList(3, disk.size()).stream().map(Dataset::getId).toList());
         assertEquals(added.stream().map(id -> "ID：" + id).toList(), detailIds(result));
     }
 

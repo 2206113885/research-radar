@@ -1,6 +1,40 @@
 # Research Radar 学习笔记
 
-## V0.1.2 · 从一份词表追踪到一条新发现
+## V0.1.3 · 数据集有标题，却没有描述
+
+### 从一条真实诊断修订构造规则
+
+最早的三条模拟数据都写了介绍，构造方法也要求描述含有非空白文字。V0.1.2 的一次真实扫描有三条记录因描述被跳过。此时筛选器还没读到标题。要判断这个约束是否过严，可以看固定样本 `105`，它有合法的身份、类型、日期和链接，标题本身就包含 `Software engineering`。让它进入筛选只需要把描述改为可选。[固定样本](../src/test/resources/zenodo/recent-page.json) · [本轮同输入实验](reports/V0.1.3.md)
+
+**不变量**是每个已成功构造的对象都满足、在其生命周期内持续成立的条件。在 `Dataset` 中，ID、标题、来源都含有非空白文本，日期和地址都有值。描述可以没有内容，读取它总能得到一个 `String`。`final` 字段在构造时完成赋值，`hasDescription()` 直接从该字符串判断是否有描述。新增一份布尔状态会带来让两个值保持同步的额外责任。[领域对象](../src/main/java/researchradar/model/Dataset.java)
+
+### 四种输入如何变成一个可读的值
+
+| 平台描述输入 | 在 Java 一侧观察到的情况 | 对象中的值 |
+| --- | --- | --- |
+| 整个键省略、显式 `null` | Jackson 分别读到缺失节点和空值节点，解析器向构造方法传 `null` | `""` |
+| `""` | 一个长度为 0 的字符串对象 | `""` |
+| `" \t\n　"` | 字符实际存在，`String.isBlank()` 为真 | `""` |
+| `"  <p>日志</p>\n"` | 含正文，解码后的首尾空白、换行及标签都属于原文 | 完整原文 |
+| 数字、布尔值、数组或对象 | JSON 提供了类型错误的值，解析器可以指出错误字段 | 跳过这条候选，继续处理同页后续记录 |
+
+`null` 表示没有对象可供调用，`""` 本身是字符串，可以安全地调用 `contains`。构造方法先判断 `description == null`，Java 的 `||` 会在左侧为真时跳过右侧的 `isBlank()`。有非空白字符就保存输入原文，连首尾空格也保留。解析器先区分 JSON 类型，避免把 `42` 或数组里的文本送进匹配器。这两处检查各自使用了所在层才有的信息，是这次修改中的防御性编程。[解析器](../src/main/java/researchradar/ZenodoDatasetParser.java) · [字段变体测试](../src/test/java/researchradar/ZenodoDatasetParserTest.java)
+
+### 一处领域规则如何影响筛选、展示和磁盘
+
+先查谁创建对象，再查谁读取字段。解析器、历史读取器和模拟入口都会调用同一个构造方法。改动前，生产代码里直接读取 `getDescription()` 的地方有三处。
+
+1. `DatasetFilter` 用 `Locale.ROOT` 统一大小写，按词表顺序在标题或描述里找连续子串。任何有效关键词至少有一个字符，在空串里一定找不到。缺少描述时，能否入选就取决于标题，两条都缺描述的记录可以得到不同结果。
+2. `Main.formatDataset` 同时为扫描新增详情和历史列表排版，在字段为空时打印“描述：未提供”。如果把提示写入对象，用户搜索“未提供”就可能命中一批没有正文的记录。回归测试专门把这个词设为条件，也加入了一条作者确实写了“未提供”的记录，验证后者能按原文匹配。[筛选测试](../src/test/java/researchradar/filter/MultiKeywordFilterTest.java)
+3. `DatasetStore` 用 `setProperty` 把描述连同另外五个属性一起写入。以 `dataset.2.description=` 为例，等号右侧长度为零，读回仍是 `""`。如果整行被删，`getProperty` 返回 `null`，读取器会在构造对象之前报告具体缺少的键。新程序因此既能读旧历史，也能发现文件损坏。[历史兼容性回归](../src/test/java/researchradar/store/DatasetDescriptionStoreTest.java)
+
+### 亲手复核一次字段变更
+
+在项目根目录执行 `./mvnw -Dtest=ZenodoDatasetParserTest,MultiKeywordFilterTest,DatasetDescriptionStoreTest,ZenodoScanCommandTest test`。想观察筛选与保存的区别，可在测试专用的 `recent-page.json` 第五条中分别试用含 `software engineering` 和不含任何启用词的标题，再运行 `firstScanRequestsOnePageAndSavesOnlyLocalMatches`。两种标题都能产生有效对象，只有前一种能进入新发现。测试里的预期数按仓库原样本写定，练习时可先预测哪条断言会变化。恢复样本后用 `./mvnw clean package` 核对全套测试。
+
+本次真实扫描中，3 条缺描述的有效记录有 2 条凭标题入选，1 条被筛选排除。再看固定响应，两个版本面对相同输入，`105` 的身份、标题和日期都相同，只有新版接受其缺失描述。这种对照给出了修订早期设计的可复查依据。[固定实验与真实证据](reports/V0.1.3.md)
+
+## V0.1.2 · 从一份词表追踪到一条新发现（对应当时版本）
 
 ### 改哪份文件，什么时候生效
 

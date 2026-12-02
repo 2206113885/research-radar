@@ -37,6 +37,19 @@ class MultiKeywordFilterTest {
         assertThrows(UnsupportedOperationException.class, filter.keywords()::clear);
     }
 
+    /** 缺描述的记录只能凭标题入选。把“未提供”也设成关键词，可检出展示提示混入筛选的错误。 */
+    @Test
+    void missingDescriptionsMatchOnlyOnTheTitle() {
+        var filter = DatasetFilter.forKeywords(List.of("review", "ci", "未提供"));
+        Dataset titleHit = record("3", "CI Review", null);
+        Dataset excluded = record("1", "编译记录", "　");
+        Dataset literal = record("2", "作者的说明", "未提供");
+        // 最后一条作者确实写了这三个字，应保留这项真实命中。顺序与 ID 大小无关。
+        assertEquals(List.of(new DatasetFilter.Match(titleHit, List.of("review", "ci")),
+                        new DatasetFilter.Match(literal, List.of("未提供"))),
+                filter.findMatches(List.of(titleHit, excluded, literal)));
+    }
+
     /** 在土耳其语环境用两种大小写输入，核对词表去重和标题、描述两侧的 Locale.ROOT。 */
     @Test
     void usesLanguageNeutralCaseForDeduplicationAndMatching() {

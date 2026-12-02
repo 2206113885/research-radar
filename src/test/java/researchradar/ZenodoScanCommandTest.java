@@ -56,13 +56,15 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         List<String> lines = first.out().lines().toList();
         assertTrue(lines.containsAll(List.of("第 1 页：HTTP 200，5 条",
                 "记录创建时间（UTC，含两端）：2026-11-25T00:00:00.123Z 至 2026-12-02T00:00:00.123Z",
-                "实际获取记录数：5", "有效数据集数：3", "跳过数量：2", "筛选命中数：2", "筛选排除数：1",
-                "新增数量：2", "重复数量：0", "保存后的历史总数：2", "  第 1 页第 4 条：/metadata/resource_type/type 不是 dataset",
-                "  第 1 页第 5 条：/metadata/description 需要非空字符串")), first.out());
-        assertEquals(List.of("ID：101", "ID：002"), detailIds(first));
+                "实际获取记录数：5", "有效数据集数：4", "有效数据集中缺少描述的记录数：1", "跳过数量：1",
+                "筛选命中数：3", "筛选命中且缺少描述的记录数：1", "筛选排除数：1",
+                "新增数量：3", "重复数量：0", "保存后的历史总数：3", "  第 1 页第 4 条：/metadata/resource_type/type 不是 dataset",
+                "描述：未提供")), first.out());
+        assertEquals(List.of("ID：101", "ID：002", "ID：105"), detailIds(first));
         List<Dataset> saved = new DatasetStore(history).load().getDatasets();
-        assertEquals(List.of("101", "002"), saved.stream().map(Dataset::getId).toList());
+        assertEquals(List.of("101", "002", "105"), saved.stream().map(Dataset::getId).toList());
         assertEquals("<p>中文 &amp; 转义</p>\n路径 C:\\data", saved.getFirst().getDescription());
+        assertEquals("", saved.getLast().getDescription());
         assertTrue(first.out().contains("数据集链接：https://zenodo.example/records/002"));
     }
 
@@ -102,7 +104,7 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         ObjectNode review = entry("review", "复核材料");
         ((ObjectNode) review.path("metadata")).put("description", "code review 与 CODE REVIEW");
         ObjectNode invalid = entry("invalid", "Technical Debt");
-        ((ObjectNode) invalid.path("metadata")).remove("description");
+        ((ObjectNode) invalid.path("metadata")).putArray("description").add("Technical Debt");
         body = response(firstNew, old, later, review, entry("other", "平台匹配"), invalid);
 
         Run run = scan();
@@ -170,9 +172,36 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         Run again = scan();
         assertEquals(0, again.code(), again.err());
         assertTrue(again.out().lines().toList().containsAll(List.of(
-                "筛选命中数：2", "新增数量：0", "重复数量：2", "保存后的历史总数：2", "本次没有新发现。")));
+                "筛选命中数：3", "有效数据集中缺少描述的记录数：1", "筛选命中且缺少描述的记录数：1",
+                "新增数量：0", "重复数量：3", "保存后的历史总数：3", "本次没有新发现。")));
         assertEquals(List.of(), detailIds(again));
-        assertEquals(2, new DatasetStore(history).load().size());
+        assertEquals(3, new DatasetStore(history).load().size());
+    }
+
+    /** 无描述的有效输入还包括排除项和重复项，计数应早于落盘去重。两次同身份的标题可命中不同词。
+     * @throws IOException 准备临时词表、固定响应或读取保存结果失败 */
+    @Test
+    void countsMissingDescriptionsBeforeFilteringAndDeduplication() throws IOException {
+        writeKeywords("Review\nCI\n未提供");
+        ObjectNode hit = entry("same", "CI checks");
+        ObjectNode other = entry("other", "日志");
+        ObjectNode repeated = entry("same", "review notes");
+        for (ObjectNode record : List.of(hit, other, repeated)) {
+            ((ObjectNode) record.path("metadata")).remove("description");
+        }
+        body = response(hit, other, repeated);
+        Run run = scan();
+        assertEquals(0, run.code(), run.err());
+        List<String> lines = run.out().lines().toList();
+        assertTrue(lines.containsAll(List.of("实际获取记录数：3", "有效数据集数：3", "有效数据集中缺少描述的记录数：3",
+                "跳过数量：0", "筛选命中数：2", "筛选命中且缺少描述的记录数：2", "筛选排除数：1",
+                "筛选命中的不同候选 ID 数：1", "  Review：1", "  CI：1", "  未提供：0",
+                "新增数量：1", "重复数量：1", "保存后的历史总数：1", "描述：未提供")), run.out());
+        assertEquals(List.of("ID：same"), detailIds(run));
+        assertEquals(List.of("命中关键词：CI"), lines.stream().filter(line -> line.startsWith("命中关键词：")).toList());
+        Dataset saved = new DatasetStore(history).load().getDatasets().getFirst();
+        assertEquals("CI checks", saved.getTitle());
+        assertEquals("", saved.getDescription());
     }
 
     /** 历史身份、同批重复和两条新身份交错出现，保存与报告都应保留首次内容及顺序。
@@ -188,15 +217,15 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         Run mixed = scan();
         assertEquals(0, mixed.code(), mixed.err());
         assertTrue(mixed.out().lines().toList().containsAll(List.of(
-                "筛选命中数：4", "新增数量：2", "重复数量：2", "保存后的历史总数：4",
+                "筛选命中数：4", "新增数量：2", "重复数量：2", "保存后的历史总数：5",
                 "标题：新条目 A · software engineering", "标题：新条目 B · software engineering")));
         assertEquals(List.of("ID：203", "ID：201"), detailIds(mixed));
         assertFalse(mixed.out().contains("改后的旧标题"));
         assertFalse(mixed.out().contains("同批后来的标题"));
         List<Dataset> saved = new DatasetStore(history).load().getDatasets();
-        assertEquals(List.of("101", "002", "203", "201"), saved.stream().map(Dataset::getId).toList());
+        assertEquals(List.of("101", "002", "105", "203", "201"), saved.stream().map(Dataset::getId).toList());
         assertEquals("Software Engineering \"回归\" 🧪", saved.getFirst().getTitle());
-        assertEquals("新条目 A · software engineering", saved.get(2).getTitle());
+        assertEquals("新条目 A · software engineering", saved.get(3).getTitle());
     }
 
     /** 空页是一次成功的零发现扫描，首次保存生成可再次打开的空历史。
@@ -207,7 +236,8 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         Run empty = scan();
         assertEquals(0, empty.code(), empty.err());
         assertTrue(empty.out().lines().toList().containsAll(List.of("实际获取记录数：0", "有效数据集数：0",
-                "跳过数量：0", "筛选命中数：0", "新增数量：0", "重复数量：0", "保存后的历史总数：0",
+                "有效数据集中缺少描述的记录数：0", "跳过数量：0", "筛选命中数：0", "筛选命中且缺少描述的记录数：0",
+                "新增数量：0", "重复数量：0", "保存后的历史总数：0",
                 "实际请求页数：1", "平台报告的候选总数：0", "分页结束原因：空页，分页结束",
                 "是否存在尚未获取的候选记录：否（按本次平台响应）", "平台候选覆盖比例：不适用（平台候选为 0）")));
         assertEquals(1, requests.size());
@@ -225,9 +255,9 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         assertEquals(0, result.code(), result.err());
         assertTrue(result.out().lines().toList().containsAll(List.of("实际获取记录数：2", "有效数据集数：0",
                 "跳过数量：2", "  第 1 页第 1 条：记录必须是 JSON 对象", "  第 1 页第 2 条：/created 需要非空字符串",
-                "筛选命中数：0", "新增数量：0", "重复数量：0", "保存后的历史总数：2")));
+                "有效数据集中缺少描述的记录数：0", "筛选命中数：0", "新增数量：0", "重复数量：0", "保存后的历史总数：3")));
         assertTrue(detailIds(result).isEmpty());
-        assertEquals(2, new DatasetStore(history).load().size());
+        assertEquals(3, new DatasetStore(history).load().size());
     }
 
     /** 格式错误、缺失数组、尾随第二个文档，在已有历史和新目录中都不能写入。
@@ -308,7 +338,7 @@ class ZenodoScanCommandTest extends ZenodoScanTestSupport {
         }
         Run retry = scan();
         assertEquals(0, retry.code(), retry.err());
-        assertEquals(List.of("ID：101", "ID：002"), detailIds(retry));
+        assertEquals(List.of("ID：101", "ID：002", "ID：105"), detailIds(retry));
     }
 
     /** 修改单条合成输入的身份、标题和对应页面，保留其余有效字段。

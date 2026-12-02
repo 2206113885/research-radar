@@ -182,6 +182,8 @@ final class ZenodoScanBatch {
         out.println("平台候选覆盖比例：" + coverage(exact));
         out.println("覆盖比例基于逐页观测，索引可能变化。领域数据集召回率需要独立的相关数据集全集。");
         out.println("有效数据集数：" + datasets.size());
+        // 字段完整性的分母是进入筛选的每一次有效输入，跨页重现也按出现次数计入。
+        out.println("有效数据集中缺少描述的记录数：" + datasets.stream().filter(dataset -> !dataset.hasDescription()).count());
         out.println("跳过数量：" + skipped.size());
         skipped.forEach(reason -> out.println("  " + reason));
     }

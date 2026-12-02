@@ -31,7 +31,7 @@ public final class ZenodoClient {
     static final int SCAN_PAGE_SIZE = 25;
     /** 让服务端能识别程序版本，并通过公开项目地址找到维护者。 */
     private static final String USER_AGENT =
-            "ResearchRadar/0.1.2 (+https://github.com/2206113885/research-radar)";
+            "ResearchRadar/0.1.3 (+https://github.com/2206113885/research-radar)";
     /** Records 列表地址，测试可传入本机随机端口。 */
     private final URI endpoint;
     /** 从发出请求到收齐正文的等待上限，两个命令共用。 */

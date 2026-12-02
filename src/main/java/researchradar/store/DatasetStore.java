@@ -135,7 +135,7 @@ public final class DatasetStore {
     }
 
     /**
-     * 取出必填字段并保留其原文。
+     * 检查文件结构要求的属性名并保留值的原文。description 键必须存在，可以显式取空值。
      * @param fields 已解码的属性表
      * @param key 完整属性名
      * @return 对应字段的原始文本
@@ -224,6 +224,7 @@ public final class DatasetStore {
             String prefix = "dataset." + index + ".";
             fields.setProperty(prefix + "id", dataset.getId());
             fields.setProperty(prefix + "title", dataset.getTitle());
+            // 空描述也写出键，这样下次读取可以区分来源未提供内容与历史缺少属性。
             fields.setProperty(prefix + "description", dataset.getDescription());
             fields.setProperty(prefix + "source", dataset.getSource());
             fields.setProperty(prefix + "publicationDate", dataset.getPublicationDate().toString());
