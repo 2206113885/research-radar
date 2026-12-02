@@ -1,5 +1,17 @@
 # Research Radar 学习笔记
 
+## V0.1.6.1 · 收到 200 之后，为什么仍会超时？
+
+一个 GET 从建立连接开始，随后收到响应头，最后才收齐正文。Java 读到 200 时可能只有前几个字节可用。若最后一块一直没有到达，`Future.get` 会在约定的时限抛出超时。DataCite 文档另外描述了一种由服务器明确返回的 400 错误。这两条路径需要不同证据，诊断表记录状态、已接收字节、例外类型和耗时。[DataCite 超时说明](https://support.datacite.org/docs/what-can-i-do-if-i-receive-read-timeout-reached-errors-while-paging-through-datacite-doi-metadata-using-the-rest-api) · [固定窗口实测](reports/V0.1.6.1.md)
+
+**重试应重复哪一件事？** 设第 2 页第一次返回 503，随后再次请求成功。读取同一 URI 的 GET 是幂等操作，重复读取不会写入资源。平台可以在两次读取之间更新索引，所以程序只使用收齐并成功校验的那份响应。若把“添加候选”也包进重试，局部追加后失败可能导致重复。这里重试仅包住 GET，之后才解析和分组。[采集控制](../src/main/java/researchradar/SourcesScanCommand.java)
+
+**为什么不立刻再发？** 429 表示服务端限流，502、503、504 或客户端超时可能是一过性故障。默认退避依次为 0.5、1、2 秒，按该来源已经用掉的重试次数计算。合法 Retry-After 可以是秒数或 HTTP 日期，它规定服务器要求的最早重试时刻。程序取它与本地退避的较长值；若超过单次等待 10 秒或用完来源剩余时间，就停止。400、JSON 结构错误、跳页、整页重放具有不同的处理办法，例如检查参数或核对平台结构，盲目重发会消耗访问额度。[HTTP Retry-After](https://www.rfc-editor.org/rfc/rfc9110.html#section-10.2.3)
+
+**自己算一次预算。** DataCite 最多 20 个逻辑页，每页只允许一次额外尝试，整来源另有 3 次额外额度，因此最多 23 个应用层 GET。若第 2、5、8 页已各重试一次，第 9 页首次返回 503 时，逻辑页计到 9、尝试计到 12，整批会退出分组。总时限为每来源 180 秒；剩余 4 秒时，原本最长 30 秒的请求只能再等约 4 秒。HTTP 日期按现实中的 UTC 解释，耗时用单调时钟测量，复现历史查询不会把重试日期倒拨。[可控时钟及回环测试](../src/test/java/researchradar/RequestBudgetTest.java)
+
+**读一次边界报告。** 已见的 10 个不同 ID 恰好等于平台精确总数 10，但第十页还有 next。仅做除法会得到 100%，链接却要求再取一页。报告同时展示预算停止与分页证据冲突，保留组内已经取得的发现。调整策略时可先运行 `./mvnw -Dtest=RequestBudgetTest,SourcesScanTest test`，再运行完整构建。[集成用例](../src/test/java/researchradar/SourcesScanTest.java)
+
 ## V0.1.6 · 沿一次命令读懂分页和身份
 
 1. **先看调用者能依赖什么。** 首页调用者仍执行 `fetchFirstPage(keywords, window)`。新调用者需要知道请求哪一页、下一页是否可信，因而使用 `fetchPage(keywords, window, number)`。两个实现各自声明多页容量。循环只调用接口方法，Java 运行时会选中真实对象的实现。这让 DataCite 的 50 条分页和原有 25 条首页可以并存。[接口](../src/main/java/researchradar/DatasetSource.java)
@@ -182,7 +194,7 @@ unzip -p target/research-radar-0.1.2-all.jar researchradar/keywords.txt
 
 ### 亲手核对预算边界
 
-在项目根目录运行下面的测试。固定服务分别提供 Total 为 250 和 251 的输入。先预测第十页后两种报告的结束原因，再看测试对实际请求页号、覆盖率和磁盘总数的断言。想修改页数预算，可从 `ZenodoScanBatch.MAX_PAGES` 入手，并用相应规模的固定样例同时验证自然末页和预算截断。匿名单页容量受平台规则约束。[分页测试](../src/test/java/researchradar/ZenodoPaginationTest.java)
+在项目根目录运行下面的测试。固定服务分别提供 Total 为 250 和 251 的输入。先预测第十页后两种报告的结束原因，再看测试对实际请求页号、覆盖率和磁盘总数的断言。想修改页数预算，可从 `ZenodoClient.MAX_PAGES` 入手，并用相应规模的固定样例同时验证自然末页和预算截断。匿名单页容量受平台规则约束。[分页测试](../src/test/java/researchradar/ZenodoPaginationTest.java)
 
 ~~~sh
 ./mvnw -Dtest=ZenodoPaginationTest test

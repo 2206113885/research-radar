@@ -12,8 +12,18 @@ import java.util.Set;
 
 /** 每个查询独占一个状态对象。它只积累分页证据，业务记录的归属由调用方管理。 */
 final class Pagination {
-    /** 每次扫描最多发起十次页查询，探测空末页同样占用一次预算。 */
-    static final int MAX_PAGES = 10;
+    /** 该来源的逻辑页预算，探测空末页也占一页。 */
+    private final int maxPages;
+    /** 页内给出的 next 与已见身份数已达到精确总数的证据同时出现。 */
+    private boolean conflictingNext;
+
+    /** @param maxPages 当前来源可请求的最多页数 */
+    Pagination(int maxPages) {
+        if (maxPages < 1) {
+            throw new IllegalArgumentException("页数预算须为正整数");
+        }
+        this.maxPages = maxPages;
+    }
 
     /** 继续、自然结束和预算耗尽有不同的证据，报告需要区分最后一页恰好用尽预算的情况。 */
     private enum End {
@@ -82,14 +92,19 @@ final class Pagination {
         // 优先读本页给出的计数。如果本页没有精确值，仍可参考先前一致的总数或已知下界。
         OptionalLong exact = comparableTotal();
         long indicated = isExact ? total : exact.orElse(lowerBound);
+        // 即使后来探测到空页，也保留这次矛盾；不能据此声明已核实完整覆盖。
+        long reportedExact = isExact ? total : exact.orElse(-1);
+        if (next.isPresent() && reportedExact == candidateIds.size()) {
+            conflictingNext = true;
+        }
         boolean more = next.isPresent() || indicated > received;
         boolean probe = count == capacity && !isExact && exact.isEmpty();
         if (count == 0 && more) {
             throw new IOException("空页与下一页链接或尚未取足的总数矛盾");
         }
         if (more || probe) {
-            // 在第十页仍看到下一页，与第十页恰好是末页有不同的报告含义。
-            if (number == MAX_PAGES) {
+            // 在预算末页仍看到下一页，与恰好在该页自然结束有不同的报告含义。
+            if (number == maxPages) {
                 end = more ? End.LIMIT_MORE : End.LIMIT_UNKNOWN;
             }
         } else if (count == 0) {
@@ -112,6 +127,11 @@ final class Pagination {
         return OptionalLong.empty();
     }
 
+    /** @return 已经观察到的链接与计数冲突；后页失败也须保留这份证据 */
+    boolean hasConflictingNext() {
+        return conflictingNext;
+    }
+
     /** @return 各页能支持的平台总数或不确定性的依据 */
     String totalText() {
         OptionalLong exact = comparableTotal();
@@ -131,13 +151,13 @@ final class Pagination {
     void printCoverage(PrintStream out, int pages) {
         OptionalLong exact = comparableTotal();
         out.println("可辨认的不同候选 ID 数：" + candidateIds.size());
-        out.println("是否达到页数上限：" + (pages == MAX_PAGES ? "是" : "否"));
+        out.println("是否达到页数上限：" + (pages == maxPages ? "是" : "否"));
         out.println("是否存在尚未获取的候选记录：" + remaining(exact));
         boolean limited = end == End.LIMIT_MORE || end == End.LIMIT_UNKNOWN;
         String status = "完整分页（按返回信号自然结束）";
         if (limited) {
             status = "有限覆盖（请求预算截断）";
-        } else if (exact.isEmpty() || unidentified > 0) {
+        } else if (conflictingNext || exact.isEmpty() || unidentified > 0) {
             status = "自然分页结束，候选覆盖无法核实";
         } else if (candidateIds.size() < exact.getAsLong()) {
             status = "自然分页结束，已见不同 ID 少于平台总数";
@@ -151,6 +171,9 @@ final class Pagination {
     /** @param exact 可比较的精确平台分母
      * @return 根据分页指示或不同 ID 数推断的剩余情况，证据不足时明确返回未知 */
     private String remaining(OptionalLong exact) {
+        if (conflictingNext) {
+            return "未知（分页证据冲突）";
+        }
         if (end == End.LIMIT_MORE) {
             return "是（平台仍有后续信号）";
         }
@@ -169,6 +192,9 @@ final class Pagination {
     /** @param exact 可比较的精确平台分母
      * @return 不同候选 ID 所占比例；分母为零、不可核实或缺少身份时保留原因 */
     private String coverage(OptionalLong exact) {
+        if (conflictingNext) {
+            return "无法核实（分页证据冲突：不同 ID 数已达精确总数，仍有 next）";
+        }
         if (exact.isEmpty() || unidentified > 0) {
             return "无法核实（缺少统一精确总数或候选 ID）";
         }

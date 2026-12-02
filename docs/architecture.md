@@ -1,15 +1,25 @@
-# V0.1.6 架构
+# V0.1.6.1 架构
+
+## 一个 GET 的失败如何传到分页命令
+
+1. `Main` 为本轮构造一个 `ScanWindow`。新命令可指定 UTC 截止点以重复诊断；来源预算从实际运行时开始计时。
+2. `SourcesScanCommand` 为每个来源分别创建 `Pagination(maxPages)` 与 `RequestBudget`。前者判断是否应请求下一逻辑页，后者计算一次 GET 还可以等待多久。Zenodo 为 25 × 10，DataCite 为 25 × 20。DataCite 多页 URI 固定类型、排序、容量和 `disable-facets=true`。
+3. 适配器组装一次 URI，把它交给预算对象。传输层在请求时限和来源剩余时限中取较小值；读取状态头后记下 HTTP 状态和 Retry-After。不可恢复的异常退出。允许重试的故障由 `TransientGetFailure` 携带原因，重试层等待一次再用原 URI 发 GET。
+4. 只有完整响应才交给原解析器。成功页仅调用一次分页核验、匹配和候选追加。解析错误在重试循环之外。每个来源结束时从同一计数器输出耗时和逻辑页数，后者等于应用层尝试数减实际重试数。
+5. 采集错误沿原有路径排除本批并尝试另一来源；中断信号会使整个采集循环停止。覆盖报告保留「仍有 next 且已见不同 ID 数等于精确总数」这个矛盾，即使后来探测到空末页也可追溯。
+
+旧首页与 Zenodo 保存命令直接使用单次传输。多源分支才向客户端传入来源预算。两个入口共用原有 URI 构造、解析器和页级核验。[请求预算](../src/main/java/researchradar/RequestBudget.java) · [传输与状态分类](../src/main/java/researchradar/MetadataHttpClient.java) · [共享分页](../src/main/java/researchradar/Pagination.java)
 
 ## 双源多页预览的调用路径
 
-`Main` 读取一次时钟。`SourcesScanCommand` 用一个 `KeywordConfig` 构造请求词表和匹配器，将同一窗口交给两个 `DatasetSource`。每个来源拥有独立分页状态和暂存列表。两端均已尝试之后才输出组报告。
+`Main` 默认读取一次查询时钟。`SourcesScanCommand` 用一个 `KeywordConfig` 构造请求词表和匹配器，将同一窗口交给两个 `DatasetSource`。每个来源拥有独立分页状态和暂存列表。正常情况下，两端均已尝试之后输出组报告。若收到中断，只汇总已经成功的来源。
 
 | 边界 | 职责 |
 | --- | --- |
 | `DatasetSource.fetchFirstPage` / `fetchPage` | 原方法维持首页容量。新增编号页方法返回 `NumberedPage`，携带已映射的 `SourcePage`、原始成员和下一页号 |
 | `ZenodoSource` / `DataCiteSource` | 将平台参数及 JSON 转译为公共结果。DataCite 用 `page[number]`，后页继续发送 `sort=-created`，每次只访问构造器绑定的端点 |
 | `PageNumbers` / `PageMembers` | 链接只贡献一个可核对的正整数；已排序的原始成员副本保留重数，被跳过的行也参与整页重放检查 |
-| `Pagination` | 每次实际取页消耗预算，综合页长、总数或下界及 next 决定继续、探测或结束。使用跨页不同 ID 与相容的精确总数衡量本次候选覆盖 |
+| `Pagination` | 每个逻辑页消耗一个分页额度，综合页长、总数或下界及 next 决定继续、探测或结束。使用跨页不同 ID 与相容的精确总数衡量本次候选覆盖 |
 | `CandidateGroups` | 每条有效发现连同匹配词进入相应的组；第二个映射记录每个来源身份声称过的键，列出冲突。每个成员仍持有完整的不可变候选对象 |
 
 自然分页结束与数据覆盖有不同证据。例如跨页部分重叠时，原始条数可以达到平台总数，而已见不同 ID 仍然较少。总数漂移时报告逐页实收及观测到的总数。后页失败的批次停留在收集器内部，其他成功来源可独立输出并分组。[共享分页策略](../src/main/java/researchradar/Pagination.java) · [读命令](../src/main/java/researchradar/SourcesScanCommand.java) · [身份组](../src/main/java/researchradar/CandidateGroups.java)

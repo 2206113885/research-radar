@@ -25,7 +25,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             err.println("多源预览配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.1.6 | 双源有界分页只读预览");
+        out.println("Research Radar V0.1.6.1 | 双源有界分页只读预览");
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
@@ -33,6 +33,10 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         var groups = new CandidateGroups();
         int successes = 0;
         for (var source : List.of(first, second)) {
+            if (Thread.currentThread().isInterrupted()) {
+                err.println("线程已中断，停止后续来源采集");
+                break;
+            }
             if (collect(source, config.filter(), keywords, window, groups, out, err)) {
                 successes++;
             }
@@ -55,18 +59,20 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
     private static boolean collect(DatasetSource source, DatasetFilter filter, List<String> keywords,
                                    ScanWindow window,
                                    CandidateGroups groups, PrintStream out, PrintStream err) {
-        var pagination = new Pagination();
+        var pagination = new Pagination(source.maxPages());
+        var budget = new RequestBudget(out);
         var batch = new ArrayList<CandidateGroups.Observation>();
         int raw = 0;
         int requests = 0;
         int hitRows = 0;
         String label = source.channel().label;
         out.printf("%n%s（%s），每页 %d 条，预算 %d 页%n", label, source.channel().createdEvent,
-                source.pageSize(), Pagination.MAX_PAGES);
+                source.pageSize(), source.maxPages());
         try {
             while (pagination.needsPage()) {
                 requests++;
-                var numbered = source.fetchPage(keywords, window, requests);
+                var numbered = source.fetchPage(keywords, window, requests, budget);
+                budget.remaining();
                 var page = numbered.page();
                 pagination.accept(requests, source.pageSize(), page.received(), page.total(),
                         page.exact(), numbered.next(), numbered.members());
@@ -85,11 +91,18 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
                     batch.add(new CandidateGroups.Observation(row, reasons));
                 }
             }
+            budget.remaining();
         } catch (IOException failure) {
             err.printf("%s 查询失败：第 %d 页：%s%n", label, requests, failure.getMessage());
             out.printf("请求 %d 页，已核验页实收 %d，有效 %d，跳过 %d，命中记录 %d。批次不完整，排除于分组。%n",
-                    requests, raw, batch.size(), raw - batch.size(), hitRows);
+                    budget.pages(), raw, batch.size(), raw - batch.size(), hitRows);
+            out.println("已观测平台计数：" + pagination.totalText());
+            if (pagination.hasConflictingNext()) {
+                out.println("分页证据冲突：已见不同 ID 数达到精确总数后仍有 next，覆盖无法核实");
+            }
             return false;
+        } finally {
+            budget.print();
         }
         groups.add(batch);
         out.printf("%s 查询成功：请求 %d 页，平台总数 %s，实收 %d，有效 %d，跳过 %d，命中记录 %d%n",

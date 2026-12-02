@@ -41,6 +41,14 @@ class SourcesScanTest {
     /** 为快照用例允许服务端在首个请求时替换词表。 */
     private volatile boolean replaceKeywords;
 
+    /** 在中断用例中等待测试线程放行，服务器发来的首个信号用于精确安排中断。 */
+    private final java.util.concurrent.CountDownLatch arrived = new java.util.concurrent.CountDownLatch(1);
+    private final java.util.concurrent.CountDownLatch resume = new java.util.concurrent.CountDownLatch(1);
+    private volatile boolean holdFirst;
+
+    /** 指定一张页只在第一次请求时返回 503。 */
+    private volatile String failOnce = "";
+
     /** 给两端预置合法空首页，具体用例按需替换其中一端或两端。 */
     @BeforeEach
     void start() throws IOException {
@@ -50,12 +58,25 @@ class SourcesScanTest {
         server.createContext("/", exchange -> {
             var uri = exchange.getRequestURI();
             requests.add(uri);
+            if (holdFirst) {
+                arrived.countDown();
+                try {
+                    resume.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
             if (requests.size() == 1 && replaceKeywords) {
                 Files.writeString(directory.resolve("config/keywords.txt"), "replacement");
             }
             // 两个客户端均把本地页号放在最后；下方测试逐项断言完整的请求参数。
             String query = uri.getQuery();
-            String body = replies.get(uri.getPath() + query.substring(query.lastIndexOf('=') + 1));
+            String page = uri.getPath() + query.substring(query.lastIndexOf('=') + 1);
+            String body = replies.get(page);
+            if (page.equals(failOnce)) {
+                failOnce = "";
+                body = null;
+            }
             ZenodoClientTest.reply(exchange, body == null ? 503 : 200, body == null ? "" : body);
         });
         server.start();
@@ -127,8 +148,8 @@ class SourcesScanTest {
         String q = "(\"software engineering\" OR \"样本\") AND created:[2026-11-25T00:00:00.123Z TO 2026-12-02T00:00:00.123Z]";
         assertEquals(List.of("/records?q=" + q + "&type=dataset&size=25&sort=mostrecent&page=1",
                 "/records?q=" + q + "&type=dataset&size=25&sort=mostrecent&page=2",
-                "/dois?query=" + q + "&resource-type-id=dataset&sort=-created&page[size]=50&page[number]=1",
-                "/dois?query=" + q + "&resource-type-id=dataset&sort=-created&page[size]=50&page[number]=2"),
+                "/dois?query=" + q + "&resource-type-id=dataset&sort=-created&disable-facets=true&page[size]=25&page[number]=1",
+                "/dois?query=" + q + "&resource-type-id=dataset&sort=-created&disable-facets=true&page[size]=25&page[number]=2"),
                 requests.stream().map(uri -> uri.getPath() + "?" + uri.getQuery()).toList());
         contains(report, "Zenodo 查询成功：请求 2 页，平台总数 4，实收 4，有效 4，跳过 0，命中记录 4",
                 "DataCite 查询成功：请求 2 页，平台总数 3，实收 3，有效 2，跳过 1，命中记录 0",
@@ -160,7 +181,7 @@ class SourcesScanTest {
             case "meta.page" -> replies.put("/dois2", dataPage(1, 3, 1, 3).toString());
             case "重复页面" -> replies.put("/dois2", dataPage(2, 1, 2, 3).toString());
             case "空页" -> replies.put("/dois2", dataPage(2, 3, 0, 3).toString());
-            case "容量" -> replies.put("/dois2", dataPage(2, 3, 51, 60).toString());
+            case "容量" -> replies.put("/dois2", dataPage(2, 3, 26, 60).toString());
             case "总数" -> replies.put("/dois2", dataPage(2, 3, 2, 1).toString());
             case "跳页", "双页号" -> {
                 String link = fault.equals("跳页") ? "?page[number]=4" : "?page[number]=3&page[number]=3";
@@ -183,24 +204,79 @@ class SourcesScanTest {
         contains(report, reason, "DataCite 查询失败：第 2 页", "已核验页实收 2，有效 2，跳过 0，命中记录 0", "成功来源 1/2，预览不完整",
                 "自身 DOI 身份组 0，跨来源重复组 0，缺 DOI 保守身份组 1");
         assertFalse(report.contains("身份组 10.987/test.1"));
-        assertEquals(3, requests.size());
+        assertEquals(fault.equals("HTTP") ? 4 : 3, requests.size());
         assertEquals(List.of(""), entries());
     }
 
-    /** 第十页恰好自然结束与预算后仍有候选分别验证；首页实际接收 50 条。
-     * @param limited 是否还需要第十一页 */
+    /** 第二十页恰好自然结束与预算后仍有候选分别验证；首页实际接收 25 条。
+     * @param limited 是否还需要第二十一页 */
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void respectsIndependentBudget(boolean limited) throws Exception {
-        int total = limited ? 60 : 59;
-        replies.put("/dois1", dataPage(1, 1, 50, total).toString());
-        for (int page = 2; page <= 10; page++) {
-            replies.put("/dois" + page, dataPage(page, 49 + page, 1, total).toString());
+        int total = limited ? 45 : 44;
+        replies.put("/dois1", dataPage(1, 1, 25, total).toString());
+        for (int page = 2; page <= 20; page++) {
+            replies.put("/dois" + page, dataPage(page, 24 + page, 1, total).toString());
         }
         var report = run(0);
-        contains(report, "DataCite 查询成功：请求 10 页，平台总数 " + total + "，实收 59",
+        contains(report, "DataCite 查询成功：请求 20 页，平台总数 " + total + "，实收 44",
                 limited ? "有限覆盖（请求预算截断）" : "完整分页（按返回信号自然结束）");
+        assertEquals(21, requests.size());
+    }
+
+    /** 第二页首次 503 后成功，验证 URI 逐字相同、只追加一次且批次计数可与服务端核对。 */
+    @Test
+    void appendsRetriedPageOnce() throws Exception {
+        replies.put("/dois1", dataPage(1, 1, 1, 2).toString());
+        replies.put("/dois2", dataPage(2, 2, 1, 2).toString());
+        failOnce = "/dois2";
+        contains(run(0), "逻辑请求页数 2，应用层尝试 3，重试 1", "平台总数 2，实收 2，有效 2",
+                "自身 DOI 身份组 2");
+        assertEquals(4, requests.size());
+        assertEquals(requests.get(2), requests.get(3));
+        assertEquals(List.of(""), entries());
+    }
+
+    /** Zenodo 最后一个允许的请求上已见十个 ID，同时仍有 next；预算停止且分母证据冲突。 */
+    @Test
+    void flagsContradictoryCoverageAtPageLimit() throws Exception {
+        for (int page = 1; page <= 10; page++) {
+            replies.put("/records" + page, ZenodoFixtures.numberedPage(page, 1, 10, "?page=" + (page + 1)).toString());
+        }
+        String report = run(0);
+        contains(report, "逻辑请求页数 10，应用层尝试 10，重试 0", "有限覆盖（请求预算截断）",
+                "未知（分页证据冲突）", "无法核实（分页证据冲突：不同 ID 数已达精确总数，仍有 next）");
+        assertFalse(report.contains("10/10（100.0%）"));
         assertEquals(11, requests.size());
+    }
+
+    /** 使用两个实际适配器；首个 GET 正在等待响应头时中断命令线程，第二来源应收到零个请求。 */
+    @Test
+    void interruptStopsBothTheRetryAndFollowingSource() throws Exception {
+        var base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        var timeout = Duration.ofSeconds(3);
+        var command = new SourcesScanCommand(new ZenodoSource(new ZenodoClient(base.resolve("/records"), timeout)),
+                new DataCiteSource(new DataCiteClient(base.resolve("/dois"), timeout)), directory.resolve("keywords"));
+        var bytes = new java.io.ByteArrayOutputStream();
+        var out = new java.io.PrintStream(bytes, true, StandardCharsets.UTF_8);
+        var interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+        var result = new java.util.concurrent.atomic.AtomicInteger(-1);
+        holdFirst = true;
+        var thread = Thread.ofPlatform().start(() -> {
+            result.set(command.run(DataCiteFixtures.WINDOW, out, out));
+            interrupted.set(Thread.currentThread().isInterrupted());
+        });
+        try {
+            assertTrue(arrived.await(3, TimeUnit.SECONDS));
+            thread.interrupt();
+            assertTrue(thread.join(Duration.ofSeconds(3)));
+            assertTrue(interrupted.get());
+            assertEquals(1, result.get());
+            assertEquals(1, requests.size());
+            contains(bytes.toString(StandardCharsets.UTF_8), "停止后续来源采集", "逻辑请求页数 1，应用层尝试 1，重试 0");
+        } finally {
+            resume.countDown();
+        }
     }
 
     /** 第二页报告较小的总数时记录两个精确值，可以自然停页，不能声称 100% 覆盖。 */
@@ -243,7 +319,7 @@ class SourcesScanTest {
         replies.put("/records1", ZenodoFixtures.numberedPage(1, 1, 2, null).toString());
         replies.put("/dois1", dataPage(1, 1, 1, 1).toString());
         contains(run(1), "Zenodo 查询失败：第 2 页", "已核验页实收 1，有效 1，跳过 0，命中记录 1", "成功来源 1/2", "自身 DOI 身份组 1，跨来源重复组 0，缺 DOI 保守身份组 0");
-        assertEquals(3, requests.size());
+        assertEquals(4, requests.size());
     }
 
     /** @param text 报告全文
@@ -261,14 +337,42 @@ class SourcesScanTest {
         }
     }
 
+    /** 固定截止点仅由新命令读取。用窗口以外创建的合成数据检验请求与解析使用同一覆盖值。 */
+    @Test
+    void replaysExplicitWindow() throws Exception {
+        replies.put("/dois1", dataPage(1, 1, 1, 1).toString());
+        var end = "2025-10-01T12:00:00Z";
+        contains(run(0, end), "2025-09-24T12:00:00Z 至 " + end, "实收 1，有效 0，跳过 1");
+        assertTrue(requests.stream().allMatch(uri -> uri.getQuery().contains(end)));
+    }
+
+    /** 无效固定截止时间在首次 GET 之前返回配置错误。 */
+    @Test
+    void rejectsInvalidReplayWindow() throws Exception {
+        contains(run(1, "invalid"), "窗口截止时间无效");
+        assertTrue(requests.isEmpty());
+    }
+
+    /** @param expected 期望退出码
+     * @return 默认窗口的子进程输出 */
+    private String run(int expected) throws Exception {
+        return run(expected, null);
+    }
+
     /** 子进程日志写到工作目录以外，长报告也不会写满管道阻塞退出。
      * @param expected 预期的进程状态
+     * @param end 仅窗口复现用例传入覆盖值
      * @return 标准输出与诊断 */
-    private String run(int expected) throws Exception {
+    private String run(int expected, String end) throws Exception {
         var log = Files.createTempFile("radar-preview-test-", ".log");
         String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
-        var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", cp, getClass().getName(), Integer.toString(server.getAddress().getPort()))
+        var args = new java.util.ArrayList<String>();
+        args.add(Path.of(System.getProperty("java.home"), "bin", "java").toString());
+        if (end != null) {
+            args.add("-Dresearchradar.preview.windowEnd=" + end);
+        }
+        args.addAll(List.of("-cp", cp, getClass().getName(), Integer.toString(server.getAddress().getPort())));
+        var process = new ProcessBuilder(args)
                 .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
             assertTrue(process.waitFor(20, TimeUnit.SECONDS));

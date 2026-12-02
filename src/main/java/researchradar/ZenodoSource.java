@@ -17,7 +17,8 @@ record ZenodoSource(ZenodoClient client) implements DatasetSource {
     /** {@inheritDoc} */
     @Override
     public SourcePage fetchFirstPage(List<String> keywords, ScanWindow window) throws IOException {
-        return fetchPage(keywords, window, 1).page();
+        String query = KeywordQuery.createdWithin(keywords, window);
+        return map(client.fetchRecent(query, 1).body(), window).page();
     }
 
     /** {@inheritDoc} */
@@ -28,9 +29,24 @@ record ZenodoSource(ZenodoClient client) implements DatasetSource {
 
     /** {@inheritDoc} */
     @Override
-    public NumberedPage fetchPage(List<String> keywords, ScanWindow window, int number) throws IOException {
+    public int maxPages() {
+        return ZenodoClient.MAX_PAGES;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public NumberedPage fetchPage(List<String> keywords, ScanWindow window, int number, RequestBudget budget)
+            throws IOException {
         String query = KeywordQuery.createdWithin(keywords, window);
-        var page = new ZenodoDatasetParser().readPage(client.fetchRecent(query, number).body());
+        return map(client.fetchRecent(query, number, budget).body(), window);
+    }
+
+    /** @param body 完整响应原文
+     * @param window 请求中使用的窗口
+     * @return 通过结构校验的编号页
+     * @throws IOException JSON 或分页字段有误 */
+    private NumberedPage map(String body, ScanWindow window) throws IOException {
+        var page = new ZenodoDatasetParser().readPage(body);
         var mapped = MetadataPage.map(page.hits(), page.total().value(), page.total().exact(),
                 page.nextPage().isPresent(), row -> candidate(row, window));
         return new NumberedPage(mapped, PageMembers.read(page.hits(), ZenodoDatasetParser::recordId), page.nextPage());

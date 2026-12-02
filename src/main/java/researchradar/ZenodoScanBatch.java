@@ -19,7 +19,7 @@ final class ZenodoScanBatch {
     /** 每次成功查询的 HTTP 状态和原始条数，列表长度就是成功扫描的请求页数。 */
     private final List<String> pageSummaries = new ArrayList<>();
     /** 同一查询只使用一个预算与覆盖统计对象。 */
-    private final Pagination pagination = new Pagination();
+    private final Pagination pagination = new Pagination(ZenodoClient.MAX_PAGES);
 
     /** 限制构造入口，让调用方只能获得 collect 完成的批次。 */
     private ZenodoScanBatch() {}

@@ -50,7 +50,7 @@ public final class Main {
     static int run(String[] args, ZenodoClient zenodo, DataCiteClient dataCite, Clock clock) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.6-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview]");
+            System.out.println("用法：java -jar target/research-radar-0.1.6.1-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
@@ -67,7 +67,17 @@ public final class Main {
 
         if (args.length == 1 && args[0].equals("--scan-sources-preview")) {
             var preview = new SourcesScanCommand(new ZenodoSource(zenodo), new DataCiteSource(dataCite), KEYWORD_FILE);
-            return preview.run(new ScanWindow(clock.instant()), System.out, System.err);
+            // 复核历史观测可固定窗口截止点；网络截止时间和 HTTP 日期仍按当次运行计算。
+            String end = System.getProperty("researchradar.preview.windowEnd");
+            ScanWindow window;
+            try {
+                window = new ScanWindow(end == null ? clock.instant() : java.time.Instant.parse(end));
+                window.start(); // 对极端输入先核验能否回溯 168 小时，再开始请求。
+            } catch (java.time.DateTimeException invalid) {
+                System.err.println("多源预览窗口截止时间无效：" + invalid.getMessage());
+                return 1;
+            }
+            return preview.run(window, System.out, System.err);
         }
 
         if (args.length == 1 && args[0].equals("--preview-sources")) {
@@ -94,7 +104,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.6 | 模拟数据");
+        System.out.println("Research Radar V0.1.6.1 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -152,7 +162,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.6 | 已保存的记录");
+        System.out.println("Research Radar V0.1.6.1 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

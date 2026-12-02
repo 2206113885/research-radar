@@ -13,8 +13,8 @@ import java.util.List;
 final class DataCiteClient {
     /** 正式请求的页容量，解析器据此检查服务端响应。 */
     static final int PAGE_SIZE = 25;
-    /** 多页预览每次查询 50 条，原首页命令仍使用 PAGE_SIZE。 */
-    static final int SCAN_PAGE_SIZE = 50;
+    /** 25 条乘以 20 页，最多接收 500 条原始记录。 */
+    static final int MAX_PAGES = 20;
     /** 公开 DOI 列表地址，可在测试中替换为回环端点。 */
     private final URI endpoint;
     /** 复用两个来源的匿名传输和超时处理。 */
@@ -39,24 +39,34 @@ final class DataCiteClient {
      * @return 已检查状态的 JSON:API 响应
      * @throws IOException 非 2xx 状态或传输失败 */
     HttpResponse<String> fetchFirstPage(List<String> keywords, ScanWindow window) throws IOException {
-        return fetchPage(keywords, window, 1, PAGE_SIZE);
+        return http.get(pageUri(keywords, window, 1, false), "application/vnd.api+json");
     }
 
     /** 页号以外的参数由同一查询快照和固定端点重建，包括后页链接可能省略的排序。
      * @param keywords 有序词表
      * @param window 创建时间窗口
      * @param number 本地页号
-     * @param size 入口指定的固定页容量
+     * @param budget 当前来源独占的请求预算
      * @return 已核对状态的响应
      * @throws IOException HTTP 或传输失败 */
-    HttpResponse<String> fetchPage(List<String> keywords, ScanWindow window, int number, int size) throws IOException {
-        if (number < 1 || size < 1) {
-            throw new IllegalArgumentException("页号及容量必须为正");
+    HttpResponse<String> fetchPage(List<String> keywords, ScanWindow window, int number, RequestBudget budget)
+            throws IOException {
+        return budget.get(http, pageUri(keywords, window, number, true), "application/vnd.api+json");
+    }
+
+    /** @param keywords 固定词表
+     * @param window 固定创建窗口
+     * @param number 编号页
+     * @param disableFacets 多页模式省略分面汇总，完整 DOI 字段用于校验与分组
+     * @return 固定容量、排序及端点构造出的 GET 地址 */
+    private URI pageUri(List<String> keywords, ScanWindow window, int number, boolean disableFacets) {
+        if (number < 1) {
+            throw new IllegalArgumentException("页号必须为正");
         }
         String query = MetadataHttpClient.encodeParameter(KeywordQuery.createdWithin(keywords, window));
         // 方括号属于参数名 page[size] 和 page[number]，在线上 URI 中也写成百分号编码。
-        URI uri = URI.create(endpoint + "?query=" + query + "&resource-type-id=dataset&sort=-created"
-                + "&page%5Bsize%5D=" + size + "&page%5Bnumber%5D=" + number);
-        return http.get(uri, "application/vnd.api+json");
+        return URI.create(endpoint + "?query=" + query + "&resource-type-id=dataset&sort=-created"
+                + (disableFacets ? "&disable-facets=true" : "")
+                + "&page%5Bsize%5D=" + PAGE_SIZE + "&page%5Bnumber%5D=" + number);
     }
 }

@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 用一份科研词表查询最近 168 小时内创建的数据集记录。V0.1.6 的 `--scan-sources-preview` 对两个来源有界翻页，按自身 DOI 展示候选组及各条发现的命中理由。 `--preview-sources` 分别从 Zenodo 仓储与 DataCite DOI 索引读取首页，列出命中原因和相同 DOI 的记录对。需要保存新发现时，仍可单独运行 Zenodo 分页扫描。
+Research Radar 用一份科研词表查询最近 168 小时内创建的数据集记录。V0.1.6.1 的 `--scan-sources-preview` 对两个来源有界翻页，按自身 DOI 展示候选组及各条发现的命中理由。 `--preview-sources` 分别从 Zenodo 仓储与 DataCite DOI 索引读取首页，列出命中原因和相同 DOI 的记录对。需要保存新发现时，仍可单独运行 Zenodo 分页扫描。
 
 ## 第一次运行
 
@@ -11,7 +11,7 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.6-all.jar --scan-sources-preview
+java -jar target/research-radar-0.1.6.1-all.jar --scan-sources-preview
 ~~~
 
 上面的命令匿名获取元数据并将结果打印到终端。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -33,7 +33,7 @@ developer-LLM interaction
 
 ## 九种命令
 
-以下参数接在 `java -jar target/research-radar-0.1.6-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.6.1-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -51,7 +51,11 @@ developer-LLM interaction
 
 ## 怎样读多页身份组报告
 
-先核对每端的「实收 = 有效 + 跳过」、请求页数及结束原因。Zenodo 每页 25 条，DataCite 每页 50 条，每端最多 10 页。自然停页说明本轮没有继续请求的信号。总数漂移或原始 ID 缺失时，覆盖比例仍可能无法核实。某来源后页失败会保留该端已核验页的诊断，进程退出 1，组数只计成功来源。
+先核对每端的「实收 = 有效 + 跳过」、请求页数及结束原因。两个来源每页均取 25 条，Zenodo 最多 10 页，DataCite 最多 20 页。自然停页说明本轮没有继续请求的信号。总数漂移、原始 ID 缺失，或不同 ID 数已达精确总数仍有 next 时，覆盖比例无法核实。某来源后页失败会保留该端已核验页的诊断，进程退出 1，组数只计成功来源。
+
+若看到「逻辑请求页数 5，应用层尝试 6，重试 1」，说明有一页发了第二次 GET。只有完整成功响应参与本页计数。每页可多试一次，每来源共用三个额外 GET 和 180 秒。若服务要求的等待超过预算，报告会给出原因。线上结果、固定故障用例和各项预算见本轮报告。[V0.1.6.1 稳定性报告](docs/reports/V0.1.6.1.md)
+
+要复核同一 168 小时窗口，在 `-jar` 前加 `-Dresearchradar.preview.windowEnd=2026-12-02T19:18:34.455Z`。这个选项只对多源分页预览生效，默认仍取启动时刻。即使窗口相同，在线索引也可能更新。
 
 再看每组保留的发现。两个渠道的同一自身 DOI 各出现一次，就有两条记录和一个 DOI 组。若仅一条匹配两个词，报告计一条命中记录、两次逐词命中和一个推荐组。缺 DOI 时使用渠道与原始 ID。同一概念下的两个版本 DOI 可各自成组，版本标签及关系方向保留在声明它们的记录下。全部分组只在内存中进行，报告中的推荐候选尚未与历史比较。[设计、固定样例和线上证据](docs/reports/V0.1.6.md)
 
@@ -103,7 +107,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.6-all.jar"
+jar_path="$PWD/target/research-radar-0.1.6.1-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -124,9 +128,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.6.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.6-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.1.6.1.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.6.1-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 完整构建通过 237 项测试，其中包括原有 210 项回归和本轮新增的 27 项。依赖已缓存时可用 `./mvnw -o test` 复跑。
+JDK 21 完整构建通过 257 项测试，包括原有 237 项覆盖和本轮新增的 20 项。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 

@@ -23,13 +23,20 @@ record DataCiteSource(DataCiteClient client) implements DatasetSource {
     /** {@inheritDoc} */
     @Override
     public int pageSize() {
-        return DataCiteClient.SCAN_PAGE_SIZE;
+        return DataCiteClient.PAGE_SIZE;
     }
 
     /** {@inheritDoc} */
     @Override
-    public NumberedPage fetchPage(List<String> keywords, ScanWindow window, int number) throws IOException {
-        var response = client.fetchPage(keywords, window, number, pageSize());
+    public int maxPages() {
+        return DataCiteClient.MAX_PAGES;
+    }
+
+    /** {@inheritDoc} */
+    @Override
+    public NumberedPage fetchPage(List<String> keywords, ScanWindow window, int number, RequestBudget budget)
+            throws IOException {
+        var response = client.fetchPage(keywords, window, number, budget);
         var raw = new DataCiteResponseParser().readPage(response.body(), number, pageSize());
         var next = raw.hasNext() ? PageNumbers.read(raw.nextHint(), "page[number]") : java.util.OptionalInt.empty();
         // JSON:API 的顶层 id 是 DOI，原文保留在候选里；分页覆盖依据同一 DOI 比较规则。
