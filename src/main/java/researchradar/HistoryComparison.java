@@ -17,7 +17,7 @@ import researchradar.CandidateHistory.*;
  * @param history 完整的新状态
  * @param changes 按本轮推荐组顺序排列的变化明细 */
 record HistoryComparison(CandidateHistory history, List<Change> changes) {
-    /** 每个推荐组一项；同组可同时观察到新增来源和旧来源变化。
+    /** 每个推荐组或本次取得的已跟踪组一项；同组可同时观察到新增来源和旧来源变化。
      * @param group 本次提交的推荐组，提供身份键和报告所需的逐条命中依据
      * @param added 该身份在新版候选历史中首次出现
      * @param newSources 首次出现在既有组内的平台身份
@@ -33,6 +33,29 @@ record HistoryComparison(CandidateHistory history, List<Change> changes) {
     /** 固定顺序，避免打印结果时读到其他进程下一次提交的统计。 */
     HistoryComparison { changes = List.copyOf(changes); }
 
+    /** 本轮提交按身份计数，同组有多种证据变化也只计一个变化组。
+     * @param added 首次推荐
+     * @param duplicates 推荐且仅确认原证据
+     * @param changed 推荐且证据变化
+     * @param trackedConfirmed 未命中，仅确认原证据
+     * @param trackedChanged 未命中，证据变化
+     * @param total 提交时历史中的全部候选身份 */
+    record Counts(int added, int duplicates, int changed, int trackedConfirmed, int trackedChanged, int total) {}
+
+    /** @return 从锁内比较明细汇总的两套互斥计数，供控制台、日志与简报共用 */
+    Counts counts() {
+        int added = 0, duplicates = 0, changed = 0, confirmed = 0, trackedChanged = 0;
+        for (var change : changes) {
+            if (!change.group().recommended()) {
+                if (change.unchanged()) confirmed++;
+                else trackedChanged++;
+            } else if (change.added()) added++;
+            else if (change.unchanged()) duplicates++;
+            else changed++;
+        }
+        return new Counts(added, duplicates, changed, confirmed, trackedChanged, history.candidates().size());
+    }
+
     /** @param old 持锁加载的上一版
      * @param scan 双源成功后的同一份预览结果
      * @param now 实际运行时钟，与窗口覆盖值独立
@@ -44,8 +67,9 @@ record HistoryComparison(CandidateHistory history, List<Change> changes) {
         old.claims().forEach(c -> claims.put(c.local(), new LinkedHashSet<>(c.identities())));
         var changes = new ArrayList<Change>();
         for (var group : scan.groups()) {
-            if (!group.recommended()) continue;
             var previous = entries.get(group.identity());
+            // 首次收录需要命中。已收录身份只要实际返回，就可确认观察或补充证据。
+            if (previous == null && !group.recommended()) continue;
             var sources = new LinkedHashMap<Local, Evidence>();
             if (previous != null) previous.sources().forEach(s -> sources.put(s.local(), s));
             var added = new ArrayList<Local>();
@@ -82,7 +106,7 @@ record HistoryComparison(CandidateHistory history, List<Change> changes) {
         return new HistoryComparison(new CandidateHistory(2, List.copyOf(entries.values()), known, old.legacy()), changes);
     }
 
-    /** @param group 至少一条命中的身份组
+    /** @param group 本次需要比较的身份组
      * @return 保留未命中成员，按来源联合身份组织待比较的元数据 */
     private static Map<Local, List<DatasetCandidate>> bySource(Group group) {
         var rows = new LinkedHashMap<Local, List<DatasetCandidate>>();

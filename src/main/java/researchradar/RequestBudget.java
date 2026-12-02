@@ -113,6 +113,12 @@ final class RequestBudget {
         return attempts - retries;
     }
 
+    /** @return 含重试在内的实际 GET 次数 */
+    int attempts() { return attempts; }
+
+    /** @return 已实际发出的额外 GET 数 */
+    int retries() { return retries; }
+
     /** @return 中断或超时之前仍可用于本次请求的时间
      * @throws IOException 已达到来源截止时间或线程要求停止 */
     Duration remaining() throws IOException {

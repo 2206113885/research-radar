@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 按关键词查询最近 168 小时内创建的数据集记录。V0.1.7 的 `--scan-sources` 同时使用 Zenodo 和 DataCite，保存命中组的全部来源证据。以后在同一目录重跑，可以看到首次发现、历史重复、新增来源证据和已有元数据的变化。[V0.1.7 开发与实测报告](docs/reports/V0.1.7.md)
+Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。V0.1.8 每次正式扫描都会记录运行结果，历史提交成功后生成独立的中文 Markdown 简报。研究者可以直接查看当天的新增身份、命中词和来源证据变化。[V0.1.8 开发与实测报告](docs/reports/V0.1.8.md)
 
 ## 第一次运行
 
@@ -11,11 +11,36 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.7-all.jar --scan-sources
-java -jar target/research-radar-0.1.7-all.jar --list-candidates
+java -jar target/research-radar-0.1.8-all.jar --scan-sources
+java -jar target/research-radar-0.1.8-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
+
+## 每天运行与阅读结果
+
+构建一次后，手动执行 `./scripts/run-daily.sh`。脚本根据自身位置进入项目目录，运行固定版本的 all JAR。macOS 可自动定位 JDK 21，也可用 `JAVA_HOME` 指定 JDK 的绝对路径。Linux 需要设置 `JAVA_HOME`。更新代码后，请先重新构建。
+
+想从项目以外的目录验证一轮，可以在项目根目录执行以下命令。生成的文件都留在打印出的隔离目录；再用同一个目录运行才能比较历史。线上结果可能随索引变化。
+
+~~~sh
+daily_script="$PWD/scripts/run-daily.sh"
+daily_work=$(mktemp -d)
+echo "$daily_work"
+(cd / && RADAR_WORK_DIR="$daily_work" "$daily_script")
+echo "退出码 $?"
+~~~
+
+| 工作目录内的位置 | 阅读目的 |
+| --- | --- |
+| `data/reports/<运行标识>.md` | 本轮新增、命中原因、已有身份的变化与覆盖范围。零新增也有简报 |
+| `data/runs/<运行标识>.json` | 实际起止、查询窗口、词表、各端请求诊断、提交计数和简报状态 |
+| `logs/daily/<批次>/stdout.log` 与 `stderr.log` | 脚本分别保存程序的完整输出与错误；标准输出中的运行标识可定位上面两份文件 |
+| `data/history-v2.json` | 跨轮累积的证据；用 `--list-candidates` 查看完整快照与时期 |
+
+**设置每天的启动时间。** 两份配置均以调度器本地时间 08:00 为例。macOS 的 plist 用一个字符串保存整个脚本绝对路径，路径内可以有空格。复制示例到自己的工作位置，替换路径后可用 `plutil -lint 文件路径` 验证。Linux 的用户级 cron 行按「分、时、日、月、星期」指定时刻，需替换 JDK 和脚本路径，保留引号。示例供人工配置，本轮只验证脚本与配置文件。[launchd 示例](scripts/examples/org.researchradar.daily.plist) · [cron 示例](scripts/examples/daily.cron)
+
+**读退出结果。** 退出 0 表示双源完成且三个本地产物成功发布。预算截断也可能退出 0，应查看各端覆盖说明。退出非零时先读 stderr，再看同一运行标识的 JSON。历史已提交而报告失败时，重跑会对照已经更新的历史。日志目录本身不可写时，以 stderr 为准。程序正常返回后脚本释放 `logs/daily/active` 目录锁。强杀或断电可能遗留这个空目录，人工确认该工作目录已无运行中的脚本及 Java 扫描后，可用 `rmdir` 清理。不要移除历史旁的固定文件锁。
 
 ## 调整本次扫描的关键词
 
@@ -34,7 +59,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.1.7-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.8-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -47,7 +72,7 @@ developer-LLM interaction
 | `--scan-datacite` | 在 DOI 索引中请求 Dataset 首页，显示每条有效候选、原始出版值、仓储账户、页面链接及本地命中词 |
 | `--preview-sources` | 使用同一词表与 UTC 窗口，分别读取两张首页、按相同规则匹配、报告 DOI 配对 |
 | `--scan-sources-preview` | 同一窗口内分别翻页，展示成功批次的身份组、逐条命中、版本关系与身份冲突 |
-| `--scan-sources` | 两端均正常结束后，比较并原子保存推荐组，列出新增、重复及变化 |
+| `--scan-sources` | 记录运行状态，两端正常结束后提交历史并发布本轮简报 |
 | `--list-candidates` | 离线读取 JSON，展示身份、快照、观察时间、冲突及旧记录关联 |
 | `--import-legacy` | 从同一启动目录的六字段历史显式导入，重复运行可安全核对 |
 
@@ -104,7 +129,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 
 多源命令使用 `data/history-v2.json`。组内有一条命中，就保存该组各平台取得的不同元数据快照。后续只改变词表或重复返回同一快照时，最近发现时间可前移，快照数和首次发现时间保持稳定。每次提交满足「本轮推荐组 = 首次发现 + 历史重复 + 证据变化」。同一组可同时补充一个平台的证据并观察到另一个平台的元数据变化，统计中只占一个变化组。
 
-缺 DOI 的记录按渠道及原始 ID 建组。某平台 ID 先缺 DOI、以后声明 DOI，或声明多个 DOI 时，各身份分别保留，列表会显示冲突。概念 DOI 与版本关系可在组内查看。出现有限覆盖提示时，本次只保存已取得的推荐组。任一来源失败时，终端仍可查看成功批次，退出码为 1。
+缺 DOI 的记录按渠道及原始 ID 建组。某平台 ID 先缺 DOI、以后声明 DOI，或声明多个 DOI 时，各身份分别保留，列表会显示冲突。概念 DOI 与版本关系可在组内查看。出现有限覆盖提示时，本次只比较实际取得的组。既有身份本轮未命中也可更新，确认数和变化数单列；缺席的身份保留上次观察时间。任一来源失败时，终端仍可查看成功批次，退出码为 1。
 
 在有旧历史的目录执行 `--import-legacy` 可保留六个原始字段。列表把导入记录单列，来源名及 ID 完全匹配且只有一个已观察身份时显示关联。旧档里的发现时间为未知。导入遇到同一来源及 ID 的不同旧内容会报告冲突，原文件可继续使用。
 
@@ -117,7 +142,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.7-all.jar"
+jar_path="$PWD/target/research-radar-0.1.8-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -138,9 +163,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.7.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.7-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.1.8.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.8-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 完整构建通过 281 项测试，包括原有 257 项覆盖和本轮新增的 24 项。依赖已缓存时可用 `./mvnw -o test` 复跑。
+JDK 21 完整构建通过 290 项测试，详情及实扫证据见 [V0.1.8 报告](docs/reports/V0.1.8.md)。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 

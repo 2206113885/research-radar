@@ -266,8 +266,8 @@ class SourcesScanTest {
         Files.write(target, before);
         holdFirst = true;
         var thread = Thread.ofPlatform().start(() -> {
-            result.set(command.run(DataCiteFixtures.WINDOW, out, out, save ? new CandidateHistoryStore(target) : null,
-                    Clock.systemUTC()));
+            result.set(command.run(save ? new CandidateHistoryStore(target) : null,
+                    Clock.fixed(DataCiteFixtures.WINDOW.end(), ZoneOffset.UTC), out, out));
             interrupted.set(Thread.currentThread().isInterrupted());
         });
         try {
@@ -393,6 +393,9 @@ class SourcesScanTest {
         }
         contains(command(0, DataCiteFixtures.WINDOW.end().toString(), "--scan-sources", 1),
                 "有限覆盖（请求预算截断）", "新增 10，历史重复 0，证据变化 0，候选总数 10");
+        contains(Files.readString(artifacts("reports").getFirst()), "有限覆盖（请求预算截断）", "10/11");
+        var log = JSON.readTree(artifacts("runs").getFirst().toFile());
+        assertEquals("有限覆盖（请求预算截断）", log.at("/sources/Zenodo/coverage/status").asText());
     }
 
     /** 父进程持有 JSON 锁，子 JVM 的保存须失败，释放后重试可见两个来源身份。 */
@@ -413,6 +416,129 @@ class SourcesScanTest {
             assertArrayEquals(before, Files.readAllBytes(path));
         }
         contains(command(0, end, "--scan-sources", 3), "新增 1，历史重复 0，证据变化 0，候选总数 2");
+    }
+
+    /** @param folder 临时工作目录中的产物子目录
+     * @return 已发布文件的排序清单；从未发布时为空 */
+    private List<Path> artifacts(String folder) throws IOException {
+        Path path = directory.resolve("data").resolve(folder);
+        if (!Files.isDirectory(path)) return List.of();
+        try (var files = Files.list(path)) { return files.sorted().toList(); }
+    }
+
+    /** 先保存同一固定响应两次，再用同一时钟重跑，直接读取三份 Markdown 和 JSON。 */
+    @Test void dailyBriefsDoNotOverwriteEvenAtSameInstant() throws Exception {
+        String end = DataCiteFixtures.WINDOW.end().toString();
+        var page = ZenodoFixtures.numberedPage(1, 1, 1, null);
+        ((ObjectNode) page.at("/hits/hits/0")).put("doi", "10.987/A");
+        replies.put("/records1", page.toString());
+        command(0, end, "--scan-sources", 1);
+        var first = artifacts("reports").getFirst();
+        String initial = Files.readString(first);
+        contains(initial, "新增 1", "software engineering 样本 1", "10.987/A",
+                "Zenodo", "https://zenodo.example/records/1", "命中 software engineering");
+        for (int i = 0; i < 2; i++) command(0, end, "--scan-sources", 1);
+        assertEquals(3, artifacts("reports").size());
+        assertEquals(initial, Files.readString(first));
+        for (Path file : artifacts("reports")) {
+            if (!file.equals(first)) contains(Files.readString(file), "本轮零新增", "历史重复 1");
+        }
+        int added = 0;
+        for (Path path : artifacts("runs")) {
+            var log = JSON.readTree(path.toFile());
+            assertEquals(end, log.path("windowEnd").asText());
+            assertEquals(DataCiteFixtures.WINDOW.start().toString(), log.path("windowStart").asText());
+            assertEquals("1970-01-01T00:00:01Z", log.path("startedAt").asText());
+            assertEquals(log.path("startedAt"), log.path("endedAt"));
+            assertTrue(log.path("keywords").size() > 0);
+            assertEquals(1, log.at("/sources/Zenodo/pages").intValue());
+            assertEquals(1, log.at("/sources/Zenodo/attempts").intValue());
+            assertEquals(0, log.at("/sources/Zenodo/retries").intValue());
+            assertEquals("已提交", log.path("historyStatus").asText());
+            assertEquals("已发布", log.path("reportStatus").asText());
+            assertEquals(log.path("runId").asText() + ".json", path.getFileName().toString());
+            assertTrue(Files.isRegularFile(directory.resolve("data").resolve(log.path("reportFile").textValue())));
+            added += log.at("/counts/added").intValue();
+        }
+        assertEquals(3, artifacts("runs").size());
+        assertEquals(1, added);
+    }
+
+    /** 首轮两个身份命中。次轮 A 失去命中、改标题并得到新来源；B 缺席，额外的 C 从未命中。 */
+    @Test void distinguishesTrackedUpdatesFromRecommendationsAndAbsence() throws Exception {
+        String end = DataCiteFixtures.WINDOW.end().toString();
+        var page = ZenodoFixtures.numberedPage(1, 2, 2, null);
+        ((ObjectNode) page.at("/hits/hits/0")).put("doi", "10.987/Test.1");
+        replies.put("/records1", page.toString());
+        command(0, end, "--scan-sources", 1);
+        var first = artifacts("reports").getFirst();
+        var next = ZenodoFixtures.numberedPage(1, 1, 1, null);
+        ((ObjectNode) next.at("/hits/hits/0")).put("doi", "10.987/Test.1");
+        ((ObjectNode) next.at("/hits/hits/0/metadata")).put("title", "修订后的题名").remove("description");
+        replies.put("/records1", next.toString());
+        replies.put("/dois1", dataPage(1, 1, 2, 2).toString());
+        contains(command(0, end, "--scan-sources", 2), "新增 0，历史重复 0，证据变化 0，候选总数 2",
+                "未命中但实际取得的已跟踪身份：仅确认 0，证据变化 1");
+        var second = artifacts("reports").stream().filter(p -> !p.equals(first)).findFirst().orElseThrow();
+        contains(Files.readString(second), "本轮仅跟踪", "新增来源证据", "DataCite", "元数据变化", "标题变为 修订后的题名");
+        var store = new CandidateHistoryStore(directory.resolve("data/history-v2.json"));
+        var entries = store.load().candidates();
+        assertEquals(2, entries.size());
+        assertEquals(2, entries.getFirst().sources().size());
+        assertEquals(Instant.ofEpochSecond(2), entries.getFirst().lastSeen());
+        assertEquals(Instant.ofEpochSecond(1), entries.getLast().lastSeen());
+        contains(command(0, end, "--scan-sources", 3), "仅确认 1，证据变化 0");
+        assertEquals(Instant.ofEpochSecond(3), store.load().candidates().getFirst().lastSeen());
+    }
+
+    /** 用同名普通文件阻挡报告目录；要求历史和日志成功，简报失败且进程非零。 */
+    @Test void reportsCommittedHistoryWhenBriefCannotBePublished() throws Exception {
+        Files.writeString(Files.createDirectory(directory.resolve("data")).resolve("reports"), "障碍");
+        replies.put("/records1", ZenodoFixtures.numberedPage(1, 1, 1, null).toString());
+        contains(command(1, DataCiteFixtures.WINDOW.end().toString(), "--scan-sources", 1), "历史已提交，简报发布失败");
+        assertEquals(1, new CandidateHistoryStore(directory.resolve("data/history-v2.json")).load().candidates().size());
+        var log = JSON.readTree(artifacts("runs").getFirst().toFile());
+        assertEquals("已提交", log.path("historyStatus").asText());
+        assertEquals("发布失败", log.path("reportStatus").asText());
+        assertTrue(log.path("reportFile").isNull());
+        assertEquals(1, log.at("/counts/added").intValue());
+        assertEquals("障碍", Files.readString(directory.resolve("data/reports")));
+    }
+
+    /** 分别破坏来源响应与历史；两次均仅记录诊断，不发布成功简报或推测历史总量。 */
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void journalsCollectionAndStorageFailures(boolean collection) throws Exception {
+        if (collection) replies.remove("/dois1");
+        else Files.writeString(Files.createDirectory(directory.resolve("data")).resolve("history-v2.json"), "{");
+        command(1, DataCiteFixtures.WINDOW.end().toString(), "--scan-sources", 1);
+        assertTrue(artifacts("reports").isEmpty());
+        var log = JSON.readTree(artifacts("runs").getFirst().toFile());
+        assertEquals("成功", log.at("/sources/Zenodo/status").asText());
+        assertEquals(collection ? "失败" : "成功", log.at("/sources/DataCite/status").asText());
+        assertEquals(collection ? 2 : 1, log.at("/sources/DataCite/attempts").intValue());
+        assertEquals(collection ? 1 : 0, log.at("/sources/DataCite/retries").intValue());
+        assertEquals(collection ? "未提交" : "存储失败", log.path("historyStatus").asText());
+        assertTrue(log.path("counts").isNull());
+        assertEquals("未发布", log.path("reportStatus").asText());
+    }
+
+    /** 最后一步的运行日志写入失败时，退出码反映失败，控制台仍能定位已发布的两件产物。 */
+    @Test void logFailurePreservesPublishedBriefAndHistory() throws Exception {
+        Files.writeString(Files.createDirectory(directory.resolve("data")).resolve("runs"), "障碍");
+        contains(command(1, DataCiteFixtures.WINDOW.end().toString(), "--scan-sources", 1),
+                "运行记录写入失败", "历史已提交，简报已发布");
+        assertTrue(Files.isRegularFile(directory.resolve("data/history-v2.json")));
+        assertEquals(1, artifacts("reports").size());
+    }
+
+    /** 无效的窗口没有可报告的 UTC 边界，记录两端未执行且不产生历史。 */
+    @Test void journalsInvalidWindowBeforeRequests() throws Exception {
+        command(1, "bad-window", "--scan-sources", 1);
+        assertTrue(requests.isEmpty());
+        var log = JSON.readTree(artifacts("runs").getFirst().toFile());
+        assertTrue(log.path("windowStart").isNull());
+        assertEquals("未执行", log.at("/sources/Zenodo/status").asText());
+        assertTrue(artifacts("reports").isEmpty());
     }
 
     /** @param expected 期望退出码

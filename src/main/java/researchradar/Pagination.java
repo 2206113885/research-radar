@@ -146,13 +146,23 @@ final class Pagination {
         return totalText;
     }
 
-    /** @param out 自然结束或达到预算后输出的分页证据
-     * @param pages 实际取得的页数 */
-    void printCoverage(PrintStream out, int pages) {
-        OptionalLong exact = comparableTotal();
-        out.println("可辨认的不同候选 ID 数：" + candidateIds.size());
-        out.println("是否达到页数上限：" + (pages == maxPages ? "是" : "否"));
-        out.println("是否存在尚未获取的候选记录：" + remaining(exact));
+    /** 已核验页面的覆盖依据。未完成的来源仅能提供观测，不能确认完整批次。
+     * @param status 自然结束、有限覆盖或未完成
+     * @param reason 分页停止依据
+     * @param distinctIds 已见不同 ID 数
+     * @param platformTotal 平台分母的可比性
+     * @param ratio 有效比例或无法核实的原因 */
+    record Coverage(String status, String reason, int distinctIds, String platformTotal, String ratio) {}
+
+    /** @return 本次分页决策快照，供运行记录和简报直接取用 */
+    Coverage snapshot() {
+        return new Coverage(status(), end.description, candidateIds.size(), totalText(), coverage(comparableTotal()));
+    }
+
+    /** @return 基于已观察到的分页证据给出的覆盖状态 */
+    private String status() {
+        if (needsPage()) return "批次未完成";
+        var exact = comparableTotal();
         boolean limited = end == End.LIMIT_MORE || end == End.LIMIT_UNKNOWN;
         String status = "完整分页（按返回信号自然结束）";
         if (limited) {
@@ -162,7 +172,17 @@ final class Pagination {
         } else if (candidateIds.size() < exact.getAsLong()) {
             status = "自然分页结束，已见不同 ID 少于平台总数";
         }
-        out.println("分页状态：" + status);
+        return status;
+    }
+
+    /** @param out 自然结束或达到预算后输出的分页证据
+     * @param pages 实际取得的页数 */
+    void printCoverage(PrintStream out, int pages) {
+        OptionalLong exact = comparableTotal();
+        out.println("可辨认的不同候选 ID 数：" + candidateIds.size());
+        out.println("是否达到页数上限：" + (pages == maxPages ? "是" : "否"));
+        out.println("是否存在尚未获取的候选记录：" + remaining(exact));
+        out.println("分页状态：" + status());
         out.println("分页结束原因：" + end.description);
         out.println("平台候选覆盖比例：" + coverage(exact));
         out.println("覆盖比例基于逐页观测，索引可能变化。领域数据集召回率需要独立的相关数据集全集。");

@@ -54,7 +54,7 @@ public final class MainTest {
      */
     private static void testConsoleOutput() {
         String expected = """
-                Research Radar V0.1.7 | 模拟数据
+                Research Radar V0.1.8 | 模拟数据
                 ID：DEMO-001
                 标题：代码审查评论样本
                 描述：用于演示的虚构记录，描述一次代码审查中的评论。
@@ -84,7 +84,7 @@ public final class MainTest {
      */
     private static void testFilteredOutput() {
         String expected = """
-                Research Radar V0.1.7 | 模拟数据
+                Research Radar V0.1.8 | 模拟数据
                 关键词：持续集成
                 匹配数量：1
                 ID：DEMO-002
@@ -97,7 +97,7 @@ public final class MainTest {
                 """;
         checkOutput(expected, "  持续集成  ");
         checkOutput("""
-                Research Radar V0.1.7 | 模拟数据
+                Research Radar V0.1.8 | 模拟数据
                 关键词：海洋
                 匹配数量：0
                 没有匹配的数据集。
@@ -111,7 +111,7 @@ public final class MainTest {
      */
     private static void testInvalidArguments() {
         String usage = """
-                用法：java -jar target/research-radar-0.1.7-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --list-candidates | --import-legacy]
+                用法：java -jar target/research-radar-0.1.8-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --list-candidates | --import-legacy]
                 不传参数展示全部记录；筛选时请传入一个非空白关键词。
                 """;
         checkOutput(usage, "");

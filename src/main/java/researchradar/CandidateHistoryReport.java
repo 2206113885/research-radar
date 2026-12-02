@@ -14,7 +14,7 @@ final class CandidateHistoryReport {
 
     /** @param key 已核验的自身 DOI 或缺 DOI 身份
      * @return 可直接查回原始平台记录的展示名称 */
-    private static String name(Identity key) {
+    static String name(Identity key) {
         if (key instanceof CandidateGroups.Doi doi) return doi.name();
         Local local = (Local) key;
         return local.channel().label + "[" + local.id() + "]";
@@ -23,26 +23,23 @@ final class CandidateHistoryReport {
     /** @param result 本次发布的比较结果
      * @param out 输出新增和变动的明细；重复项只计数 */
     static void saved(HistoryComparison result, PrintStream out) {
-        int added = 0, duplicates = 0, changed = 0;
         for (var change : result.changes()) {
             if (change.added()) {
-                added++;
                 out.println("首次发现身份 " + name(change.group().identity()));
                 for (var member : change.group().rows()) {
                     var row = member.row();
                     out.printf("  %s[%s] %s | 命中 %s%n", row.channel().label, row.recordId(),
                             String.join(" / ", row.titles()), member.reasons().isEmpty() ? "无" : member.reasons());
                 }
-            } else if (change.unchanged()) {
-                duplicates++;
             } else {
-                changed++;
                 for (var local : change.newSources()) out.println("新增来源证据 " + name(change.group().identity()) + " ← " + name(local));
                 for (var local : change.updates()) out.println("元数据变化 " + name(change.group().identity()) + " ← " + name(local));
             }
         }
+        var counts = result.counts();
         out.printf("历史提交成功：新增 %d，历史重复 %d，证据变化 %d，候选总数 %d%n",
-                added, duplicates, changed, result.history().candidates().size());
+                counts.added(), counts.duplicates(), counts.changed(), counts.total());
+        out.printf("未命中但实际取得的已跟踪身份：仅确认 %d，证据变化 %d%n", counts.trackedConfirmed(), counts.trackedChanged());
         conflicts(result.history(), out);
     }
 

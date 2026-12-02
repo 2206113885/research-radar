@@ -4,6 +4,9 @@ package researchradar;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.DateTimeException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import researchradar.filter.DatasetFilter;
@@ -13,33 +16,54 @@ import researchradar.filter.DatasetFilter;
  * @param second 第二发现渠道
  * @param keywordFile 启动目录内的词表覆盖文件 */
 record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywordFile) {
-    /** @param window Main 读取一次时钟生成的窗口
-     * @param out 分页证据与身份报告
-     * @param err 来源或配置失败的诊断
-     * @return 全部来源正常结束为 0，任一来源或配置出错为 1 */
-    int run(ScanWindow window, PrintStream out, PrintStream err) {
-        return run(window, out, err, null, java.time.Clock.systemUTC());
+    /** 从命令配置确定窗口；正式扫描在校验之前就取得自己的运行标识。
+     * @param store 预览传 null，正式扫描传历史存储
+     * @param clock 运行时钟
+     * @param out 分页和提交结果
+     * @param err 错误诊断
+     * @return 本轮退出状态 */
+    int run(CandidateHistoryStore store, Clock clock, PrintStream out, PrintStream err) {
+        var run = store == null ? null : new ScanRun(store, clock);
+        if (run != null) out.println("运行标识：" + run.id);
+        ScanWindow window;
+        try {
+            String end = System.getProperty("researchradar.preview.windowEnd");
+            window = new ScanWindow(end == null ? clock.instant() : Instant.parse(end));
+            window.start(); // 校验极端时间是否还能回溯 168 小时。
+        } catch (DateTimeException invalid) {
+            String message = "多源扫描窗口截止时间无效：" + invalid.getMessage();
+            err.println(message);
+            if (run == null) return 1;
+            run.error = message;
+            return run.finish(null, 1, out, err);
+        }
+        int code = scan(window, out, err, store, clock, run);
+        return run == null ? code : run.finish(window, code, out, err);
     }
 
-    /** 共用一次采集和分组；只有保存入口携带存储对象。
-     * @param window 搜索窗口
-     * @param out 批次诊断和成功结果
-     * @param err 失败原因
-     * @param store 目标存储，预览时为 null
-     * @param clock 实际扫描时钟，只在持久化时读取
-     * @return 双端成功且所选操作完成时为 0 */
-    int run(ScanWindow window, PrintStream out, PrintStream err, CandidateHistoryStore store, java.time.Clock clock) {
+    /** 采集并在双端成功后依次提交历史、发布简报，遇错只停止尚未执行的步骤。
+     * @param window 已验证的统一查询窗口
+     * @param out 分页及业务结果
+     * @param err 失败诊断
+     * @param store 仅正式扫描使用的历史存储
+     * @param clock 生成历史观察时间的时钟
+     * @param run 正式扫描的记录器，预览为 null
+     * @return 所选操作全部完成返回零 */
+    private int scan(ScanWindow window, PrintStream out, PrintStream err, CandidateHistoryStore store,
+                     Clock clock, ScanRun run) {
         KeywordConfig config;
         try {
             config = KeywordConfig.load(keywordFile);
         } catch (IOException failure) {
-            err.println("多源预览配置失败：" + failure.getMessage());
+            if (run != null) run.error = failure.getMessage();
+            err.println("多源扫描配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.1.7 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        out.println("Research Radar V0.1.8 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
+        if (run != null) run.keywords = keywords;
         out.println("启用关键词：" + String.join("、", keywords));
         var groups = new CandidateGroups();
         int successes = 0;
@@ -48,7 +72,9 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
                 err.println("线程已中断，停止后续来源采集");
                 break;
             }
-            if (collect(source, config.filter(), keywords, window, groups, out, err)) {
+            var outcome = collect(source, config.filter(), keywords, window, groups, out, err);
+            if (run != null) run.sources.put(source.channel().label, outcome);
+            if (outcome.succeeded()) {
                 successes++;
             }
         }
@@ -57,14 +83,27 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         var result = groups.result();
         CandidateGroups.print(result, out);
         if (successes != 2 || Thread.currentThread().isInterrupted()) {
-            if (store != null) err.println("仅展示只读结果，本次未提交多源历史");
+            if (run != null) {
+                run.error = "采集未完成，本次未提交多源历史";
+                err.println("仅展示只读结果，本次未提交多源历史");
+            }
             return 1;
         }
-        if (store != null) {
+        if (run != null) {
+            HistoryComparison committed;
             try {
-                CandidateHistoryReport.saved(store.save(result, clock), out);
+                committed = store.save(result, clock);
             } catch (IOException failure) {
+                run.storageFailed(failure);
                 err.println("候选历史保存失败：" + failure.getMessage());
+                return 1;
+            }
+            CandidateHistoryReport.saved(committed, out);
+            try {
+                run.publish(committed, window, out);
+            } catch (IOException failure) {
+                run.error = "历史已提交，简报发布失败：" + failure.getMessage();
+                err.println(run.error);
                 return 1;
             }
         }
@@ -79,10 +118,9 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
      * @param groups 接收成功批次的索引
      * @param out 每一页的计数和跳过证据
      * @param err 失败页的错误原因
-     * @return 当前来源能否参与身份分组 */
-    private static boolean collect(DatasetSource source, DatasetFilter filter, List<String> keywords,
-                                   ScanWindow window,
-                                   CandidateGroups groups, PrintStream out, PrintStream err) {
+     * @return 来源状态、已核验的页级证据及请求开销 */
+    private static ScanRun.Source collect(DatasetSource source, DatasetFilter filter, List<String> keywords,
+                                          ScanWindow window, CandidateGroups groups, PrintStream out, PrintStream err) {
         var pagination = new Pagination(source.maxPages());
         var budget = new RequestBudget(out);
         var batch = new ArrayList<CandidateGroups.Observation>();
@@ -124,7 +162,8 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             if (pagination.hasConflictingNext()) {
                 out.println("分页证据冲突：已见不同 ID 数达到精确总数后仍有 next，覆盖无法核实");
             }
-            return false;
+            return new ScanRun.Source("失败", budget.pages(), budget.attempts(), budget.retries(),
+                    raw, batch.size(), pagination.snapshot(), failure.getMessage());
         } finally {
             budget.print();
         }
@@ -132,6 +171,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         out.printf("%s 查询成功：请求 %d 页，平台总数 %s，实收 %d，有效 %d，跳过 %d，命中记录 %d%n",
                 label, requests, pagination.totalText(), raw, batch.size(), raw - batch.size(), hitRows);
         pagination.printCoverage(out, requests);
-        return true;
+        return new ScanRun.Source("成功", budget.pages(), budget.attempts(), budget.retries(),
+                raw, batch.size(), pagination.snapshot(), null);
     }
 }
