@@ -8,8 +8,9 @@ import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.Clock;
 
-/** 迁移仓库。调用者拥有连接并负责关闭；每次初始化或导入各有一个事务。 */
+/** 关系历史会话。调用者拥有连接；初始化、导入和扫描分别提交事务。 */
 final class HistoryDatabase {
     /** 与 JSON 历史使用相同的严格映射规则，特别是 Instant 和带类型的身份键。 */
     static final ObjectMapper JSON = CandidateHistoryStore.mapper();
@@ -42,23 +43,27 @@ final class HistoryDatabase {
         }
     }
 
-    /** 由调用者给出锁内工作，返回 true 表示本次新建或写入。 */
-    private interface Work {
-        /** @return 是否第一次写入 @throws SQLException SQL 失败 @throws IOException 重组失败 */
-        boolean execute() throws SQLException, IOException;
+    /** 锁内工作的结果可以是迁移标记，也可以是提交批次的完整变化明细。 */
+    private interface Work<T> {
+        /** @return 待事务提交的结果 @throws SQLException 数据库失败 @throws IOException 领域回读失败 */
+        T execute() throws SQLException, IOException;
     }
 
-    /** @param work 需要原子提交的完整操作
-     * @return 回调的业务结果，只有 commit 成功才交给控制台
-     * @throws IOException 文件或领域内容错误
-     * @throws SQLException 锁、写入或提交失败 */
-    private boolean transaction(Work work) throws SQLException, IOException {
-        if (!connection.getAutoCommit()) throw new SQLException("迁移需要独立的自动提交连接");
+    /** @param work 必须在同一事务内执行的读取、核验及写入
+     * @return 已收到提交确认的结果；连接仍由调用者管理
+     * @throws IOException 领域核对失败或提交结果不确定
+     * @throws SQLException 建立事务或执行语句失败 */
+    private <T> T transaction(Work<T> work) throws SQLException, IOException {
+        if (!connection.getAutoCommit()) throw new SQLException("历史写入需要独立的自动提交连接");
         connection.setAutoCommit(false);
-        boolean changed;
+        T result;
         try {
-            changed = work.execute();
-            connection.commit();
+            // 等待另一写者时限制占用时间；SET LOCAL 随本次事务结束而失效。
+            try (var settings = connection.createStatement()) {
+                settings.execute("SET LOCAL lock_timeout = '3s'");
+                settings.execute("SET LOCAL statement_timeout = '30s'");
+            }
+            result = work.execute();
         } catch (SQLException | IOException | RuntimeException failure) {
             try {
                 connection.rollback();
@@ -68,7 +73,27 @@ final class HistoryDatabase {
             }
             throw failure;
         }
-        connection.setAutoCommit(true);
+        try {
+            connection.commit();
+        } catch (SQLException failure) {
+            // 服务端返回约束/事务回滚错误可确认未提交；失去确认时不推断服务端结果。
+            String state = failure.getSQLState();
+            if (state != null && (state.startsWith("23") || state.startsWith("40") && !state.equals("40003")))
+                throw failure;
+            throw new HistoryRepository.UnconfirmedCommit("数据库提交结果不确定，请使用 --db-list 核对历史："
+                    + failure.getMessage(), failure);
+        }
+        return result;
+    }
+
+    /** 迁移调用者可复用会话。收到提交成功后才恢复自动提交，清理失败单独说明。 */
+    private boolean migration(Work<Boolean> work) throws SQLException, IOException {
+        boolean changed = transaction(work);
+        try {
+            connection.setAutoCommit(true);
+        } catch (SQLException failure) {
+            throw new SQLException("事务已提交，恢复连接状态失败", failure);
+        }
         return changed;
     }
 
@@ -76,7 +101,7 @@ final class HistoryDatabase {
      * @throws SQLException 已有同名非项目 schema 或建表失败
      * @throws IOException 建表资源缺失 */
     boolean initialize() throws SQLException, IOException {
-        return transaction(() -> {
+        return migration(() -> {
             // 初始化尚无状态行可锁。事务级咨询锁按 schema 串行化两个首次启动者。
             try (var lock = connection.prepareStatement("SELECT pg_advisory_xact_lock(8252020, hashtext(?))")) {
                 lock.setString(1, schema);
@@ -117,7 +142,7 @@ final class HistoryDatabase {
      * @throws SQLException 数据库拒收字段、约束失败或目标冲突
      * @throws IOException 数据库回读不符合领域格式 */
     boolean importHistory(CandidateHistory input) throws SQLException, IOException {
-        return transaction(() -> {
+        return migration(() -> {
             boolean imported = state(true);
             var previous = read();
             if (imported) {
@@ -125,13 +150,32 @@ final class HistoryDatabase {
                 throw new SQLException("目标历史冲突：已导入不同内容");
             }
             if (!previous.equals(CandidateHistory.empty())) throw new SQLException("未标记导入的目标已有历史");
-            new HistoryRows(connection).insert(input);
+            new HistoryRows(connection).append(previous, input);
             var restored = read();
             if (!same(input, restored)) throw new IOException("逐字段核对失败：数据库无法原样表示输入历史");
             try (var update = connection.prepareStatement("UPDATE migration_state SET imported=true WHERE singleton")) {
                 if (update.executeUpdate() != 1) throw new SQLException("迁移状态写入失败");
             }
             return true;
+        });
+    }
+
+    /** @param batch 事务外已完整采集的分组
+     * @param clock 锁内生成观察时间
+     * @return 已提交的比较明细，调用者随后关闭本次专用连接
+     * @throws SQLException 无法加锁、尚未导入或写入失败
+     * @throws IOException 领域数据、回读或提交确认失败 */
+    HistoryComparison save(CandidateGroups.Result batch, Clock clock) throws SQLException, IOException {
+        // 等锁后的下一条 SELECT 要看到前一位写者刚提交的历史。
+        connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+        return transaction(() -> {
+            if (!state(true)) throw new SQLException("请先用 --db-import-history 显式导入 v2 历史（可为空档）");
+            var old = read();
+            var comparison = HistoryComparison.compare(old, batch, clock.instant());
+            new HistoryRows(connection).append(old, comparison.history());
+            if (!same(comparison.history(), read())) throw new IOException("增量回读逐字段核对失败");
+            if (Thread.currentThread().isInterrupted()) throw new IOException("线程已中断，取消历史保存");
+            return comparison;
         });
     }
 
@@ -147,6 +191,8 @@ final class HistoryDatabase {
         state(false);
         try (var query = connection.prepareStatement(sql("read.sql")); var rows = query.executeQuery()) {
             rows.next();
+            String gap = rows.getString(2);
+            if (gap != null) throw new IOException("数据库位置编号不连续：" + gap);
             var tree = JSON.readTree(rows.getString(1));
             // PostgreSQL 只负责有序聚合，Java 在自己的 Instant 边界内精确恢复两端时刻。
             for (var entry : tree.path("candidates")) {

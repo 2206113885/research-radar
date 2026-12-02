@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描将跨轮历史保存在 JSON 中，每轮记录运行结果，提交后生成中文简报。V0.2.0 新增 PostgreSQL 迁移，能将一份历史副本完整导入本机数据库，核对来源、快照、观察时期与身份声明。[V0.2.0 开发与实测报告](docs/reports/V0.2.0.md)
+Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描可以继续写入 JSON，也可以显式选择已导入历史的本机 PostgreSQL。两条命令共用采集与比较规则，运行记录和中文简报保存在启动目录。[V0.2.1 开发与验收报告](docs/reports/V0.2.1.md)
 
 ## 第一次运行
 
@@ -11,15 +11,15 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.2.0-all.jar --scan-sources
-java -jar target/research-radar-0.2.0-all.jar --list-candidates
+java -jar target/research-radar-0.2.1-all.jar --scan-sources
+java -jar target/research-radar-0.2.1-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
 
 ## 在本机迁移一份历史
 
-V0.2.0 增加四个独立的 JDBC 命令。正式扫描继续将历史、运行记录和简报写入启动目录。迁移的输入是一次完整的 v2 文件快照，范围包含其中已导入的六字段旧记录。准备好一份数据库后，可以在没有采集网络访问的情况下反复验证。
+V0.2.0 增加四个独立的 JDBC 命令。迁移的输入是一次完整的 v2 文件快照，范围包含其中已导入的六字段旧记录。准备好一份数据库后，可以在没有采集网络访问的情况下反复验证。
 
 **准备数据库。** 已有本机 PostgreSQL 时，在项目专用库上给登录角色建 schema 的权限即可。下面是 macOS 上从零创建独立环境的例子。Homebrew 提供与本轮验收相同的大版本。选择空闲端口，保留终端中的 `rr_pgdata` 路径以便启停。管理员和应用角色的密码在交互提示中输入。[PostgreSQL 的 macOS 安装选项](https://www.postgresql.org/download/macosx/)
 
@@ -51,7 +51,7 @@ export RADAR_TEST_DB_NAME=radar_v020_it
 
 ~~~sh
 ./mvnw clean package
-jar="$PWD/target/research-radar-0.2.0-all.jar"
+jar="$PWD/target/research-radar-0.2.1-all.jar"
 export RADAR_DB_SCHEMA=research_radar_example
 rr_copy=$(mktemp -d)
 mkdir "$rr_copy/data"
@@ -63,6 +63,19 @@ cp src/test/resources/researchradar/db/history-v2.json "$rr_copy/data/"
 ~~~
 
 默认构建执行常规回归。显式 profile 另在 `RADAR_TEST_DB_NAME` 中创建、使用并清理每项测试的随机 schema。测试库名须与迁移库不同，两库使用同一应用角色和端口。若要停止上述示例集群，执行 `pg_ctl -D "$rr_pgdata" -m fast -w stop`。再次启动时重复上面的 `pg_ctl ... start` 命令。[模型与教学](docs/learning-notes.md) · [V0.2.0 迁移实测及建表 SQL](docs/reports/V0.2.0.md)
+
+## 选择 PostgreSQL 承接下一轮扫描
+
+在上一步已核对导入结果的同一个库和 schema 上，从简报应保存的目录执行。每次只选一个扫描命令。用数据库命令继续观察数据库历史，原 JSON 保留导入时的内容，后续两份历史独立演进。
+
+~~~sh
+(cd "$rr_copy" && java -jar "$jar" --scan-sources-db)
+(cd "$rr_copy" && java -jar "$jar" --db-list)
+~~~
+
+首次启用需要先执行 `--db-init` 和 `--db-import-history`。若确实要从零开始，在**新建的工作目录**内创建 `data/history-v2.json`，内容为 `{"schemaVersion":2,"candidates":[],"claims":[],"legacy":[]}`，再向新 schema 显式导入它。只完成建表的库会拒绝提交扫描。原 JSON 继续供 `--list-candidates` 读取；数据库扫描失败也只向本地运行日志记录诊断。
+
+两个来源达到提交条件后，数据库才开始事务。锁最长等待 3 秒，每条 SQL 最长执行 30 秒，驱动连接预算为 5 秒，套接字单次读取等待上限为 45 秒。遇到「提交结果不确定」时，先读取同一 schema 的 `--db-list` 核对观察时期。日志中的 `command` 标明本轮后端。简报或日志发布失败时进程返回 1，已确认提交的数据库历史仍然有效。
 
 ## 每天运行与阅读结果
 
@@ -106,7 +119,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.2.0-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.2.1-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -119,7 +132,8 @@ developer-LLM interaction
 | `--scan-datacite` | 在 DOI 索引中请求 Dataset 首页，显示每条有效候选、原始出版值、仓储账户、页面链接及本地命中词 |
 | `--preview-sources` | 使用同一词表与 UTC 窗口，分别读取两张首页、按相同规则匹配、报告 DOI 配对 |
 | `--scan-sources-preview` | 同一窗口内分别翻页，展示成功批次的身份组、逐条命中、版本关系与身份冲突 |
-| `--scan-sources` | 记录运行状态，两端正常结束后提交历史并发布本轮简报 |
+| `--scan-sources` | 两端正常结束后提交 JSON 历史并发布简报，每日脚本使用此命令 |
+| `--scan-sources-db` | 两端正常结束后向已迁移的 PostgreSQL 增量提交并发布简报 |
 | `--list-candidates` | 离线读取 JSON，展示身份、快照、观察时间、冲突及旧记录关联 |
 | `--import-legacy` | 从同一启动目录的六字段历史显式导入，重复运行可安全核对 |
 | `--db-check` | 连接指定库，显示 PostgreSQL 与 JDBC 驱动版本 |
@@ -178,7 +192,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 
 ## 历史文件放在哪里
 
-多源命令使用 `data/history-v2.json`。组内有一条命中，就保存该组各平台取得的不同元数据快照。后续只改变词表或重复返回同一快照时，最近发现时间可前移，快照数和首次发现时间保持稳定。每次提交满足「本轮推荐组 = 首次发现 + 历史重复 + 证据变化」。同一组可同时补充一个平台的证据并观察到另一个平台的元数据变化，统计中只占一个变化组。
+多源 JSON 命令使用 `data/history-v2.json`。组内有一条命中，就保存该组各平台取得的不同元数据快照。后续只改变词表或重复返回同一快照时，最近发现时间可前移，快照数和首次发现时间保持稳定。每次提交满足「本轮推荐组 = 首次发现 + 历史重复 + 证据变化」。同一组可同时补充一个平台的证据并观察到另一个平台的元数据变化，统计中只占一个变化组。
 
 缺 DOI 的记录按渠道及原始 ID 建组。某平台 ID 先缺 DOI、以后声明 DOI，或声明多个 DOI 时，各身份分别保留，列表会显示冲突。概念 DOI 与版本关系可在组内查看。出现有限覆盖提示时，本次只比较实际取得的组。既有身份本轮未命中也可更新，确认数和变化数单列；缺席的身份保留上次观察时间。任一来源失败时，终端仍可查看成功批次，退出码为 1。
 
@@ -193,7 +207,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.2.0-all.jar"
+jar_path="$PWD/target/research-radar-0.2.1-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -214,9 +228,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.2.0.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.2.0-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.2.1.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.2.1-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 默认构建通过 290 项回归，PostgreSQL profile 另通过 11 项真实数据库集成测试。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.2.0 验收结果](docs/reports/V0.2.0.md)
+JDK 21 默认构建通过 291 项回归，PostgreSQL profile 另通过 32 项真实数据库集成测试。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.2.1 验收结果](docs/reports/V0.2.1.md)
 
 ## 代码与教学材料
 

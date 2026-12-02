@@ -1,5 +1,19 @@
 # Research Radar 架构
 
+## V0.2.1 正式双源扫描如何提交到数据库
+
+`Main` 按命令选择 `HistoryRepository`。接口的 `load` 面向完整读取，`save` 接受同一份分组和运行时钟。文件实现用既有锁与原子替换。PostgresHistoryStore 在调用时打开一条本机 JDBC 连接，HistoryDatabase 管理事务，HistoryRows 按父子依赖写行。ScanRun 显式接收运行产物目录和命令名，因此数据库后端可以独立于历史 JSON 所在目录工作。[接口](../src/main/java/researchradar/HistoryRepository.java) · [连接生命周期](../src/main/java/researchradar/PostgresHistoryStore.java)
+
+| 顺序 | 读写边界 |
+| --- | --- |
+| 两端采集、过滤、分组 | 复用原流程。配置错误或任一来源失败时只发布运行诊断 |
+| 开启事务并锁定 migration_state | 使用 READ COMMITTED 和 SELECT FOR UPDATE。等待前一事务后，下一条 SELECT 读取最新历史。导入标志必须为真 |
+| 读取和比较 | read.sql 同一快照检查七类物理位置并重建有序值。Java 构造器检查引用和领域约束，比较器按锁内时钟决定变化 |
+| 写入和回读 | 按新旧列表的边界追加组、来源、快照、时期、引用和声明，原末期确认时间变化时按主键更新一行。全量预期历史与数据库回读同时比较领域值与序列化树 |
+| 提交与报告 | 收到 COMMIT 成功确认后，使用同一次比较的明细和计数生成 Markdown 及运行 JSON。若客户端失去确认，报告不确定并保留空计数。文件失败无法撤销已提交内容 |
+
+每层位置有非负和唯一约束；在各自父坐标下，非空集合必须满足 `count(*) = max(position)::bigint + 1`。SQL 在聚合原始行时一并返回首个有缺口的层。时期内的引用集合如 `[2]` 合法，其引用目标的存在和来源由复合外键保证。模型仍使用原有主键和版本，V0.2.0 的迁移目标可以直接使用。[读查询](../src/main/resources/researchradar/db/read.sql) · [行写入](../src/main/java/researchradar/HistoryRows.java)
+
 ## V0.2.0 从历史副本到数据库
 
 `Main → DatabaseCommand → CandidateHistoryStore.load(false) → HistoryDatabase.importHistory → HistoryRows`。命令适配器管理连接和退出状态，文件读取器承担 UTF-8、重复键、类型和领域约束校验。仓库管理事务，行映射器只负责编码。这个组合允许扫描流程继续调用同一个 JSON 存储。两个列表入口复用同一个报告类，可以逐字节比较输出。

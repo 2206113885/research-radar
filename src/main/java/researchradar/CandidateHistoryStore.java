@@ -23,7 +23,7 @@ import researchradar.store.HistoryFiles;
 
 /** 封装第二版文件格式与事务边界。对象仅绑定路径，列表读取不会创建目录或锁。
  * @param file JSON 历史的目标路径 */
-record CandidateHistoryStore(Path file) {
+record CandidateHistoryStore(Path file) implements HistoryRepository {
     /** 完成配置后只读共享，允许同时读取已发布的快照。 */
     private static final ObjectMapper JSON = mapper();
 
@@ -50,7 +50,7 @@ record CandidateHistoryStore(Path file) {
 
     /** @return 经格式及跨字段约束核验的完整快照
      * @throws IOException 路径存在但不可读、编码损坏或结构不符合第二版 */
-    CandidateHistory load() throws IOException {
+    @Override public CandidateHistory load() throws IOException {
         return load(true);
     }
 
@@ -91,7 +91,7 @@ record CandidateHistoryStore(Path file) {
      * @param clock 当前运行的时钟
      * @return 原子替换成功的明细
      * @throws IOException 文件损坏、冲突、取消或无法替换 */
-    HistoryComparison save(CandidateGroups.Result result, Clock clock) throws IOException {
+    @Override public HistoryComparison save(CandidateGroups.Result result, Clock clock) throws IOException {
         return HistoryFiles.locked(file, () -> {
             var old = load();
             HistoryComparison comparison;

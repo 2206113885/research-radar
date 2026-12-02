@@ -5,71 +5,18 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.Path;
-import java.sql.Connection;
 import java.sql.SQLException;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
-import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import org.junit.jupiter.api.AfterEach;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 使用项目实际 JDBC 仓库及 CLI，测试数据由固定 v2 样本产生。 */
-class PostgresHistoryIT {
-    /** 每项独有的源文件目录。 */
-    @TempDir Path directory;
-    /** 连接参数只来自显式测试库配置。 */
-    private final Map<String, String> env = new HashMap<>(System.getenv());
-    /** 每个用例只清理自己随机生成并成功创建的 schema。 */
-    private final String schema = "research_radar_it_" + UUID.randomUUID().toString().replace("-", "");
-    /** 独占会话负责初始化及检查持久状态。 */
-    private Connection connection;
-    /** 固定初始配置，负向测试可在独立副本里模拟错误用户或库名。 */
-    private Map<String, String> cleanupEnv;
-    /** 进入业务代码，与 CLI 共享读写、事务及约束。 */
-    private HistoryDatabase database;
-    /** setup 成功新建后才交给清理逻辑。 */
-    private boolean owned;
-    /** 临时 JSON 的精确位置。 */
-    private Path file;
+class PostgresHistoryIT extends PostgresTestSchema {
     /** 捕获命令诊断，以便断言失败来自预期阶段。 */
     private final ByteArrayOutputStream output = new ByteArrayOutputStream();
-
-    /** 复制带纳秒、冲突、旧档与回退时期的固定 JSON，打开独立测试库。 */
-    @BeforeEach void prepare() throws Exception {
-        String testName = env.get("RADAR_TEST_DB_NAME");
-        assertNotNull(testName, "postgres profile 需要显式 RADAR_TEST_DB_NAME");
-        assertNotEquals(env.get("RADAR_DB_NAME"), testName, "测试库必须独立");
-        env.put("RADAR_DB_NAME", testName);
-        env.put("RADAR_DB_SCHEMA", schema);
-        file = directory.resolve("history-v2.json");
-        try (var input = getClass().getResourceAsStream("/researchradar/db/history-v2.json")) {
-            assertNotNull(input);
-            Files.copy(input, file);
-        }
-        cleanupEnv = Map.copyOf(env);
-        connection = DatabaseCommand.connect(env);
-        database = new HistoryDatabase(connection, schema);
-        owned = database.initialize();
-        assertTrue(owned);
-    }
-
-    /** 关闭测试会话，只删除本用例新建的随机命名空间。 */
-    @AfterEach void clean() throws Exception {
-        if (connection != null) connection.close();
-        if (owned) {
-            try (var cleanup = DatabaseCommand.connect(cleanupEnv); var ddl = cleanup.createStatement()) {
-                ddl.execute("DROP SCHEMA " + schema + " CASCADE");
-            }
-        }
-    }
 
     /** 使用独立连接运行完整命令，收集标准输出和诊断。 */
     private int run(String command) {

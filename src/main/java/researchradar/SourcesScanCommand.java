@@ -17,13 +17,15 @@ import researchradar.filter.DatasetFilter;
  * @param keywordFile 启动目录内的词表覆盖文件 */
 record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywordFile) {
     /** 从命令配置确定窗口；正式扫描在校验之前就取得自己的运行标识。
+     * @param directory 运行日志与简报的共同父目录
+     * @param command 本轮 CLI 命令，保存在运行日志以识别后端
      * @param store 预览传 null，正式扫描传历史存储
      * @param clock 运行时钟
      * @param out 分页和提交结果
      * @param err 错误诊断
      * @return 本轮退出状态 */
-    int run(CandidateHistoryStore store, Clock clock, PrintStream out, PrintStream err) {
-        var run = store == null ? null : new ScanRun(store, clock);
+    int run(HistoryRepository store, Path directory, String command, Clock clock, PrintStream out, PrintStream err) {
+        var run = store == null ? null : new ScanRun(directory, command, clock);
         if (run != null) out.println("运行标识：" + run.id);
         ScanWindow window;
         try {
@@ -49,7 +51,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
      * @param clock 生成历史观察时间的时钟
      * @param run 正式扫描的记录器，预览为 null
      * @return 所选操作全部完成返回零 */
-    private int scan(ScanWindow window, PrintStream out, PrintStream err, CandidateHistoryStore store,
+    private int scan(ScanWindow window, PrintStream out, PrintStream err, HistoryRepository store,
                      Clock clock, ScanRun run) {
         KeywordConfig config;
         try {
@@ -59,7 +61,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             err.println("多源扫描配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.2.0 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        out.println("Research Radar V0.2.1 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
@@ -93,6 +95,11 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             HistoryComparison committed;
             try {
                 committed = store.save(result, clock);
+            } catch (HistoryRepository.CommittedCleanupFailure failure) {
+                // COMMIT 已收到成功回复，关闭会话失败仍应按同一次比较发布简报和计数。
+                committed = failure.result;
+                run.error = failure.getMessage();
+                err.println(run.error);
             } catch (IOException failure) {
                 run.storageFailed(failure);
                 err.println("候选历史保存失败：" + failure.getMessage());
@@ -102,12 +109,13 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             try {
                 run.publish(committed, window, out);
             } catch (IOException failure) {
-                run.error = "历史已提交，简报发布失败：" + failure.getMessage();
-                err.println(run.error);
+                String message = "历史已提交，简报发布失败：" + failure.getMessage();
+                run.error = run.error == null ? message : run.error + "；" + message;
+                err.println(message);
                 return 1;
             }
         }
-        return 0;
+        return run != null && run.error != null ? 1 : 0;
     }
 
     /** 一个来源暂存全部发现，只有自然到末页或预算耗尽才向 groups 交付。

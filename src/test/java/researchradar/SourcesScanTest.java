@@ -266,7 +266,8 @@ class SourcesScanTest {
         Files.write(target, before);
         holdFirst = true;
         var thread = Thread.ofPlatform().start(() -> {
-            result.set(command.run(save ? new CandidateHistoryStore(target) : null,
+            result.set(command.run(save ? new CandidateHistoryStore(target) : null, directory,
+                    save ? "--scan-sources" : "--scan-sources-preview",
                     Clock.fixed(DataCiteFixtures.WINDOW.end(), ZoneOffset.UTC), out, out));
             interrupted.set(Thread.currentThread().isInterrupted());
         });
@@ -520,6 +521,35 @@ class SourcesScanTest {
         assertEquals(collection ? "未提交" : "存储失败", log.path("historyStatus").asText());
         assertTrue(log.path("counts").isNull());
         assertEquals("未发布", log.path("reportStatus").asText());
+    }
+
+    /** 仓库提交后清理失败时，命令仍使用已提交明细发布简报及日志，并报告非零。 */
+    @Test void journalsConfirmedCommitAfterCleanupFailure() throws Exception {
+        var base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+        var timeout = Duration.ofSeconds(3);
+        var scan = new SourcesScanCommand(new ZenodoSource(new ZenodoClient(base.resolve("/records"), timeout)),
+                new DataCiteSource(new DataCiteClient(base.resolve("/dois"), timeout)), directory.resolve("keywords"));
+        var file = new CandidateHistoryStore(directory.resolve("separate/history.json"));
+        var store = new HistoryRepository() {
+            /** 回读真实文件，避免替身仅在内存里声称已提交。 */
+            @Override public CandidateHistory load() throws IOException { return file.load(); }
+            /** 保存成功才抛出携带结果的清理异常。 */
+            @Override public HistoryComparison save(CandidateGroups.Result batch, Clock clock) throws IOException {
+                throw new CommittedCleanupFailure("提交后清理失败", file.save(batch, clock), new IOException("故障"));
+            }
+        };
+        replies.put("/records1", ZenodoFixtures.numberedPage(1, 1, 1, null).toString());
+        var bytes = new java.io.ByteArrayOutputStream();
+        try (var stream = new java.io.PrintStream(bytes, true, StandardCharsets.UTF_8)) {
+            assertEquals(1, scan.run(store, directory.resolve("data"), "--scan-sources-db",
+                    Clock.fixed(DataCiteFixtures.WINDOW.end(), ZoneOffset.UTC), stream, stream));
+        }
+        assertEquals(1, store.load().candidates().size());
+        var record = JSON.readTree(artifacts("runs").getFirst().toFile());
+        assertEquals("已提交", record.path("historyStatus").asText());
+        assertEquals("已发布", record.path("reportStatus").asText());
+        assertEquals(1, record.at("/counts/added").intValue());
+        assertEquals("提交后清理失败", record.path("error").asText());
     }
 
     /** 最后一步的运行日志写入失败时，退出码反映失败，控制台仍能定位已发布的两件产物。 */

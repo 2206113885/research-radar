@@ -31,7 +31,7 @@ final class ScanRun {
     }
 
     /** JSON 只包含本轮诊断和提交计数。未提交时 counts 为 null，历史总量未知。 */
-    private record Log(String runId, String startedAt, String endedAt, String windowStart, String windowEnd,
+    private record Log(String runId, String command, String startedAt, String endedAt, String windowStart, String windowEnd,
                        List<String> keywords, Map<String, Source> sources, String historyStatus,
                        HistoryComparison.Counts counts, String reportStatus, String reportFile, String error) {}
 
@@ -41,8 +41,10 @@ final class ScanRun {
     private final Clock clock;
     /** 启动时立即保存，结束时单独读取时钟。 */
     private final Instant started;
-    /** 产物保存在目标历史的相邻子目录中。 */
+    /** 两种后端均在这个目录发布运行记录与简报。 */
     private final Path directory;
+    /** 启动命令，用来区分 JSON 和数据库扫描的证据。 */
+    private final String command;
     /** 保留来源执行顺序，中断后未发请求的端点保留未执行状态。 */
     final Map<String, Source> sources = new LinkedHashMap<>();
     /** 成功加载的词表；配置失败时没有启用词。 */
@@ -56,10 +58,12 @@ final class ScanRun {
     /** 配置或文件操作诊断，网络错误按来源单独存放。 */
     String error;
 
-    /** @param store 本次历史文件，决定日志与简报的位置
+    /** @param directory 运行产物目录
+     * @param command 启动命令
      * @param clock 本次实际运行时钟 */
-    ScanRun(CandidateHistoryStore store, Clock clock) {
-        directory = store.file().getParent();
+    ScanRun(Path directory, String command, Clock clock) {
+        this.directory = directory.toAbsolutePath();
+        this.command = command;
         this.clock = clock;
         started = clock.instant();
         id = started.toString().replace(':', '-') + "-" + UUID.randomUUID();
@@ -69,7 +73,7 @@ final class ScanRun {
 
     /** @param failure 锁、比较或原子保存阶段的异常 */
     void storageFailed(IOException failure) {
-        historyStatus = "存储失败";
+        historyStatus = failure instanceof HistoryRepository.UnconfirmedCommit ? "提交结果不确定" : "存储失败";
         error = failure.getMessage();
     }
 
@@ -96,7 +100,7 @@ final class ScanRun {
      * @param err 最后一次写入失败的诊断
      * @return 任一必要产物失败均返回非零 */
     int finish(ScanWindow window, int code, PrintStream out, PrintStream err) {
-        var record = new Log(id, started.toString(), clock.instant().toString(),
+        var record = new Log(id, command, started.toString(), clock.instant().toString(),
                 window == null ? null : window.start().toString(), window == null ? null : window.end().toString(),
                 keywords, sources, historyStatus, counts, reportStatus, reportFile, error);
         var path = directory.resolve("runs").resolve(id + ".json");

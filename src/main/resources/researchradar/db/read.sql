@@ -29,4 +29,21 @@ SELECT jsonb_build_object('schemaVersion', 2,
     'legacy', COALESCE((SELECT jsonb_agg(jsonb_build_object(
         'source',source,'id',id,'title',title,'description',description,
         'publicationDate',publication_date,'link',link) ORDER BY l) FROM legacy_record), '[]')
-)
+),
+-- 主键已保证位置非负且唯一，因此每个非空父组恰有 max+1 行即等价于零基无缺口。
+-- 用同一 SELECT 的快照检查物理位置。period_snapshot.n 是引用值，可只引用第 2 号快照。
+(SELECT layer FROM (
+    SELECT 'candidate_group.g' AS layer FROM candidate_group HAVING count(*) <> max(g)::bigint + 1
+    UNION ALL
+    SELECT 'source_evidence.s' AS layer FROM source_evidence GROUP BY g HAVING count(*) <> max(s)::bigint + 1
+    UNION ALL
+    SELECT 'metadata_snapshot.n' AS layer FROM metadata_snapshot GROUP BY g,s HAVING count(*) <> max(n)::bigint + 1
+    UNION ALL
+    SELECT 'observation_period.p' AS layer FROM observation_period GROUP BY g,s HAVING count(*) <> max(p)::bigint + 1
+    UNION ALL
+    SELECT 'source_claim.c' AS layer FROM source_claim HAVING count(*) <> max(c)::bigint + 1
+    UNION ALL
+    SELECT 'claim_identity.k' AS layer FROM claim_identity GROUP BY c HAVING count(*) <> max(k)::bigint + 1
+    UNION ALL
+    SELECT 'legacy_record.l' AS layer FROM legacy_record HAVING count(*) <> max(l)::bigint + 1
+) AS gaps LIMIT 1) AS invalid_position

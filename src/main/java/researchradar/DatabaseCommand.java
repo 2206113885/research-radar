@@ -34,6 +34,8 @@ final class DatabaseCommand {
         properties.setProperty("user", user);
         if (env.containsKey("RADAR_DB_PASSWORD")) properties.setProperty("password", env.get("RADAR_DB_PASSWORD"));
         properties.setProperty("connectTimeout", "5");
+        // 驱动读等待略长于服务端单语句预算，让锁和语句诊断优先返回。
+        properties.setProperty("socketTimeout", "45");
         return DriverManager.getConnection("jdbc:postgresql://127.0.0.1:" + port + "/" + database, properties);
     }
 
@@ -45,6 +47,10 @@ final class DatabaseCommand {
      * @return 成功时 0，输入、连接或迁移失败时 1 */
     static int run(String command, Path file, Map<String, String> env, PrintStream out, PrintStream err) {
         try {
+            if (command.equals("--db-list")) {
+                CandidateHistoryReport.list(new PostgresHistoryStore(env).load(), out);
+                return 0;
+            }
             // 先完整解析并检查源文件，再获取 JDBC 连接。缺失文件不能被当成有效空档。
             var input = command.equals("--db-import-history") ? new CandidateHistoryStore(file).load(false) : null;
             try (var connection = connect(env)) {
@@ -56,7 +62,6 @@ final class DatabaseCommand {
                 var store = new HistoryDatabase(connection, env.getOrDefault("RADAR_DB_SCHEMA", "research_radar"));
                 switch (command) {
                     case "--db-init" -> out.println(store.initialize() ? "项目 schema 已初始化" : "项目 schema 已初始化过");
-                    case "--db-list" -> CandidateHistoryReport.list(store.read(), out);
                     case "--db-import-history" -> {
                         out.println(store.importHistory(input) ? "导入已提交，逐字段核对一致" : "已导入相同历史，逐字段核对一致");
                         MigrationAudit.print(input, out);
