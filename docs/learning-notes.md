@@ -1,5 +1,43 @@
 # Research Radar 学习笔记
 
+## V0.1.4 · 同一个数据集为什么会出现在两个 API 中
+
+### 从一个 DOI 找到两个来源
+
+Zenodo 是仓储平台，作者在那里提交文件、维护版本，读者通过记录页面取得数据。DataCite 是 DOI 注册机构，其公开 API 索引各仓储提交的元数据。DataCite 列表可能同时出现 Zenodo、Mendeley Data 等仓储的条目。`relationships.client.data.id` 标识负责登记的仓储账户，因此在 DataCite 的响应里看见 `cern.zenodo` 是预期现象。[DataCite 公开 API](https://support.datacite.org/docs/rest-api) · [账户筛选说明](https://support.datacite.org/docs/api-queries)
+
+DOI 是对象的持久标识符，由前缀和后缀组成。实测中，Zenodo 记录号 `24735540` 和 DataCite 资源 ID `10.5281/zenodo.24735540` 采用不同的标识方式。两边元数据的 DOI 和题名一致，可以把这次观察追溯到同一版本。另两条真实结果的题名完全相同，但一条是概念 DOI，另一条是版本 DOI，元数据用 `HasVersion` 和 `IsVersionOf` 把二者关联起来。仅按题名合并会抹去这层关系。[DOI 基金会说明](https://www.doi.org/the-identifier/what-is-a-doi/) · [本轮双端实物核对](reports/V0.1.4.md)
+
+### 先认清对象、数组和关系
+
+Zenodo 的一页记录在 `hits.hits` 中，每个元素的 `metadata.title` 就是标题字符串。DataCite 顶层的 `data` 是数组，其中每个元素包含 `id`、`type`、`attributes`，还可以带 `relationships`。一个资源的 `type="dois"` 说明它由 DOI 端点表示，科研资源类型要再向内读取 `attributes.types.resourceTypeGeneral`。
+
+打开合成首页的第一条记录。`titles` 数组的第一项是中文主标题，第二项含 `CODE REVIEW`。`descriptions` 数组的第二段含“持续集成”。Jackson 的 `path` 逐层访问对象属性，`for (JsonNode entry : array)` 逐项读取数组。解析器保留每一段非空白原文，`List.copyOf` 让预览记录持有独立的只读列表。第二条记录的两个标题恰好分别为 `code` 和 `review`。在同一段内查找才能避免把两个标题拼成一个原文里没有的短语。[合成首页](../src/test/resources/datacite/first-page.json) · [映射实现](../src/main/java/researchradar/DataCiteResponseParser.java) · [逐段筛选](../src/main/java/researchradar/filter/DatasetFilter.java)
+
+### 什么时间可以用来筛选，什么时间可以用来展示
+
+`created` 记录系统创建 DOI 记录的时刻。`registered` 记录 DOI 在全球 Handle 系统登记的时刻。若先建草稿再公开，两次操作可能相隔很久。Java 的 `Instant` 适合比较这些带偏移的时间点。入口只读一次时钟，将结束时刻截到毫秒，解析器和请求都沿用从该时刻回溯 168 小时的闭区间。[官方日期定义](https://support.datacite.org/docs/what-is-the-difference-between-the-created-and-registered-date-in-the-datacite-rest-api)
+
+“2020 年 3 月出版”只告诉我们月份。写成 `2020-03-01` 就额外断言了出版日。`DataCiteRecord.Publication` 将字段名和原文放在一起，例如 `("dates[Issued]", "2020-03")`。实测首页的 `published` 可以是 `null`，同一条记录的 `dates` 数组中仍有 `Issued`。按原始 Issued、published、publicationYear 的顺序取值，全缺时让展示层显示“未提供”。`registered`、采集日和当前年份都不能替作者补上出版信息。[预览记录](../src/main/java/researchradar/DataCiteRecord.java) · [日期测试](../src/test/java/researchradar/DataCiteResponseParserTest.java)
+
+### 在两个真实实现之间寻找接口
+
+两个客户端都需要匿名 GET、超时取消、恢复中断标志和检查 HTTP 状态，因此各自持有一个 `MetadataHttpClient`。这是对象组合。它们也都使用一组引号短语和同一个 `created` 范围，可以共享 `KeywordQuery`。两边的类型参数、页号参数和响应布局各有官方定义，分别写在平台客户端与解析器中。
+
+接口适合表达调用方实际需要的操作。例如，未来的汇总页面若只关心“按词表与窗口取得首页及跳过原因”，可以调用一个只读 `DatasetSource<R>`。Zenodo 和 DataCite 的实现分别把外部 JSON 映射为自己的 `R`，承担适配器职责。调用方通过相同的方法请求首页，由运行时选择实际来源，这就是多态。若只看过 Zenodo，容易把“必有完整出版日、结果一定可入库”写进接口。第二个来源提供了直接反例，也给出了合适的共享边界。[架构建议及草案签名](reports/V0.1.4.md)
+
+### 亲手验证一次只读操作
+
+先在项目根目录运行以下测试。第一条命令只执行 DataCite 的三个测试类，第二条会严格编译项目、执行全部回归并生成可执行包。若要观察自定义词表，在另一个工作目录放入 `config/keywords.txt`，用 JAR 绝对路径运行预览。观察同一窗口内的候选总数、首页实收和本页命中各回答什么问题。
+
+~~~sh
+./mvnw -Dtest=DataCiteClientTest,DataCiteResponseParserTest,DataCiteScanCommandTest test
+./mvnw clean package
+java -jar target/research-radar-0.1.4-all.jar --scan-datacite
+~~~
+
+命令测试让子 JVM 在 JUnit 的临时目录中启动。即使目录里放着无法解码的历史，预览仍能返回有效结果。另一项测试预先写入带固定换行的合法六字段历史，执行后比较每个字节并检查锁文件。这样既能观察写入内容，也能发现仅为了保存而创建的锁。[命令测试](../src/test/java/researchradar/DataCiteScanCommandTest.java)
+
 ## V0.1.3 · 数据集有标题，却没有描述
 
 ### 从一条真实诊断修订构造规则

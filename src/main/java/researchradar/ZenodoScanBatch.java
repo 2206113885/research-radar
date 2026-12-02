@@ -67,11 +67,11 @@ final class ZenodoScanBatch {
      * @return 已到末页或明确标为有限覆盖的批次
      * @throws IOException 任一页的传输、HTTP 状态、文档结构或分页信号有错
      */
-    static ZenodoScanBatch collect(ZenodoClient client, ZenodoScanWindow window, List<String> keywords)
+    static ZenodoScanBatch collect(ZenodoClient client, ScanWindow window, List<String> keywords)
             throws IOException {
         var batch = new ZenodoScanBatch();
         var parser = new ZenodoDatasetParser();
-        String query = ZenodoClient.recentQuery(keywords, window);
+        String query = KeywordQuery.createdWithin(keywords, window);
         for (int number = 1; number <= MAX_PAGES && batch.end == End.CONTINUE; number++) {
             try {
                 var response = client.fetchRecent(query, number);

@@ -1,5 +1,5 @@
 /*
- * Zenodo 近期查询的时间规则。客户端、解析器和报告共享一次扫描确定的同一个窗口。
+ * 时间模块：Zenodo 与 DataCite 的命令、客户端和解析器都使用扫描开始时确定的 UTC 窗口。
  */
 package researchradar;
 
@@ -11,10 +11,10 @@ import java.time.temporal.ChronoUnit;
  * 表示截至扫描启动时的 168 小时。Instant 定位 UTC 时间轴上的一点，跨月份和夏令时也能按时长计算。
  * @param end 本次查询的截止时间，两端都包括在内
  */
-record ZenodoScanWindow(Instant end) {
+record ScanWindow(Instant end) {
     /** 固定到毫秒精度，使报告和查询发送完全相同的边界。
      * @param end 扫描启动时读取一次的时刻 */
-    ZenodoScanWindow {
+    ScanWindow {
         end = end.truncatedTo(ChronoUnit.MILLIS);
     }
 

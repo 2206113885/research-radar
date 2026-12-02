@@ -1,5 +1,5 @@
 /*
- * 筛选模块：本地模拟目录和 Zenodo 扫描共用标题、描述匹配规则。扫描同时取回命中原因。
+ * 筛选模块：本地模拟目录、Zenodo 和 DataCite 使用相同的标题或描述子串规则，并可取回命中原因。
  */
 package researchradar.filter;
 
@@ -9,11 +9,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 import researchradar.model.Dataset;
 
 /**
  * 封装一个或多个关键词的 OR 条件，可以对不同列表重复使用。
- * 只需通过 Dataset 的读取方法取得文本，因此筛选器无需持有或修改目录。
+ * 筛选器只读文本。即使两个来源对发布日期的表示不同，也能共享同一组比较规则。
  */
 public final class DatasetFilter {
     /** 键是用于比较的小写词，值是首次原文。按首次出现顺序迭代，只在构造时写入。 */
@@ -78,11 +79,19 @@ public final class DatasetFilter {
      * @throws NullPointerException 数据集为 null
      */
     public List<String> matchingKeywords(Dataset dataset) {
-        String title = dataset.getTitle().toLowerCase(Locale.ROOT);
-        String description = dataset.getDescription().toLowerCase(Locale.ROOT);
+        return matchingKeywords(List.of(dataset.getTitle()), List.of(dataset.getDescription()));
+    }
+
+    /** 在每一个原始标题和每一段描述内部独立匹配，避免跨数组元素拼出不存在的短语。
+     * @param titles 候选的全部标题文本
+     * @param descriptions 候选的全部描述文本，缺失时传空列表
+     * @return 命中的关键词，只保留首次拼写，按照配置顺序每词出现一次 */
+    public List<String> matchingKeywords(List<String> titles, List<String> descriptions) {
+        var texts = Stream.concat(titles.stream(), descriptions.stream())
+                .map(text -> text.toLowerCase(Locale.ROOT)).toList();
         List<String> reasons = new ArrayList<>();
         for (var entry : keywords.entrySet()) {
-            if (title.contains(entry.getKey()) || description.contains(entry.getKey())) {
+            if (texts.stream().anyMatch(text -> text.contains(entry.getKey()))) {
                 reasons.add(entry.getValue());
             }
         }

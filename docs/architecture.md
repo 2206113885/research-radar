@@ -1,8 +1,39 @@
-# V0.1.3 架构
+# V0.1.4 架构
 
-## 一次扫描的执行顺序
+## DataCite 只读预览
 
-1. `Main` 识别 `--scan-zenodo`，绑定默认历史路径，以一次 `Instant.now()` 构造 `ZenodoScanWindow`。该对象固定截止时刻并计算七天前的起点，请求、验收每条记录和报告都使用同一对边界。
+两个来源共享一次匿名 GET 的传输、一个固定 UTC 窗口、一份词表和按段匹配的行为。命令的输出和存储职责由各自的入口决定。
+
+~~~mermaid
+flowchart LR
+    D[DataCite 首页] --> R[DataCiteRecord]
+    Z[Zenodo 分页批次] --> T[六字段 Dataset]
+    R --> F[按各段标题和描述匹配]
+    T --> F
+    F -->|DataCite 候选与命中原因| P[控制台预览]
+    F -->|Zenodo 命中记录| S[DatasetStore 锁内合并]
+    S --> N[新增报告]
+~~~
+
+1. `Main` 取得一次 `clock.instant()` 并创建 `ScanWindow`。`DataCiteScanCommand` 先通过 `KeywordConfig` 载入本轮配置。词表无效会在访问网络之前结束。
+2. `DataCiteClient.fetchFirstPage` 用 `KeywordQuery` 生成带 OR 的短语组和 `created` 闭区间。客户端明确指定 `query`、`resource-type-id=dataset`、`sort=-created`、`page[size]=25` 和 `page[number]=1`。`MetadataHttpClient` 检查状态并限时收齐正文。DataCite 客户端的调用签名只接受词表与窗口。
+3. `DataCiteResponseParser` 读顶层 `data` 和 `meta.total`，核对页容量、返回的页号和首页计数。`links.next` 只产生“是否提供链接”的信号。JSON:API 错误文档、截断或结构错误使整次预览失败。单个坏资源带原数组序号列入跳过清单，其他有效资源继续展示。
+4. 解析器为每个有效资源构造一个 `DataCiteRecord`。命令把各段标题、描述传入 `DatasetFilter.matchingKeywords`，展示命中和未命中的有效候选。字段缺失与可能属于 Zenodo 的条数都以本页有效记录为分母。平台总数来自 `meta.total`。[客户端](../src/main/java/researchradar/DataCiteClient.java) · [解析器](../src/main/java/researchradar/DataCiteResponseParser.java) · [报告](../src/main/java/researchradar/DataCiteScanCommand.java)
+
+| DataCite 输入 | 映射与校验 |
+| --- | --- |
+| `data[].type` 和 `attributes.types.resourceTypeGeneral` | 前者取 `dois`，后者逐条核对为 `Dataset` |
+| `id`、`attributes.doi` | 顶层 ID 应有 DOI 的前缀和后缀。双份 DOI 忽略大小写核对，报告保留 `attributes.doi` 的拼写。该属性缺失时使用资源 ID |
+| `attributes.titles[].title`、`attributes.descriptions[].description` | 每段非空白文本单独保留，标题至少一项。描述缺失对应空列表，错误的数组或元素类型产生逐条诊断 |
+| `attributes.created` | 解析带时区偏移的时间并核对闭区间。`registered` 记录另一项操作，`published` 和 `publicationYear` 表达出版信息 |
+| `attributes.dates[]`、`published`、`publicationYear` | 取首个非空 `dateType=Issued` 的 `date`，然后依次尝试后两项。报告标明所用字段名，三处均缺失时显示“未提供” |
+| `relationships.client.data.id`、`attributes.url` | 前者是仓储账户，后者是仓储填写的 HTTP(S) 页面。两项都可以缺失。仓储线索优先采信账户，缺账户时只检查页面主机是否为 `zenodo.org` 或 `www.zenodo.org` |
+
+两套解析结果都有有效项和逐条诊断。Zenodo 的计数还可能只提供下界，DataCite 本版要求 `meta.total` 为非负整数。Zenodo 的有效项可以进入六字段存储，DataCite 的多值文本和可变精度日期由预览模型承载。开发报告给出了未来只读首页接口的签名、类型参数与适用范围。[字段对照与接口建议](reports/V0.1.4.md)
+
+## Zenodo 扫描的执行顺序
+
+1. `Main` 识别 `--scan-zenodo`，绑定默认历史路径，以一次 `clock.instant()` 构造 `ScanWindow`。该对象固定截止时刻并计算七天前的起点，请求、验收每条记录和报告都使用同一对边界。
 2. `ZenodoScanCommand` 先加载 `KeywordConfig`。配置快照给出来源和本次的 `DatasetFilter`。批次用筛选器的有序词表和窗口生成一个查询字符串，从页号 1 开始，每轮只调用一次 `ZenodoClient.fetchRecent(query, number)`。完整正文超时会取消等待，中断会恢复线程标志。非 2xx 在进入解析器前抛出异常。
 3. `ZenodoDatasetParser` 读取整份文档，验证 `hits.hits`、`hits.total` 和 `links.next`。对单条候选先核对平台字段和类型，再构造 `Dataset`。描述缺失时仍检查页面链接等必填项。批次按页累积有效记录、跳过原因和原始候选身份。任何页失败都会带页号抛出异常，此时尚未打开历史。
 4. `DatasetFilter.findMatches` 把每条有效记录与全部词比较。标题或描述命中任一词，就产生一个 `Match`，其中保留原对象及按词表顺序排列的全部命中词。结果保留输入顺序和跨页重现，供存储层逐项判重。
@@ -17,9 +48,12 @@
 | `KeywordConfig` | 选择工作目录文件或类路径资源，严格解码 UTF-8，保存实际来源和筛选条件 | 扫描命令、DatasetFilter |
 | `ZenodoScanCommand` | 采集完成后筛选、保存一次，从同一个保存结果输出新增详情 | 分页批次、筛选器和存储 |
 | `ZenodoScanBatch` | 请求预算、是否继续翻页、按页累积、重复页识别和候选覆盖统计 | 客户端、解析器及扫描命令 |
-| `ZenodoScanWindow` | 精确到毫秒的 UTC 截止时刻、回溯 168 小时的闭区间 | 客户端、解析器及报告 |
-| `ZenodoClient` | Records 地址、时限、请求、完整响应和状态检查 | 原文命令及扫描命令 |
+| `ScanWindow`、`KeywordQuery` | 精确到毫秒的 UTC 闭区间、检索短语转义与 OR 表达式 | 两个来源的请求与时间校验 |
+| `MetadataHttpClient` | 单个参数值的 UTF-8 编码、匿名 GET、完整响应时限、恢复中断标志与状态检查 | 两个平台客户端 |
+| `ZenodoClient` | Records 地址、原文命令和逐页查询的 Zenodo 参数 | 原文命令及扫描命令 |
 | `ZenodoDatasetParser` | 平台字段、类型与日期校验，单条错误和整页错误 | Jackson 和 Dataset |
+| `DataCiteClient`、`DataCiteScanCommand` | DOI 首页查询与只读报告 | 传输层、配置、解析器和筛选器 |
+| `DataCiteResponseParser`、`DataCiteRecord` | JSON:API 映射、日期出处、仓储线索和只读多值字段 | Jackson 和 DataCite 命令 |
 | `Dataset` | 不可变的六字段及构造约束 | 解析器、模拟目录和历史读取 |
 | `DatasetFilter` | 关键词首次拼写、顺序与大小写比较，筛选记录及各自命中原因 | 本地模拟筛选和真实扫描 |
 | `DatasetCatalog` | 来源与 ID 的精确身份、首次内容、插入顺序和快照 | 模拟目录及存储 |
@@ -37,9 +71,9 @@
 ("code review" OR "CI \"log\"") AND created:[起点 TO 终点]
 ~~~
 
-`quotePhrase` 先转义反斜杠再转义双引号，确保每行在检索语法中是一个短语。`fetchPage` 再用 UTF-8 编码整个 `q` 参数值，例如短语中的 `&` 变成 `%26`。程序提供的 `&type=dataset` 仍是下一参数的边界。批次在循环外固定查询文本，原文命令单独构造五条样本的查询。[查询构造与传输](../src/main/java/researchradar/ZenodoClient.java) · [短语词法规则](https://github.com/apache/lucene/blob/main/lucene/queryparser/src/java/org/apache/lucene/queryparser/classic/QueryParser.jj)
+`KeywordQuery.quotePhrase` 先转义反斜杠再转义双引号，确保每行在检索语法中是一个短语。两个客户端在构造 URI 时都调用 `MetadataHttpClient.encodeParameter`，将查询整体按 UTF-8 编码一次。短语中的 `&` 成为 `%26`，参数之间的 `&` 仍起分隔作用。Zenodo 参数名为 `q`，DataCite 为 `query`。[查询表达式](../src/main/java/researchradar/KeywordQuery.java) · [HTTP 传输](../src/main/java/researchradar/MetadataHttpClient.java)
 
-## 分页如何终止
+## Zenodo 分页如何终止
 
 `ZenodoScanBatch` 的本地页号只会加一，外层循环有 10 次硬上限。`ZenodoDatasetParser` 先把 `links.next` 的原始查询串按参数分开，再分别解码，要求有且只有一个正整数 `page`。批次核对它恰好等于当前页号加一。即使该链接更换主机或附上另一组查询，实际请求仍采用客户端原端点、原 OR 表达式、排序与窗口。HTTP 重定向交给失败处理。
 
@@ -53,7 +87,7 @@
 
 `PageMembers` 将每页所有可辨认 ID 排序后保留为只读列表，重复次数也参加比较。缺 ID 的元素用另一份排序列表保存其 JSON 文本。两份列表相等就认作整页重放，能识别多页轮回和 ID 相同但顺序或标题发生变化的整页。这个检测用的排序副本与送往业务层的列表分开。只有部分成员重叠时，两页均进入正常流程。
 
-## 如何核对报告中的数量
+## 如何核对 Zenodo 报告中的数量
 
 **平台候选覆盖。** 每个原始元素都进入实收条数。计算分子时，`HashSet` 对所有可辨认的候选 ID 去重，连标题不命中或缺描述的记录也包括在内。分母使用各页相容的精确 `hits.total`。实测为非负整数，解析器也能识别 `{value, relation}` 中的 `eq` 或 `gte`。只有下界、总数冲突、已见不同 ID 超过分母或存在无法辨认的 ID 时，报告注明覆盖比例无法核实。精确分母为零时显示“不适用”。
 
@@ -88,12 +122,12 @@
 
 `DatasetCatalog` 用 `LinkedHashMap` 保存首次对象，私有身份类型逐字段比较来源和 ID。`DatasetStore` 在 JVM 内先以 `tryAcquire` 领取唯一保存许可，再打开同目录的固定锁文件并取得操作系统锁。整个“读历史、合并、写临时文件、替换”处于同一临界区。失败的竞争者在打开通道前返回，独立 JVM 仍受文件锁约束。只读操作可在原子替换前后读取一个完整快照。
 
-历史仍使用 UTF-8 Properties 的 `count` 和六个有编号的字段。有效或悬空的最终路径符号链接均不能作为保存目标。读取与编码失败、历史损坏、锁冲突和替换失败都会返回错误。此机制面向遵守同一保存协议的写入者，要求本机文件系统支持同目录原子替换。每次成功扫描都完整读写历史，包括零命中和全重复的批次。
+历史仍使用 UTF-8 Properties 的 `count` 和六个有编号的字段。有效或悬空的最终路径符号链接均不能作为保存目标。读取与编码失败、历史损坏、锁冲突和替换失败都会返回错误。此机制面向遵守同一保存协议的写入者，要求本机文件系统支持同目录原子替换。每次成功的 Zenodo 扫描都完整读写历史，包括零命中和全重复的批次。
 
 `DatasetStore.required` 先检查属性名是否存在，再把值传给构造方法。外部 JSON 允许来源省略描述，Research Radar 写出的快照要求六个属性名齐全。`dataset.0.description=` 的值可以合法读回为空串，删掉这一行会使整个快照读取失败。V0.1.3 可直接读取 V0.1.2 的合法文件，原有记录先于新增项进入目录。[六键兼容性测试](../src/test/java/researchradar/store/DatasetDescriptionStoreTest.java)
 
 ## 其他五种入口
 
-无参数及单关键词从三条模拟数据开始。`--save-demo` 把模拟记录交给同一存储，`--list-saved` 恢复已保存的全部来源。`--fetch-zenodo` 沿用原有短语、类型和页大小，成功时原样输出正文。真实扫描和模拟保存在同一工作目录中共用历史，来源不同的同 ID 仍各自独立。
+无参数及单关键词从三条模拟数据开始。`--save-demo` 把模拟记录交给同一存储，`--list-saved` 恢复已保存的全部来源。`--fetch-zenodo` 沿用原有短语、类型和页大小，成功时原样输出正文。Zenodo 扫描和模拟保存在同一工作目录中共用历史，来源不同的同 ID 仍各自独立。
 
-每页容量来自 Records 文档，创建时间字段与降序映射分别见搜索指南和项目配置。[Zenodo 搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg#L546-L549) · [本版测试与线上证据](reports/V0.1.3.md)
+Zenodo 每页容量来自 Records 文档，创建时间字段与降序映射分别见搜索指南和项目配置。[Zenodo 搜索指南](https://help.zenodo.org/guides/search/) · [Records API](https://developers.zenodo.org/#records) · [排序配置](https://github.com/zenodo/zenodo-rdm/blob/master/invenio.cfg#L546-L549) · [V0.1.3 线上证据](reports/V0.1.3.md)

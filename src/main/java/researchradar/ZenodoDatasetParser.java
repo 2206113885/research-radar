@@ -80,7 +80,7 @@ final class ZenodoDatasetParser {
      * @return 分页信号、有效记录与逐条诊断
      * @throws IOException JSON 不完整、整体结构或分页字段错误、服务端超出请求的页大小
      */
-    ParsedPage parse(String body, ZenodoScanWindow window) throws IOException {
+    ParsedPage parse(String body, ScanWindow window) throws IOException {
         JsonNode root;
         try {
             root = mapper.readTree(body);
@@ -204,7 +204,7 @@ final class ZenodoDatasetParser {
      * @return 一条可按现有格式保存的 Dataset
      * @throws IllegalArgumentException 元素类型、字段或创建时间不符合本次扫描要求
      */
-    private static Dataset toDataset(JsonNode hit, String id, ZenodoScanWindow window) {
+    private static Dataset toDataset(JsonNode hit, String id, ScanWindow window) {
         if (!hit.isObject()) {
             throw new IllegalArgumentException("记录必须是 JSON 对象");
         }

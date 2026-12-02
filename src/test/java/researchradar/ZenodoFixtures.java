@@ -15,7 +15,7 @@ import java.time.Instant;
 /** 只为测试提供输入。测试在断言中独立写出窗口边界、应保存的记录和计数。 */
 final class ZenodoFixtures {
     /** 固定截止时间，包含跨月份、精确到毫秒的起止边界。 */
-    static final ZenodoScanWindow WINDOW = new ZenodoScanWindow(Instant.parse("2026-12-02T00:00:00.123Z"));
+    static final ScanWindow WINDOW = new ScanWindow(Instant.parse("2026-12-02T00:00:00.123Z"));
     /** 测试用树工具用于制作输入变体，生产解析器有自己的严格读取配置。 */
     static final ObjectMapper JSON = new ObjectMapper();
 

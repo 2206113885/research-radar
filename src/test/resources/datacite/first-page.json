@@ -1,0 +1,40 @@
+{
+  "data": [
+    {
+      "id": "10.99999/radar.a", "type": "dois",
+      "attributes": {
+        "doi": "10.99999/RADAR.A", "types": {"resourceTypeGeneral": "Dataset"},
+        "titles": [{"title": "合成样本 A"}, {"title": "CODE REVIEW 样本", "titleType": "TranslatedTitle"}],
+        "descriptions": [{"description": "第一段", "descriptionType": "Abstract"},
+                         {"description": "  持续集成实验  ", "descriptionType": "Methods"}],
+        "created": "2026-12-02T00:00:00.123Z", "registered": "2026-12-02T00:01:00Z",
+        "dates": [{"date": "2019", "dateType": "Collected"}, {"date": "2020-03", "dateType": "Issued"}],
+        "published": null, "publicationYear": 2020, "url": "https://repository.example/datasets/a"
+      },
+      "relationships": {"client": {"data": {"id": "cern.zenodo", "type": "clients"}}}
+    },
+    {
+      "id": "10.99999/radar.b", "type": "dois",
+      "attributes": {
+        "types": {"resourceTypeGeneral": "Dataset"}, "titles": [{"title": "code"}, {"title": "review"}],
+        "created": "2026-11-26T12:00:00Z"
+      }
+    },
+    {
+      "id": "10.99999/radar.c", "type": "dois",
+      "attributes": {"types": {"resourceTypeGeneral": "Software"}}
+    },
+    {
+      "id": "10.99999/radar.d", "type": "dois",
+      "attributes": {
+        "doi": "10.99999/radar.d", "types": {"resourceTypeGeneral": "Dataset"},
+        "titles": [{"title": "Code Review 合成复现包"}], "descriptions": [],
+        "publicationYear": 1998, "created": "2026-11-25T08:00:00.123+08:00",
+        "url": "https://archive.example/d"
+      },
+      "relationships": {"client": {"data": {"id": "example.archive", "type": "clients"}}}
+    }
+  ],
+  "meta": {"total": 4, "totalPages": 1, "page": 1},
+  "links": {"self": "https://api.example/dois?page%5Bnumber%5D=1"}
+}

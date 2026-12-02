@@ -41,7 +41,7 @@ final class ZenodoScanCommand {
      * @param err 失败诊断的输出流
      * @return 扫描并保存成功为 0，配置、网络、整页解析或存储失败为 1
      */
-    int run(ZenodoScanWindow window, PrintStream out, PrintStream err) {
+    int run(ScanWindow window, PrintStream out, PrintStream err) {
         try {
             KeywordConfig config = KeywordConfig.load(keywordFile);
             List<String> keywords = config.filter().keywords();
@@ -51,7 +51,7 @@ final class ZenodoScanCommand {
             // 由存储在同一把锁内判重和写入，避免先读历史估算新增、随后被另一个写入者抢先保存。
             DatasetStore.SaveResult saved = store.mergeAndSave(matches.stream().map(Match::dataset).toList());
 
-            out.println("Research Radar V0.1.3 | Zenodo 扫描报告");
+            out.println("Research Radar V0.1.4 | Zenodo 扫描报告");
             out.println("记录创建时间（UTC，含两端）：" + window.start() + " 至 " + window.end());
             out.println("关键词配置来源：" + config.source());
             out.println("启用关键词（" + keywords.size() + " 个）：" + String.join("、", keywords));
