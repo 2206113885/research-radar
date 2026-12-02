@@ -1,5 +1,11 @@
 # Research Radar 架构
 
+## V0.3.1 · 一页候选的入选条件与展示依据
+
+`WebController` 用多值参数表识别重复键。服务把查询交给不可变的 `WebCandidateQuery` 校验，排序枚举只暴露三段固定 SQL。数据值走 JDBC 占位符。查询仓库在启动时读入两个 SQL 资源，共享的 `eligible` 从每个组号出发，通过相关 `EXISTS` 检查渠道与末期元数据。计数读取这组组号，列表在同一事务中使用相同资源和绑定值。[查询对象](../src/main/java/researchradar/WebCandidateQuery.java) · [公共条件](../src/main/resources/researchradar/db/candidate-filter.sql)
+
+`ranked` 为入选组取最早和最近的完整时刻，`page` 按白名单顺序截取组号。页内再连接建档快照、来源计数和最近标题证据。对合法历史，同一来源的时期时刻单调不减，故先按 lastSeen 降序、再按来源号升序和时期号降序，可在并列时取到选中来源的末期。该期最小引用号定位唯一展示快照。外层再次声明顺序，以保证连接后的 HTTP 项目顺序。来源筛选只决定组是否进入结果。[分页 SQL](../src/main/resources/researchradar/db/candidate-page.sql) · [HTTP 集成测试](../src/test/java/researchradar/WebJarIT.java)
+
 ## V0.3.0 · 从一个 GET 到一次数据库快照
 
 `WebApplication` 在独立 JVM 中启动 Tomcat 和 Spring MVC。MVC 根据请求路径选择 `WebController` 方法。控制器把 HTTP 参数交给 `WebService`，服务校验页号、组织领域证据，请求 `WebRepository` 打开专用连接。每个请求从设置 JDBC readOnly 和 REPEATABLE READ 开始，在同一事务内检查导入状态并读取数据，随后关闭连接。分页总数与本页记录因此共享一个数据库快照。连续两个 HTTP 请求各有自己的事务，写者可以在其间追加新组或登记发布。[入口](../src/main/java/researchradar/WebApplication.java) · [查询仓库](../src/main/java/researchradar/WebRepository.java)

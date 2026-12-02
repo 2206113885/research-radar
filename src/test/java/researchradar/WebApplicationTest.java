@@ -66,11 +66,22 @@ class WebApplicationTest {
     /** 逐项请求也覆盖空参数、重复键与整数溢出；400 优先于测试库的 503。 */
     @ParameterizedTest @ValueSource(strings = {"candidates?page=-1", "candidates?size=0", "runs?size=101",
             "runs?page=2.5", "runs?size=", "candidates?page=2147483648", "runs?size=1&size=2",
-            "candidates?page=x", "candidates/abc", "candidates/-1"})
+            "candidates?q=a&q=b", "candidates?channel=ZENODO&channel=ZENODO",
+            "candidates?sort=id-asc&sort=lastSeen-desc", "candidates?page=0&page=0", "candidates?size=1&size=1",
+            "candidates?channel=zenodo", "candidates?channel=", "candidates?sort=", "candidates?sort=id",
+            "candidates?q=%00", "candidates?page=x", "candidates/abc", "candidates/-1"})
     void rejectsInvalidInput(String path) throws Exception {
         var response = get(path);
         assertEquals(400, response.statusCode());
         assertEquals("INVALID_PARAMETER", webJson.readTree(response.body()).get("code").asString());
+    }
+
+    /** 用补充平面字符经真实 URL 编码检查码点上限；合法 200 字进入仓库，非法值在 MVC 层返回 400。 */
+    @Test void limitsDecodedCodePointsBeforeCheckingBlank() throws Exception {
+        String encoded = java.net.URLEncoder.encode("🔬", java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(503, get("candidates?q=" + encoded.repeat(200)).statusCode());
+        assertEquals(400, get("candidates?q=" + encoded.repeat(201)).statusCode());
+        assertEquals(400, get("candidates?q=" + "+".repeat(201)).statusCode());
     }
 
     /** 原始 v2 样本经旧映射器严格往返，再经 Web DTO 编码；任何字段、类型或原文变化都会失败。 */

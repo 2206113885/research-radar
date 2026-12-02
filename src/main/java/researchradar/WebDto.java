@@ -17,8 +17,13 @@ final class WebDto {
     record Page<T>(int page, int size, long total, List<T> items) {}
     /** @param id 本 schema 追加式组序号 @param doi 首来源首快照的原文，可为空串
      * @param title 同一快照首标题 @param sourceCount 渠道及平台 ID 证据条数
-     * @param firstSeen 最早观察时刻 @param lastSeen 最近观察时刻，两者均为 UTC ISO 字符串 */
-    record Candidate(int id, String doi, String title, long sourceCount, String firstSeen, String lastSeen) {}
+     * @param firstSeen 最早观察时刻 @param lastSeen 最近观察时刻，两者均为 UTC ISO 字符串
+     * @param latestTitle 最近观察的代表快照首标题 @param latestTitleEvidence 可在详情中定位该标题的依据 */
+    record Candidate(int id, String doi, String title, long sourceCount, String firstSeen, String lastSeen,
+                     String latestTitle, TitleEvidence latestTitleEvidence) {}
+    /** @param channel 渠道名 @param recordId 平台原始 ID @param sourceIndex 组内来源号
+     * @param periodIndex 来源内观察时期号 @param snapshotIndex 该时期引用的来源内快照号（均零基） */
+    record TitleEvidence(String channel, String recordId, int sourceIndex, int periodIndex, int snapshotIndex) {}
     /** @param id 候选组序号 @param identity 带 kind 的组键 @param sources 按建档顺序列出的来源证据
      * @param conflicts 与本组有关的多键声明（保留未收录目标） */
     record Detail(int id, Map<String, Object> identity, List<Source> sources, List<Map<String, Object>> conflicts) {}

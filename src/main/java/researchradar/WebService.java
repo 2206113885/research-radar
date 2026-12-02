@@ -31,9 +31,10 @@ final class WebService {
     /** @return 已核对关系模型和导入标记的服务状态 */
     WebDto.Health health() throws SQLException, IOException { return repository.health(); }
 
-    /** @param page 页号 @param size 容量 @return 已分页的候选摘要 */
-    WebDto.Page<WebDto.Candidate> candidates(String page, String size) throws SQLException, IOException {
-        return repository.candidates(number(page), pageSize(size));
+    /** @param page 页号 @param size 容量 @param q 字面短语 @param channel 可选渠道
+     * @param sort 排序名 @return 按组筛选、排序的候选摘要 */
+    WebDto.Page<WebDto.Candidate> candidates(String page, String size, String q, String channel, String sort) throws SQLException, IOException {
+        return repository.candidates(number(page), pageSize(size), WebCandidateQuery.parse(q, channel, sort));
     }
 
     /** @param rawId 来自摘要的组号 @return 该组的来源证据与多键冲突 */

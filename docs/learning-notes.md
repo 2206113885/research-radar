@@ -1,5 +1,19 @@
 # Research Radar 学习笔记
 
+## V0.3.1 · 从一个搜索短语到一页身份组
+
+在地址 `/api/v1/candidates?q=Mixed+Case&channel=ZENODO&size=1` 中，问号后面是 HTTP Query Parameter，& 分隔各个键值对。服务器收到解码后的短语 `Mixed Case`。若短语本身含加号，应编码成 `%2B`。MVC 的 MultiValueMap 会保留同一键的多个值，控制器因此能拒绝两个互相矛盾的 sort。Java record 把校验后的短语、渠道、排序作为一个值传给仓库。[参数入口](../src/main/java/researchradar/WebController.java)
+
+**先确定一行代表什么。** 业务结果中，一行代表一个候选组。直接把来源、时期、快照和标题全部 JOIN 后计数，会让一个有两个命中标题的候选变成两行。`WHERE EXISTS` 对每个组只问一次“是否存在合格来源”。在这个来源内按最大时期号定位末期，用 `JOIN` 按组号、来源号和快照号找到元数据。A→B→A 的末期引用 0，即使字典中 1 号快照仍在，也只有 A 参与。展开标题和描述后，每一段独立匹配，搜索可以命中副标题。[筛选 SQL](../src/main/resources/researchradar/db/candidate-filter.sql)
+
+**分清筛选、排序和分页。** 逻辑上 WHERE 先决定入选组，ORDER BY 再排列这些组，OFFSET 跳过前面的组，LIMIT 限制当前页的容量。实际物理执行计划由 PostgreSQL 选择。若两组 lastSeen 的秒相同，纳秒决定先后；连纳秒也相同就按 ID。总数来自分页前的入选组。若计数漏掉渠道条件，最后几页会显示虚假的总数。即使条件相同，若两条语句间另一次扫描提交，也可能产生偏差，因此一次请求内两条语句共用可重复读快照。跨请求翻页仍能看到后来提交的历史。[仓库事务](../src/main/java/researchradar/WebRepository.java)
+
+**动态 SQL 的两类输入。** PreparedStatement 的 `?` 表示数据值，JDBC 分别绑定渠道、短语、容量和偏移量。用户输入的单引号、反斜线和百分号在 strpos 中都是普通字符。ORDER BY 需要列及方向，代码把已验证的枚举映射为固定 SQL，再填进两个排序位置。增加一种排序时应同时核对枚举、时间并列样本和分页顺序。[排序与校验](../src/main/java/researchradar/WebCandidateQuery.java)
+
+**大小写和 DOI 身份。** 排序规则（collation）会影响文本的比较和大小写转换。本查询对两边显式使用数据库默认 locale 的 lower，再用 C 规则匹配小写文本的连续子串。数据库的 locale 会影响非 ASCII 字母；搜索保留重音与字符序列，不进行 Unicode 规范化。DOI 业务身份沿用建档时只折叠 ASCII A–Z 的组键，搜索只读取已分配的组号。
+
+**DTO 为什么有两个标题。** 旧客户端按字段名读取 title，继续得到建档首标题。新客户端可以显示 latestTitle，再用 latestTitleEvidence 的三个零基编号打开详情中的来源、时期和快照，核对该期的引用数组与快照首标题。最近标题描述最近一次实际观察，它可能和命中短语所在的标题或描述不同。可从固定样本的组 0 开始练习这一追溯。[DTO](../src/main/java/researchradar/WebDto.java) · [固定样本](../src/test/resources/researchradar/db/candidate-search.json)
+
 ## V0.3.0 · 浏览器怎样读到一次历史观察？
 
 在浏览器中打开 `http://127.0.0.1:8080/api/v1/candidates?size=1`。浏览器作为 HTTP 客户端发出 GET，表示读取资源。此前 ZenodoClient 扮演的也是客户端。现在 Research Radar 还可作为服务端，由嵌入在 Web JAR 内的 Tomcat 监听端口，让同一个 Java 进程持续接收许多请求。用 `curl -i` 可以同时看到状态码、Content-Type 和 JSON 正文。

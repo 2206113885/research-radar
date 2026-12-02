@@ -6,6 +6,8 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.SocketTimeoutException;
 import java.net.URI;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -37,7 +39,7 @@ class WebJarIT extends PostgresTestSchema {
         var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin/java").toString(),
                 "-Dhttps.proxyHost=127.0.0.1", "-Dhttp.proxyHost=127.0.0.1",
                 "-Dhttps.proxyPort=" + proxy.getLocalPort(), "-Dhttp.proxyPort=" + proxy.getLocalPort(),
-                "-jar", Path.of("target/research-radar-0.3.0-web.jar").toAbsolutePath().toString(), "--server.port=0");
+                "-jar", Path.of("target/research-radar-0.3.1-web.jar").toAbsolutePath().toString(), "--server.port=0");
         var log = directory.resolve("server.log");
         builder.directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().putAll(env);
@@ -124,6 +126,8 @@ class WebJarIT extends PostgresTestSchema {
         }
         start();
         assertEquals("READY", get("health", 200).path("database").asText());
+        // 此处有已发布与待发布的真实事件；同时检查组合搜索经过同一只读事务门槛。
+        assertPage("q=title+a&channel=DATACITE&sort=lastSeen-desc", 1, 0);
         var first = get("candidates?size=1", 200);
         assertEquals(3, first.path("total").intValue());
         var item = first.at("/items/0");
@@ -171,6 +175,59 @@ class WebJarIT extends PostgresTestSchema {
         }
         assertArrayEquals(original, Files.readAllBytes(file));
         assertFalse(Files.exists(directory.resolve("data")));
+    }
+
+    /** @param query 已编码的查询串 @param total 全部符合条件的身份数
+     * @param ids 当前页应依次出现的组号 @return 供继续检查展示证据的 JSON 响应 */
+    private JsonNode assertPage(String query, int total, int... ids) throws Exception {
+        var page = get("candidates?" + query, 200);
+        assertEquals(total, page.required("total").intValue(), query);
+        var items = page.required("items");
+        assertEquals(ids.length, items.size(), query);
+        for (int i = 0; i < ids.length; i++)
+            assertEquals(ids[i], items.get(i).required("id").intValue(), query);
+        return page;
+    }
+
+    /** @param phrase 逐字检索的文本 @return 使用 UTF-8 编码的单个 q 参数 */
+    private static String search(String phrase) {
+        return "q=" + URLEncoder.encode(phrase, StandardCharsets.UTF_8);
+    }
+
+    /** 导入三组固定观察。用模糊标点、状态回退和纳秒并列区分常见的错误查询实现。 */
+    @Test void searchesLatestObservationsAndPagesWholeGroups() throws Exception {
+        try (var input = getClass().getResourceAsStream("/researchradar/db/candidate-search.json")) {
+            database.importHistory(CandidateHistoryStore.decode(HistoryDatabase.JSON.readTree(input)));
+        }
+        var before = database.read();
+        start();
+        var defaults = assertPage("", 3, 0, 1, 2);
+        assertEquals(defaults, assertPage("q=+++&sort=id-asc", 3, 0, 1, 2));
+        var item = defaults.at("/items/0");
+        assertEquals("建档标题", item.required("title").asText());
+        assertEquals("10.2/Shared", item.required("doi").asText());
+        assertEquals("最近标题", item.required("latestTitle").asText());
+        assertEquals(HistoryDatabase.JSON.readTree("""
+                {"channel":"ZENODO","recordId":"42","sourceIndex":0,"periodIndex":1,"snapshotIndex":1}
+                """), item.required("latestTitleEvidence"));
+        // 第二个标题、同一期第二份快照、原始 DOI 以及第二段描述均参与，逐段独立匹配。
+        for (String hit : List.of("iXeD cA", "同一期另一版", "10.2/sHARED", "乙终", "返回状态 A",
+                "50%_O'Brien\\稿", "%", "_", "'", "\\")) assertPage(search(hit), 1, 0);
+        for (String miss : List.of("建档标题", "已撤回的状态 B", "甲乙", "甲 乙", "最近标题Mixed",
+                "50__O", " O'Brien' OR 'x'='x", " Mixed Case ")) assertPage(search(miss), 0);
+        assertPage("channel=DATACITE", 2, 0, 2);
+        assertPage("channel=ZENODO", 2, 0, 1);
+        assertPage(search("返回状态 A") + "&channel=ZENODO", 0);
+        // 只在 DataCite 命中时，标题证据仍来自整个组。
+        var matched = assertPage(search("返回状态 A") + "&channel=DATACITE", 1, 0);
+        assertEquals(item, matched.at("/items/0"));
+        assertPage("sort=firstSeen-desc", 3, 1, 2, 0);
+        assertPage("sort=lastSeen-desc", 3, 0, 2, 1);
+        String filtered = search("共同") + "&channel=DATACITE&sort=lastSeen-desc&size=1";
+        assertPage(filtered, 2, 0);
+        assertPage(filtered + "&page=1", 2, 2);
+        assertPage(filtered + "&page=2", 2);
+        assertEquals(before, database.read());
     }
 
     /** 用同一后台进程观察测试安排的独立状态变化，核对未导入、空历史及旧模型。 */

@@ -1,0 +1,308 @@
+{
+  "schemaVersion": 2,
+  "candidates": [
+    {
+      "identity": {
+        "kind": "doi",
+        "name": "10.2/shared"
+      },
+      "sources": [
+        {
+          "local": {
+            "kind": "local",
+            "channel": "ZENODO",
+            "id": "42"
+          },
+          "snapshots": [
+            {
+              "channel": "ZENODO",
+              "recordId": "42",
+              "doi": "10.2/Shared",
+              "titles": [
+                "建档标题"
+              ],
+              "descriptions": [],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            },
+            {
+              "channel": "ZENODO",
+              "recordId": "42",
+              "doi": "10.2/Shared",
+              "titles": [
+                "最近标题",
+                "Mixed Case"
+              ],
+              "descriptions": [
+                "共同",
+                "预算 50%_O'Brien\\稿"
+              ],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            },
+            {
+              "channel": "ZENODO",
+              "recordId": "42",
+              "doi": "10.2/Shared",
+              "titles": [
+                "同一期另一版"
+              ],
+              "descriptions": [
+                "分段甲",
+                "乙终"
+              ],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000001Z",
+              "lastSeen": "2020-01-01T00:00:00.000000002Z",
+              "snapshots": [
+                0
+              ]
+            },
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000002Z",
+              "lastSeen": "2020-01-01T00:00:00.000000009Z",
+              "snapshots": [
+                1,
+                2
+              ]
+            }
+          ]
+        },
+        {
+          "local": {
+            "kind": "local",
+            "channel": "DATACITE",
+            "id": "10.2/SHARED"
+          },
+          "snapshots": [
+            {
+              "channel": "DATACITE",
+              "recordId": "10.2/SHARED",
+              "doi": "10.2/SHARED",
+              "titles": [
+                "返回状态 A"
+              ],
+              "descriptions": [
+                "共同"
+              ],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            },
+            {
+              "channel": "DATACITE",
+              "recordId": "10.2/SHARED",
+              "doi": "10.2/SHARED",
+              "titles": [
+                "已撤回的状态 B"
+              ],
+              "descriptions": [],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000002Z",
+              "lastSeen": "2020-01-01T00:00:00.000000004Z",
+              "snapshots": [
+                0
+              ]
+            },
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000004Z",
+              "lastSeen": "2020-01-01T00:00:00.000000009Z",
+              "snapshots": [
+                1
+              ]
+            },
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000009Z",
+              "lastSeen": "2020-01-01T00:00:00.000000009Z",
+              "snapshots": [
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "identity": {
+        "kind": "local",
+        "channel": "ZENODO",
+        "id": "43"
+      },
+      "sources": [
+        {
+          "local": {
+            "kind": "local",
+            "channel": "ZENODO",
+            "id": "43"
+          },
+          "snapshots": [
+            {
+              "channel": "ZENODO",
+              "recordId": "43",
+              "doi": "",
+              "titles": [
+                "共同样本 43"
+              ],
+              "descriptions": [],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000002Z",
+              "lastSeen": "2020-01-01T00:00:00.000000008Z",
+              "snapshots": [
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "identity": {
+        "kind": "doi",
+        "name": "10.2/other"
+      },
+      "sources": [
+        {
+          "local": {
+            "kind": "local",
+            "channel": "DATACITE",
+            "id": "10.2/other"
+          },
+          "snapshots": [
+            {
+              "channel": "DATACITE",
+              "recordId": "10.2/other",
+              "doi": "10.2/other",
+              "titles": [
+                "共同样本 10.2/other"
+              ],
+              "descriptions": [],
+              "publication": null,
+              "created": "2020-01-01T00:00:00Z",
+              "repository": "",
+              "landingPage": null,
+              "conceptDoi": "",
+              "version": "",
+              "versionIndex": "",
+              "relations": []
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000002Z",
+              "lastSeen": "2020-01-01T00:00:00.000000009Z",
+              "snapshots": [
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "claims": [
+    {
+      "local": {
+        "kind": "local",
+        "channel": "ZENODO",
+        "id": "42"
+      },
+      "identities": [
+        {
+          "kind": "doi",
+          "name": "10.2/shared"
+        }
+      ]
+    },
+    {
+      "local": {
+        "kind": "local",
+        "channel": "DATACITE",
+        "id": "10.2/SHARED"
+      },
+      "identities": [
+        {
+          "kind": "doi",
+          "name": "10.2/shared"
+        }
+      ]
+    },
+    {
+      "local": {
+        "kind": "local",
+        "channel": "ZENODO",
+        "id": "43"
+      },
+      "identities": [
+        {
+          "kind": "local",
+          "channel": "ZENODO",
+          "id": "43"
+        }
+      ]
+    },
+    {
+      "local": {
+        "kind": "local",
+        "channel": "DATACITE",
+        "id": "10.2/other"
+      },
+      "identities": [
+        {
+          "kind": "doi",
+          "name": "10.2/other"
+        }
+      ]
+    }
+  ],
+  "legacy": []
+}

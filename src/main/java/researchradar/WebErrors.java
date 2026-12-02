@@ -15,6 +15,8 @@ final class WebErrors {
     /** @param failure MVC 路由或业务读取抛出的异常 @return 对应的状态码与稳定错误结构 */
     @ExceptionHandler(Exception.class)
     ResponseEntity<WebDto.Error> handle(Exception failure) {
+        if (failure instanceof WebCandidateQuery.InvalidParameter invalid)
+            return error(400, "INVALID_PARAMETER", invalid.getMessage());
         if (failure instanceof NumberFormatException)
             return error(400, "INVALID_PARAMETER", "参数需要有效的非负十进制整数，每页容量为 1 至 100");
         if (failure instanceof NoSuchElementException)

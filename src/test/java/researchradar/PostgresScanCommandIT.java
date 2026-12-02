@@ -173,7 +173,7 @@ class PostgresScanCommandIT extends PostgresTestSchema {
      * @return 合并的中文状态和诊断 */
     private String jar(int expected, String... args) throws Exception {
         var argv = new java.util.ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
-                "-jar", Path.of("target/research-radar-0.3.0-all.jar").toAbsolutePath().toString()));
+                "-jar", Path.of("target/research-radar-0.3.1-all.jar").toAbsolutePath().toString()));
         argv.addAll(List.of(args));
         var logFile = Files.createTempFile(directory, "jar", ".log");
         var builder = new ProcessBuilder(argv).directory(dbRoot.toFile()).redirectErrorStream(true)

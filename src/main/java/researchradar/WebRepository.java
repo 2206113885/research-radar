@@ -4,11 +4,13 @@ package researchradar;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.io.IOException;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Map;
+import java.util.List;
 import java.util.Optional;
 
 /** 只提供查阅方法；连接、项目命名空间及模型 2 校验沿用 CLI 的 JDBC 实现。 */
@@ -19,11 +21,14 @@ final class WebRepository {
     private final Map<String, String> environment;
     /** 独立 SQL 资源只在组装 Bean 时读取一次。 */
     private final String candidatePage;
+    /** 计数和分页共享的一组入选组号，防止修改其中一条语句时两者失去一致性。 */
+    private final String candidateFilter;
 
     /** @param environment 本机 JDBC 配置，测试可提供隔离副本 */
     WebRepository(Map<String, String> environment) {
         this.environment = Map.copyOf(environment);
         try {
+            candidateFilter = HistoryDatabase.sql("candidate-filter.sql");
             candidatePage = HistoryDatabase.sql("candidate-page.sql");
         } catch (IOException missing) {
             throw new IllegalStateException("缺少候选摘要查询资源", missing);
@@ -86,20 +91,32 @@ final class WebRepository {
         T map(ResultSet rows) throws SQLException, IOException;
     }
 
+    /** @param statement 计数或分页的预编译语句 @param values 按 SQL 占位符顺序排列的文本值
+     * @return 下一个可用参数编号，供分页附加容量与偏移 */
+    private static int bind(PreparedStatement statement, List<String> values) throws SQLException {
+        int index = 1;
+        for (String value : values) statement.setString(index++, value);
+        return index;
+    }
+
     /** @param countSql 固定的计数 SQL @param sql 带排序、容量和偏移参数的 SQL
-     * @param page 零基页号 @param size 容量 @param row 投影函数 @return 同一可见版本的总数及页内容 */
-    private <T> WebDto.Page<T> page(String countSql, String sql, int page, int size, Row<T> row)
+     * @param values 两条语句共用的筛选值 @param page 零基页号 @param size 容量 @param row 投影函数 @return 同一可见版本的总数及页内容 */
+    private <T> WebDto.Page<T> page(String countSql, String sql, List<String> values, int page, int size, Row<T> row)
             throws SQLException, IOException {
         return read((connection, db) -> {
             long total;
-            try (var counter = connection.createStatement(); var count = counter.executeQuery(countSql)) {
-                count.next();
-                total = count.getLong(1);
+            try (var counter = connection.prepareStatement(countSql)) {
+                bind(counter, values);
+                try (var count = counter.executeQuery()) {
+                    count.next();
+                    total = count.getLong(1);
+                }
             }
             var items = new ArrayList<T>();
             try (var statement = connection.prepareStatement(sql)) {
-                statement.setInt(1, size);
-                statement.setLong(2, (long) page * size);
+                int index = bind(statement, values);
+                statement.setInt(index, size);
+                statement.setLong(index + 1, (long) page * size);
                 try (var rows = statement.executeQuery()) {
                     while (rows.next()) items.add(row.map(rows));
                 }
@@ -108,21 +125,31 @@ final class WebRepository {
         });
     }
 
-    /** @param page 零基页号 @param size 容量 @return 按追加位置排列的候选，观察时间保留纳秒 */
-    WebDto.Page<WebDto.Candidate> candidates(int page, int size) throws SQLException, IOException {
-        return page("SELECT count(*) FROM candidate_group", candidatePage, page, size, rows -> {
-            if (rows.getString(2) == null || rows.getString(3) == null || rows.getObject(5) == null)
-                throw new IOException("候选摘要缺少必要的快照或观察时期");
-            return new WebDto.Candidate(rows.getInt(1), rows.getString(2), rows.getString(3), rows.getLong(4),
-                    Instant.ofEpochSecond(rows.getLong(5), rows.getInt(6)).toString(),
-                    Instant.ofEpochSecond(rows.getLong(7), rows.getInt(8)).toString());
-        });
+    /** @param page 零基页号 @param size 容量 @param query 已校验的搜索条件与排序
+     * @return 与组内匹配来源数量无关的摘要页，所有显示字段描述整个身份组 */
+    WebDto.Page<WebDto.Candidate> candidates(int page, int size, WebCandidateQuery query)
+            throws SQLException, IOException {
+        String order = query.order().sql;
+        return page(candidateFilter + " SELECT count(*) FROM eligible",
+                candidateFilter + candidatePage.formatted(order, order), List.of(query.channel(), query.phrase()),
+                page, size, rows -> {
+                    if (rows.getString("doi") == null || rows.getString("title") == null
+                            || rows.getString("latest_title") == null || rows.getObject("first_sec") == null)
+                        throw new IOException("候选摘要缺少必要的快照或观察时期");
+                    var evidence = new WebDto.TitleEvidence(rows.getString("channel"), rows.getString("raw_id"),
+                            rows.getInt("s"), rows.getInt("p"), rows.getInt("n"));
+                    return new WebDto.Candidate(rows.getInt("g"), rows.getString("doi"), rows.getString("title"),
+                            rows.getLong("source_count"),
+                            Instant.ofEpochSecond(rows.getLong("first_sec"), rows.getInt("first_nano")).toString(),
+                            Instant.ofEpochSecond(rows.getLong("last_sec"), rows.getInt("last_nano")).toString(),
+                            rows.getString("latest_title"), evidence);
+                });
     }
 
     /** @param page 零基页号 @param size 容量 @return 按原始 Run ID 排序的发布状态 */
     WebDto.Page<WebDto.Run> runs(int page, int size) throws SQLException, IOException {
         return page("SELECT count(*) FROM scan_run",
-                "SELECT run_id,published FROM scan_run ORDER BY run_id LIMIT ? OFFSET ?", page, size,
+                "SELECT run_id,published FROM scan_run ORDER BY run_id LIMIT ? OFFSET ?", List.of(), page, size,
                 rows -> new WebDto.Run(rows.getString(1), rows.getBoolean(2)));
     }
 

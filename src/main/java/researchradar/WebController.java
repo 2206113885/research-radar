@@ -28,7 +28,9 @@ final class WebController {
     @GetMapping("/candidates")
     WebDto.Page<WebDto.Candidate> candidates(@RequestParam MultiValueMap<String, String> parameters)
             throws SQLException, IOException {
-        return service.candidates(parameter(parameters, "page", "0"), parameter(parameters, "size", "20"));
+        return service.candidates(parameter(parameters, "page", "0"), parameter(parameters, "size", "20"),
+                parameter(parameters, "q", ""), parameter(parameters, "channel", null),
+                parameter(parameters, "sort", "id-asc"));
     }
 
     /** @param id 摘要中的整数序号 @return 含来源证据的详情 */
@@ -51,11 +53,11 @@ final class WebController {
     }
 
     /** @param parameters 原始多值参数 @param name 期望的键 @param fallback 缺键时的默认值
-     * @return 单个原值；重复键存在歧义，空串留给数值校验拒绝 */
+     * @return 单个原值；重复键存在歧义，空串交给该参数自己的规则处理 */
     private static String parameter(MultiValueMap<String, String> parameters, String name, String fallback) {
         var values = parameters.get(name);
         if (values == null) return fallback;
-        if (values.size() != 1) throw new NumberFormatException();
+        if (values.size() != 1) throw new WebCandidateQuery.InvalidParameter("同一查询参数只能出现一次：" + name);
         return values.getFirst();
     }
 }
