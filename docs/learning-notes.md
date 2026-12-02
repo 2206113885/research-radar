@@ -1,6 +1,63 @@
 # Research Radar 学习笔记
 
-## V0.0.5 · 从一条命令跟到响应正文
+## V0.1.0 · 从构建到第一次持久化扫描
+
+### 从项目根目录读懂 Maven
+
+打开根目录的 `pom.xml`。POM 是 Project Object Model，Maven 从中读取构建同一个程序所需的坐标、依赖和插件。本项目坐标是 `io.github.2206113885:research-radar:0.1.0`。`groupId` 标识构件所属的组织或账号，`artifactId` 标识这个项目，`version` 标识这个构件的版本。Java 类的包名仍是 `researchradar`，JVM 用它定位 `Main`。
+
+| 位置 | Maven 如何使用它 |
+| --- | --- |
+| `src/main/java` | 编译产品类到 `target/classes` |
+| `src/test/java` | 编译测试到 `target/test-classes`，测试可引用产品类和测试依赖 |
+| `src/test/resources` | 将固定 JSON 复制到测试类路径，供 `getResourceAsStream` 读取 |
+| `target/surefire-reports` | 保存本次执行的逐项 XML 和按测试类汇总的文本 |
+| `target/*.jar` | 保存普通构件和附加的 all 构件 |
+| 进程工作目录的 `data/` | 保存用户历史，与 Maven 构建目录独立 |
+
+`./mvnw` 是 Wrapper 启动脚本。它读 `.mvn/wrapper/maven-wrapper.properties` 中的发行包地址，第一次获取 Maven 3.9.11 时核验 SHA-256。之后可复用缓存。Windows 的入口是 `mvnw.cmd`。运行 `./mvnw -v` 可以看到实际使用的 Maven 和 Java。Wrapper 管理 Maven 版本，`maven.compiler.release=21` 则同时限制 Java 语法、可调用的标准库 API 和产出的字节码版本。[Maven Wrapper](https://maven.apache.org/tools/wrapper/)
+
+### 一个 package 命令怎样产生两个 JAR
+
+在项目根目录运行 `./mvnw clean package`。`clean` 是单独的清理生命周期，会删除 `target/`。随后 Maven 按默认生命周期走到 `package`。在这条路径上，resources 插件先复制资源，compiler 插件执行 `compile` 和 `testCompile`，Surefire 在 `test` 阶段运行测试。任一编译警告在 `-Werror` 下会阻止编译通过，测试失败也会阻止后续打包。只想改完一处就跑测试时，`./mvnw test` 即可。[Maven 构建生命周期](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
+
+Jackson 是产品代码直接使用的**依赖**。我们声明 `jackson-databind` 的版本，它的 POM 又声明了 `jackson-core` 和 `jackson-annotations`。Maven 递归读取这些声明，将它们解析为**传递依赖**。JUnit 只出现在 `test` 范围。compiler、Surefire、jar 和 shade 则是 Maven 在构建过程中调用的**插件**。它们不随程序启动。
+
+jar 插件把产品类打成普通 JAR。Shade 从普通 JAR 以及运行依赖中取出条目，生成另一个 `-all.jar`。它在 `META-INF/MANIFEST.MF` 中写入 `Main-Class: researchradar.Main`，因此 `java -jar` 能找到入口。运行时，JVM 还能在同一 JAR 内加载 `ObjectMapper`、`JsonNode` 和 JSON 核心类。可以用下面的命令观察差异。[Maven Shade 可执行 JAR](https://maven.apache.org/plugins/maven-shade-plugin/examples/executable-jar.html)
+
+~~~sh
+jar tf target/research-radar-0.1.0.jar
+jar tf target/research-radar-0.1.0-all.jar | grep 'databind/ObjectMapper.class'
+java -jar target/research-radar-0.1.0-all.jar
+~~~
+
+### 从 JSON 节点走到一个 Dataset
+
+在固定响应中，外层 `{ }` 是**对象**，用键名查值。`hits.hits` 的 `[ ]` 是**数组**，按顺序存放候选。第一条的 `id` 写成数字 `101`，第二条写成字符串 `"002"`。把后一项转成整数会丢掉前导零。解析器先检查节点类型，整数直接取十进制文本，字符串保留原文。`null`、缺少这个键以及内容为 `" "` 是三种不同输入，在必填字段上都会得到诊断。[固定 JSON 样本](../src/test/resources/zenodo/recent-page.json)
+
+`ObjectMapper.readTree(body)` 把网络收到的 JSON 字符串**反序列化**为一棵内存树，节点类型是 `JsonNode`。`root.at("/hits/hits")` 沿两个键读取数组。在每个元素中再沿 `/metadata/title` 读取标题。字符串转义在读树时解码，所以 JSON 的 `\n` 在 Java 描述里变成换行，转义引号成为一个普通引号。描述中的 `<p>` 和 `&amp;` 仍是原来的 HTML 文本。
+
+**领域映射**发生在读树之后。解析器确认资源类型，将顶层 `created` 的时区偏移换算成 `Instant`，检查是否在窗口内。`metadata.publication_date` 单独交给 `LocalDate.parse`。最后用六个值构造不可变的 `Dataset`。样本中的闰日 `2024-02-29` 会照原文成为发布日期，即使记录是 2026 年才在 Zenodo 创建的。部分日期（如 `2024-02`）缺少“日”，程序会解释为何跳过这条记录。
+
+这一层规则属于 Zenodo。`Dataset` 可以继续由模拟目录或旧历史构造，`DatasetFilter` 无需了解 JSON，`DatasetStore` 也无需认识 Jackson。解析器一次读取整页，先检查结构，再解释单条字段，这样网络错误页不会被误认作零发现。
+
+### 两次扫描为什么得到不同的新增数
+
+固定样本有 5 个元素。第 4 条是软件，第 5 条缺少描述，因此有效 3 条。标题或描述中有连续短语的只有 `101` 和 `002`。第 3 条把短语放在 `keywords`，本地筛选排除它。首次以空历史运行，两条都由 `DatasetCatalog.add` 加入。`DatasetStore` 收集这两个对象，在原子替换结束后返回只读清单。报告从清单既能数出“新增 2”，也能打印这两条的详细内容。
+
+第二次执行时，存储锁内读到已保存的两个身份。两个 `add` 都返回 `false`，重复数变成 2，新增清单为空。若先在锁外读出“本地还没有”，再另行保存，期间另一个进程可能已写入该记录，显示的清单就可能失真。将清单的产生与历史合并放在同一个临界区，使报告对应本次真正在磁盘上提交的批次。
+
+### 怎样知道测试真正执行了
+
+`@Test` 标在测试实例的方法上。Surefire 启动 JUnit Platform，Jupiter 引擎发现这些方法并运行。`@ParameterizedTest` 配合 `@ValueSource` 会对每一份输入分别执行一次。`assertEquals` 比较具体结果，`assertThrows` 要求指定操作在异常类型上符合预期。断言失败会让本次构建失败。`LegacyRegressionTest` 的八个测试方法直接调用八个旧入口，每组内部原有的显式 `AssertionError` 同样能传回引擎。[JUnit 构建支持](https://docs.junit.org/6.0.3/running-tests/build-support.html)
+
+- **单元测试**单独观察解析器。修改一个 JSON 字段后，核对哪一条被跳过及错误路径，其他记录继续处理。
+- **集成测试**在 `@BeforeEach` 启动回环服务器，用正式传输读固定 JSON，再从 `@TempDir` 中的历史读回记录，同时比对标准输出、错误和返回码。`@AfterEach` 负责关闭服务。模拟服务让同一响应可以精确重放。
+- **回归测试**描述测试的目的。旧的命令行、Locale、文件锁和超时行为在迁移后仍要成立。已有单元测试和集成测试都可以承担回归作用。全套测试串行运行，涉及全局状态的原测试仍在 `finally` 恢复原值。锁测试在单个用例内部创建真正的并发线程与子 JVM。
+
+可先运行 `./mvnw -Dtest=ZenodoScanCommandTest test`，打开 `target/surefire-reports/researchradar.ZenodoScanCommandTest.txt` 查看执行数。做一个练习时，在样本第 3 条的描述中加入连续短语 `software engineering`，先预测哪些筛选、新增、重复和历史总数会改变，再运行上面的命令与输出比对。练习后恢复样本即可重跑全套测试。
+
+## V0.0.5 · 从一条命令跟到响应正文（对应当时版本）
 
 运行 `--fetch-zenodo` 时，Java 程序是**客户端**，主动向监听请求的 Zenodo **服务器**查询记录。HTTP 约定双方如何表达一次请求和响应。GET 表示读取资源。服务器可以在响应正文中列出文件链接，客户端只读取当前响应，到这里一次查询已经结束。
 

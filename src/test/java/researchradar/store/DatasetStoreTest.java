@@ -75,10 +75,20 @@ public final class DatasetStoreTest {
         Dataset last = new Dataset("001", "最后发现", "末条", first.getSource(),
                 LocalDate.of(2026, 2, 1), URI.create("urn:example:last"));
 
-        check(store.mergeAndSave(List.of(first, other, later)).equals(new DatasetStore.SaveResult(2, 1, 2)),
+        DatasetStore.SaveResult initial = store.mergeAndSave(List.of(first, other, later));
+        check(initial.added() == 2 && initial.duplicates() == 1 && initial.total() == 2
+                        && initial.newDatasets().equals(List.of(first, other)),
                 "同批重复及不同来源同 ID 的计数");
+        try {
+            initial.newDatasets().clear();
+            throw new AssertionError("保存结果中的新增清单竟然可以修改");
+        } catch (UnsupportedOperationException expectedFailure) {
+            check(initial.added() == 2, "只读清单应保留此次保存的新增数");
+        }
         DatasetStore reopened = new DatasetStore(file);
-        check(reopened.mergeAndSave(List.of(later, last)).equals(new DatasetStore.SaveResult(1, 1, 3)),
+        DatasetStore.SaveResult next = reopened.mergeAndSave(List.of(later, last));
+        check(next.added() == 1 && next.duplicates() == 1 && next.total() == 3
+                        && next.newDatasets().equals(List.of(last)),
                 "跨次合并的新增和重复计数");
         List<Dataset> saved = new DatasetStore(file).load().getDatasets();
         check(saved.size() == 3, "重新读取三条记录");
@@ -171,7 +181,7 @@ public final class DatasetStoreTest {
     }
 
     /**
-     * 用当前 JDK 和产品类的绝对类路径启动真实入口，合并输出流以便同时核对诊断与退出码。
+     * 用当前 JDK 和绝对类路径启动真实入口，合并输出流以便同时核对诊断与退出码。
      * @param root 子进程工作目录，确保默认 data 路径只指向临时数据
      * @param status 期望的进程退出码
      * @param args 主类名后的参数
@@ -180,8 +190,11 @@ public final class DatasetStoreTest {
      */
     static String cli(Path root, int status, String... args) throws Exception {
         Path classes = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        // Surefire 提供包含 target/classes 及全部项目依赖的绝对类路径。子进程切换到临时目录
+        // 之后仍能找到这些类。单独运行旧测试入口时，原有本地命令只需要产品类所在目录。
+        String classPath = System.getProperty("surefire.test.class.path", classes.toString());
         ProcessBuilder command = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "-cp", classes.toString(), Main.class.getName());
+                "-cp", classPath, Main.class.getName());
         command.command().addAll(List.of(args));
         // 输出重定向到临时目录里的文件，等待退出时不会因管道写满而阻塞。
         Path outputFile = root.resolve("cli-output.txt");

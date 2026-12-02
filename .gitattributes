@@ -1,0 +1,3 @@
+# 两个官方启动脚本按各自平台的行尾约定检出。
+mvnw text eol=lf
+mvnw.cmd text eol=crlf

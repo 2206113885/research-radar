@@ -54,14 +54,18 @@ public final class DatasetFilterTest {
 
         // 土耳其语把大写 I 转为无点的 ı。用不同大小写分别检验文本和关键词两侧的转换。
         Locale original = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
         try {
             Locale.setDefault(Locale.forLanguageTag("tr-TR"));
             check(new DatasetFilter("index").filter(snapshot), List.of(first, last), "英文标题及描述");
             Dataset lowercase = record("D", "索引", "index");
             check(new DatasetFilter(" INDEX ").filter(List.of(lowercase)), List.of(lowercase), "大写关键词");
         } finally {
-            // 默认语言是进程级状态；即使断言失败，也要恢复。
+            // 全局 setDefault 会一起重置两个分类。先还原总默认值，再还原可能各自不同的分类值。
             Locale.setDefault(original);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
         }
 
         // List.equals 逐项核对成员与顺序；Dataset 沿用对象身份比较，可发现记录被替换。

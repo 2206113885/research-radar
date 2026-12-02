@@ -104,7 +104,8 @@ public final class DatasetStoreLockTest {
                 check(busy.contains("正在保存") && Files.notExists(file), "C 应报告冲突，历史仍未发布");
 
                 resume.countDown();
-                check(first.get(10, TimeUnit.SECONDS).equals(new DatasetStore.SaveResult(1, 0, 1)), "A 应成功加入一条");
+                check(first.get(10, TimeUnit.SECONDS).equals(new DatasetStore.SaveResult(List.of(a), 0, 1)),
+                        "A 应成功加入一条");
             } finally {
                 // 若断言或子进程失败，取消仍在等待的 A，避免它继续写入。正常完成的 Future 不受影响。
                 first.cancel(true);

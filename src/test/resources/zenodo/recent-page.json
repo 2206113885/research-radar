@@ -1,0 +1,56 @@
+{
+  "hits": {
+    "total": 17,
+    "hits": [
+      {
+        "id": 101,
+        "created": "2026-12-02T00:00:00.123000+00:00",
+        "metadata": {
+          "resource_type": {"type": "dataset"},
+          "title": "Software Engineering \"回归\" \uD83E\uDDEA",
+          "description": "<p>中文 &amp; 转义</p>\n路径 C:\\data",
+          "publication_date": "2024-02-29"
+        },
+        "links": {"self_html": "https://zenodo.example/records/101", "self": "https://zenodo.example/api/records/101"}
+      },
+      {
+        "id": "002",
+        "created": "2026-11-25T08:00:00.123+08:00",
+        "metadata": {
+          "resource_type": {"type": "dataset"},
+          "title": "第二条记录",
+          "description": "<p>用于 SOFTWARE ENGINEERING 的样本</p>",
+          "publication_date": "2025-01-31"
+        },
+        "links": {"self_html": "https://zenodo.example/records/002"}
+      },
+      {
+        "id": 103,
+        "created": "2026-11-27T09:00:00Z",
+        "metadata": {
+          "resource_type": {"type": "dataset"},
+          "title": "仅平台命中",
+          "description": "短语只出现在关键词字段",
+          "keywords": ["software engineering"],
+          "publication_date": "2026-10-01"
+        },
+        "links": {"self_html": "https://zenodo.example/records/103"}
+      },
+      {
+        "id": 104,
+        "metadata": {"resource_type": {"type": "software"}}
+      },
+      {
+        "id": 105,
+        "created": "2026-12-01T09:00:00Z",
+        "metadata": {
+          "resource_type": {"type": "dataset"},
+          "title": "Software engineering 无描述样例",
+          "publication_date": "2026-12-01"
+        },
+        "links": {"self_html": "https://zenodo.example/records/105"}
+      }
+    ]
+  },
+  "links": {"next": "/api/records?page=2"}
+}

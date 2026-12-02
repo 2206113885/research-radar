@@ -1,5 +1,5 @@
 /*
- * 联网模块：为 Main 执行一次 Zenodo 元数据查询。ZenodoClientTest 将同一个请求送到本地服务器。
+ * 联网模块：为 Main 的原文命令和 ZenodoScanCommand 的近期扫描发送一次 Records 查询。
  */
 package researchradar;
 
@@ -21,13 +21,17 @@ import java.util.concurrent.TimeoutException;
  * 无需处理连接或后台任务，也无需创建本地 Dataset。客户端不持有历史目录的引用。
  */
 public final class ZenodoClient {
-    /** 只对参数值编码，引号属于 Zenodo 的短语搜索语法。 */
-    private static final String TOPIC = "\"software engineering\"";
+    /** 平台搜索和 DatasetFilter 共用的短语。引号只在组装平台查询时加入。 */
+    static final String KEYWORD = "software engineering";
+    /** 每次只取一页，扫描解析器也用此值检查服务端返回的条数。 */
+    static final int PAGE_SIZE = 5;
     /** 让服务端能识别程序版本，并通过公开项目地址找到维护者。 */
     private static final String USER_AGENT =
-            "ResearchRadar/0.0.5 (+https://github.com/2206113885/research-radar)";
-    /** 预先构造的只读 GET 请求，每次调用 fetch 都使用相同的筛选条件。 */
-    private final HttpRequest request;
+            "ResearchRadar/0.1.0 (+https://github.com/2206113885/research-radar)";
+    /** Records 列表地址，测试可传入本机随机端口。 */
+    private final URI endpoint;
+    /** 从发出请求到收齐正文的等待上限，两个命令共用。 */
+    private final Duration timeout;
 
     /** 生产入口使用公开 HTTPS 端点，给一次完整查询留出 30 秒等待时间。 */
     public ZenodoClient() {
@@ -35,21 +39,13 @@ public final class ZenodoClient {
     }
 
     /**
-     * 组装与生产相同的请求，包内测试可以替换服务器和等待时间。
+     * 保存构造两种查询所需的连接参数，包内测试可以替换服务器和等待时间。
      * @param endpoint 没有查询串或片段的 Records 地址
      * @param timeout 从发送到收到完整正文的等待上限
-     * @throws IllegalArgumentException 地址不适用于 HTTP 请求或等待时间非正时抛出
      */
     ZenodoClient(URI endpoint, Duration timeout) {
-        // 单独编码值，保留 ?、= 和 & 作为 URI 结构。用 %20 表示短语内部的空格。
-        String topic = URLEncoder.encode(TOPIC, StandardCharsets.UTF_8).replace("+", "%20");
-        URI uri = URI.create(endpoint + "?q=" + topic + "&type=dataset&size=5");
-        request = HttpRequest.newBuilder(uri)
-                .GET()
-                .header("Accept", "application/json")
-                .header("User-Agent", USER_AGENT)
-                .timeout(timeout)
-                .build();
+        this.endpoint = endpoint;
+        this.timeout = timeout;
     }
 
     /**
@@ -58,6 +54,33 @@ public final class ZenodoClient {
      * @throws IOException 服务端返回非 2xx、连接失败、等待超时或调用线程被中断时抛出
      */
     public HttpResponse<String> fetch() throws IOException {
+        return fetchPage("\"" + KEYWORD + "\"", "");
+    }
+
+    /**
+     * 给软件工程短语加上服务端创建时间条件，显式指定第一页并按创建时间从新到旧排列。
+     * @param window 本次扫描固定的 UTC 闭区间
+     * @return 已检查状态的整页原始响应
+     * @throws IOException HTTP 状态或传输失败
+     */
+    HttpResponse<String> fetchRecent(ZenodoScanWindow window) throws IOException {
+        String query = "\"" + KEYWORD + "\" AND created:[" + window.start() + " TO " + window.end() + "]";
+        return fetchPage(query, "&sort=mostrecent&page=1");
+    }
+
+    /**
+     * 两条命令共用请求头、超时、状态检查和 UTF-8 正文读取，差异只在查询参数。
+     * @param query 平台使用的查询表达式，尚未进行 URL 编码
+     * @param options 固定的附加参数，原文命令传空串
+     * @return 2xx 响应
+     * @throws IOException 连接、等待、响应状态异常或线程被中断
+     */
+    private HttpResponse<String> fetchPage(String query, String options) throws IOException {
+        // 单独编码 q，保留 ?、= 和 & 的结构作用。引号、空格及日期范围只编码一次。
+        String encoded = URLEncoder.encode(query, StandardCharsets.UTF_8).replace("+", "%20");
+        URI uri = URI.create(endpoint + "?q=" + encoded + "&type=dataset&size=" + PAGE_SIZE + options);
+        HttpRequest request = HttpRequest.newBuilder(uri).GET()
+                .header("Accept", "application/json").header("User-Agent", USER_AGENT).timeout(timeout).build();
         // connectTimeout 仅用于建立新连接。此命令只取一页，结束时一并关闭客户端资源。
         try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()) {
             var pending = client.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
@@ -65,7 +88,6 @@ public final class ZenodoClient {
             try {
                 // Java 21 的请求计时不能保证正文及时传完。对完整响应再做有界等待，
                 // 即使已收到 200 的响应头、服务端随后停止发送正文，调用者也能取回控制权。
-                Duration timeout = request.timeout().orElseThrow();
                 response = pending.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
             } catch (TimeoutException failure) {
                 pending.cancel(true);

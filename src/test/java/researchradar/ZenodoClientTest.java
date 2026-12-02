@@ -49,7 +49,7 @@ public final class ZenodoClientTest {
      * @return 调用者须在 finally 中停止的服务器
      * @throws IOException 本机无法监听时抛出
      */
-    private static HttpServer serve(HttpHandler handler) throws IOException {
+    static HttpServer serve(HttpHandler handler) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/api/records", handler);
         server.start();
@@ -62,7 +62,7 @@ public final class ZenodoClientTest {
      * @param timeout 本例可等待的时间
      * @return 请求本地服务器的客户端
      */
-    private static ZenodoClient client(HttpServer server, Duration timeout) {
+    static ZenodoClient client(HttpServer server, Duration timeout) {
         return new ZenodoClient(URI.create("http://127.0.0.1:" + server.getAddress().getPort()
                 + "/api/records"), timeout);
     }
@@ -74,7 +74,7 @@ public final class ZenodoClientTest {
      * @param body 此次测试的服务端文本
      * @throws IOException 响应写入失败时抛出
      */
-    private static void reply(HttpExchange exchange, int status, String body) throws IOException {
+    static void reply(HttpExchange exchange, int status, String body) throws IOException {
         try (exchange) {
             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
@@ -110,7 +110,7 @@ public final class ZenodoClientTest {
             check(output.toString(StandardCharsets.UTF_8).equals("HTTP 200" + System.lineSeparator() + body),
                     "状态行或完整正文发生变化");
             check(List.of("GET", "/api/records?q=%22software%20engineering%22&type=dataset&size=5",
-                    "application/json", "ResearchRadar/0.0.5 (+https://github.com/2206113885/research-radar)",
+                    "application/json", "ResearchRadar/0.1.0 (+https://github.com/2206113885/research-radar)",
                     "false").equals(seen.get()), "实际请求不符：" + seen.get());
         } finally {
             server.stop(0);
@@ -161,8 +161,14 @@ public final class ZenodoClientTest {
             }
         });
         try {
+            // nanoTime 适合量经过的时长。请求限时 1 秒，给调度留出余量的 5 秒上限
+            // 仍早于服务端自行放行的 8 秒，可以检出“显示超时却一直等到服务端收尾”。
+            long start = System.nanoTime();
             checkFailure(client(server, Duration.ofSeconds(1)), "超时");
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+            check(elapsed.compareTo(Duration.ofSeconds(5)) < 0, "超时调用耗时超过上限：" + elapsed);
             check(reached.get(), "超时前服务端应已进入预定的等待阶段");
+            System.out.println((sendHeaders ? "正文" : "响应头") + "超时实测：" + elapsed.toMillis() + " ms");
         } finally {
             release.countDown();
             server.stop(0);

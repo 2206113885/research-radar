@@ -19,6 +19,7 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
@@ -38,12 +39,25 @@ public final class DatasetStore {
     private final Path file;
 
     /**
-     * 保存成功后交给入口的计数，三个值对应同一次合并。
-     * @param added 本批首次加入的记录数
+     * 历史成功发布后交给调用者的结果。清单来自锁内同一次合并，记录按首次加入顺序排列。
+     * @param newDatasets 本批首次加入的记录
      * @param duplicates 本批已在历史或本批较早位置出现的记录数
      * @param total 合并后的目录大小
      */
-    public record SaveResult(int added, int duplicates, int total) {}
+    public record SaveResult(List<Dataset> newDatasets, int duplicates, int total) {
+        /** 固定新增清单，避免保存完成后被调用者改变。
+         * @param newDatasets 本批新增对象
+         * @param duplicates 本批重复数
+         * @param total 已写入的目录大小 */
+        public SaveResult {
+            newDatasets = List.copyOf(newDatasets);
+        }
+
+        /** @return 与本批新增清单一致的数量，供本地演示和扫描命令共同读取 */
+        public int added() {
+            return newDatasets.size();
+        }
+    }
 
     /**
      * 绑定历史文件的位置。单纯构造对象不会触发文件读写。
@@ -138,7 +152,7 @@ public final class DatasetStore {
     /**
      * 按进程内许可、文件锁的顺序保护整个读改写过程。锁只协调遵守此保存协议的写入者。
      * @param discoveries 按发现顺序排列的本批记录，列表及元素须非 null
-     * @return 替换成功后的计数
+     * @return 替换成功后的新增清单、重复数及总数
      * @throws IOException 保存目标是符号链接、历史损坏、写入冲突或文件操作失败
      * @throws NullPointerException 列表或元素为空引用
      */
@@ -179,14 +193,18 @@ public final class DatasetStore {
                 throw new IOException("不能保存到符号链接形式的历史文件：" + file);
             }
             DatasetCatalog catalog = load();
-            int added = 0;
+            List<Dataset> added = new ArrayList<>();
+            int duplicates = 0;
             for (Dataset dataset : discoveries) {
                 if (catalog.add(dataset)) {
-                    added++;
+                    added.add(dataset);
+                } else {
+                    duplicates++;
                 }
             }
+            // 写入或替换失败会直接抛出异常，尚在内存中的清单不会作为成功结果返回。
             write(catalog);
-            return new SaveResult(added, discoveries.size() - added, catalog.size());
+            return new SaveResult(added, duplicates, catalog.size());
         } catch (OverlappingFileLockException busy) {
             // 同 JVM 内直接操作锁文件的其他代码仍可能触发重叠锁异常。
             throw new IOException("历史文件正在保存，请重试", busy);
