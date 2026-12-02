@@ -22,7 +22,7 @@ final class DataCiteClient {
 
     /** 为正式命令选用公开端点和 30 秒完整响应时限。 */
     DataCiteClient() {
-        this(URI.create("https://api.datacite.org/dois"), Duration.ofSeconds(30));
+        this(URI.create("https://api.datacite.org/dois"), MetadataHttpClient.REQUEST_TIMEOUT);
     }
 
     /** 绑定单页端点与时限，测试可确定实际发往哪个本机端口。

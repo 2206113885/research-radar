@@ -12,6 +12,8 @@ import java.time.Clock;
 
 /** 关系历史会话。调用者拥有连接；初始化、导入和扫描分别提交事务。 */
 final class HistoryDatabase {
+    /** 正式读写入口要求的关系模型版本。 */
+    static final int MODEL_VERSION = 2;
     /** 与 JSON 历史使用相同的严格映射规则，特别是 Instant 和带类型的身份键。 */
     static final ObjectMapper JSON = CandidateHistoryStore.mapper();
     /** 一个命令独占一个会话，避免跨线程共享事务。 */
@@ -162,7 +164,7 @@ final class HistoryDatabase {
      * @return 是否已完整导入过（包括有效的空历史）
      * @throws SQLException 未初始化或关系模型版本不匹配 */
     private boolean state(boolean lock) throws SQLException {
-        String query = "SELECT imported FROM migration_state WHERE singleton AND format_version=2";
+        String query = "SELECT imported FROM migration_state WHERE singleton AND format_version=" + MODEL_VERSION;
         try (var statement = connection.prepareStatement(lock ? query + " FOR UPDATE" : query);
              var rows = statement.executeQuery()) {
             if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配，需要关系模型 2；版本 1 请先执行 --db-upgrade", "55000");

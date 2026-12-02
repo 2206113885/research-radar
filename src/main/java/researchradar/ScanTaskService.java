@@ -4,6 +4,7 @@ package researchradar;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -75,20 +76,32 @@ final class ScanTaskService implements AutoCloseable {
         }
     }
 
-    /** 持锁调用。读者第一次看到终态时，下一次提交便能取得资格。 */
-    private void retireFinished() {
-        if (active == null) return;
+    /** 持锁读取一次快照，已结束则归档并释放接纳资格。
+     * @return 同一时点的活跃状态，没有活跃任务时为空 */
+    private ScanStatus retireFinished() {
+        if (active == null) return null;
         var status = active.status();
-        if (status.endedAt() == null) return;
+        if (status.endedAt() == null) return status;
         finished.put(status.runId(), status);
         if (finished.size() > retention) finished.pollFirstEntry();
         active = null;
+        return null;
+    }
+
+    /** 前端轮询值。active 为空表示没有正在运行的任务，finished 只含当前进程保留的终态。
+     * @param active 活跃任务快照 @param finished 最新完成者排在最前的不可变列表 */
+    record Tasks(ScanStatus active, List<ScanStatus> finished) {}
+
+    /** @return 同一时点的登记簿。只读一次 volatile 快照，使刚结束的任务进入正确分区。 */
+    synchronized Tasks list() {
+        var current = retireFinished();
+        return new Tasks(current, List.copyOf(finished.reversed().values()));
     }
 
     /** @param id HTTP 路径中的标识 @return 已安全发布的快照 @throws NoSuchElementException 本实例无记录 */
     synchronized ScanStatus get(String id) {
-        retireFinished();
-        if (active != null && active.id.equals(id)) return active.status();
+        var current = retireFinished();
+        if (current != null && current.runId().equals(id)) return current;
         var status = finished.get(id);
         if (status == null) throw new NoSuchElementException();
         return status;

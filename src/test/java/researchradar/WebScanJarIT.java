@@ -119,6 +119,9 @@ class WebScanJarIT extends WebJarTestServer {
             assertNotNull(id);
             assertTrue(arrived.await(5, TimeUnit.SECONDS));
             var running = get("scans/" + id, 200);
+            var listing = get("scans", 200);
+            assertEquals(running, listing.required("active"));
+            assertEquals(unready, listing.at("/finished/0/runId").asText());
             assertEquals("RUNNING", running.required("state").asText());
             assertEquals("成功", running.at("/sources/Zenodo/status").asText());
             assertEquals("采集中", running.at("/sources/DataCite/status").asText());
@@ -146,6 +149,7 @@ class WebScanJarIT extends WebJarTestServer {
             // 重启后任务登记簿为空；直接用默认制品仍能读回同一个已提交事件。
             stopProcess();
             start();
+            assertTrue(get("scans", 200).required("finished").isEmpty());
             get("scans/" + id, 404);
             assertEquals(ledger.event(), get("runs/" + id, 200).required("event"));
         } finally {
@@ -236,7 +240,10 @@ class WebScanJarIT extends WebJarTestServer {
             assertEquals("发布失败", partial.required("reportStatus").asText());
             assertFalse(database.runs().get(id).published());
             Files.delete(data.resolve("reports"));
-            database.runs().recover(id, data.resolve("reports"));
+            var restored = post("runs/" + id + "/recover-report", "", "X-Radar-Scan", "1").get();
+            assertEquals(200, restored.statusCode(), restored.body());
+            assertTrue(database.runs().get(id).published());
+            assertEquals(database.runs().get(id).markdown(), Files.readString(data.resolve("reports/" + id + ".md")));
             Files.move(data.resolve("runs"), data.resolve("saved-logs"));
             Files.writeString(data.resolve("runs"), "固定阻挡文件");
             id = accepted(post("scans", "", "X-Radar-Scan", "1").get());

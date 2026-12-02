@@ -19,7 +19,13 @@ final class WebErrors {
             return error(400, "INVALID_PARAMETER", invalid.getMessage());
         if (failure instanceof NumberFormatException)
             return error(400, "INVALID_PARAMETER", "参数需要有效的非负十进制整数，每页容量为 1 至 100");
-        if (failure instanceof NoSuchElementException)
+        if (failure instanceof java.nio.file.FileAlreadyExistsException)
+            return error(409, "REPORT_CONFLICT", "简报路径已有冲突，保留现有内容");
+        if (failure instanceof RunLedger.FileFailure)
+            return error(500, "REPORT_FILE_FAILED", "简报文件写入或核验失败");
+        if (failure instanceof HistoryRepository.UnconfirmedPublication)
+            return error(503, "PUBLICATION_UNCONFIRMED", "简报文件已核验，数据库发布状态待确认");
+        if (failure instanceof NoSuchElementException || failure instanceof RunLedger.MissingRun)
             return error(404, "NOT_FOUND", "未找到指定资源");
         if (failure instanceof SQLException sql) {
             // JDBC 用 SQLSTATE 表达类别。格式前提与网络故障可分别处理，其他 SQL 缺陷走 500。
@@ -46,6 +52,6 @@ final class WebErrors {
 
     /** @param status HTTP 状态码 @param code 机器代码 @param message 中文说明 @return 错误响应 */
     private static ResponseEntity<WebDto.Error> error(int status, String code, String message) {
-        return ResponseEntity.status(status).body(new WebDto.Error(code, message));
+        return ResponseEntity.status(status).contentType(org.springframework.http.MediaType.APPLICATION_JSON).body(new WebDto.Error(code, message));
     }
 }

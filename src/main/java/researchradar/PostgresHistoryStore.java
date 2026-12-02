@@ -47,6 +47,19 @@ final class PostgresHistoryStore implements HistoryRepository {
         return committed;
     }
 
+    /** Web 恢复只接受标识与进程确定的目录，在独立自动提交连接上核验文件并登记。
+     * @param id 运行主键 @param reports 启动目录下的固定路径
+     * @throws SQLException 数据库未就绪或访问失败 @throws IOException 原文缺失、文件冲突或发布未确认 */
+    void recover(String id, Path reports) throws SQLException, IOException {
+        try (var connection = DatabaseCommand.connect(env)) {
+            var db = database(connection);
+            db.requireImported();
+            new RunLedger(connection).recover(id, reports);
+        } catch (IllegalArgumentException invalid) {
+            throw new SQLException("数据库配置不可用", "08001", invalid);
+        }
+    }
+
     /** 首次发布与事后恢复共用相同的数据库读取和文件核验逻辑。 */
     @Override public void publish(Path path, ScanRun run, ScanWindow window, HistoryComparison result)
             throws IOException {

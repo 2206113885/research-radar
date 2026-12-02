@@ -30,10 +30,9 @@ class ScanTaskServiceTest {
 
     /** 开启写入时，宽泛监听或信任代理头都应在构造 Bean 时失败。 */
     @Test void requiresDirectLoopbackBinding() {
-        try (var service = new ScanTaskService(directory, Clock.systemUTC(), 1, ScanRun::unexpected)) {
-            assertThrows(IllegalArgumentException.class, () -> new WebScanController(service, true, "0.0.0.0", "none"));
-            assertThrows(IllegalArgumentException.class, () -> new WebScanController(service, true, "127.0.0.1", "framework"));
-        }
+        assertThrows(IllegalArgumentException.class, () -> new WebLocalRequestFilter(true, "0.0.0.0", "none", null));
+        assertThrows(IllegalArgumentException.class, () -> new WebLocalRequestFilter(true, "127.0.0.1", "framework", null));
+        assertThrows(IllegalArgumentException.class, () -> new WebLocalRequestFilter(false, "127.0.0.1", "native", null));
     }
 
     /** 失败也释放资格。第三项完成后，容量二的登记簿淘汰第一项。 */
@@ -47,13 +46,50 @@ class ScanTaskServiceTest {
             var failed = terminal(service, first.runId());
             assertEquals(ScanStatus.State.FAILED, failed.state());
             assertEquals(ScanStatus.Stage.CONFIGURATION, failed.stage());
+            var earlier = service.list();
             String second = service.submit().runId();
             terminal(service, second);
             String third = service.submit().runId();
             terminal(service, third);
             assertThrows(NoSuchElementException.class, () -> service.get(first.runId()));
             assertNotNull(service.get(second));
+            var recent = service.list();
+            assertNull(recent.active());
+            assertEquals(java.util.List.of(third, second), recent.finished().stream().map(ScanStatus::runId).toList());
+            assertEquals(java.util.List.of(failed), earlier.finished());
+            assertThrows(UnsupportedOperationException.class, recent.finished()::clear);
         }
+    }
+
+    /** 读线程在门闩释放后持续取样，从活跃到归档，每个快照中该 ID 恰好出现一次。 */
+    @Test void listsConsistentSnapshotsDuringCompletion() throws Exception {
+        var release = new CountDownLatch(1);
+        try (var service = new ScanTaskService(directory, Clock.systemUTC(), 1, run -> {
+            try {
+                release.await();
+            } catch (InterruptedException stop) { Thread.currentThread().interrupt(); }
+            run.unexpected();
+        })) {
+            String id = service.submit().runId();
+            var first = service.list();
+            assertEquals(id, first.active().runId());
+            assertTrue(first.finished().isEmpty());
+            release.countDown();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline) {
+                var list = service.list();
+                if (list.active() == null) {
+                    assertEquals(java.util.List.of(id), list.finished().stream().map(ScanStatus::runId).toList());
+                    assertNotNull(list.finished().getFirst().endedAt());
+                    assertNull(first.active().endedAt());
+                    return;
+                }
+                assertEquals(id, list.active().runId());
+                assertNull(list.active().endedAt());
+                assertTrue(list.finished().isEmpty());
+            }
+            fail("终态未在期限内归档");
+        } finally { release.countDown(); }
     }
 
     /** 在明确进入存储阶段后关闭服务。工作线程接收中断并模拟存储层返回确认丢失。 */

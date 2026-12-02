@@ -32,8 +32,11 @@ final class WebDto {
     record Source(String channel, String recordId, List<Map<String, Object>> snapshots, List<Period> periods) {}
     /** @param firstSeen 起始观察 @param lastSeen 最后确认 @param snapshots 零基快照引用 */
     record Period(String firstSeen, String lastSeen, List<Integer> snapshots) {}
-    /** @param runId 已提交事件的主键 @param published 数据库登记的简报发布确认 */
-    record Run(String runId, boolean published) {}
+    /** @param runId 已提交事件的主键 @param published 数据库登记的简报发布确认
+     * @param startedAt 实际启动时间 @param observedAt 锁内历史观察时间
+     * @param windowStart 查询下界 @param windowEnd 查询上界 @param counts 该次事件提交的计数 */
+    record Run(String runId, boolean published, String startedAt, String observedAt, String windowStart,
+               String windowEnd, Map<String, Object> counts) {}
     /** @param runId 事件原始标识 @param published 当前发布确认 @param event 保存时的结构化证据及变化 */
     record RunDetail(String runId, boolean published, Map<String, Object> event) {}
 }

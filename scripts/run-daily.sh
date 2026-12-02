@@ -4,7 +4,7 @@ set -eu
 umask 077
 project=$(CDPATH='' cd -P -- "$(dirname -- "$0")/.." && pwd)
 work=${RADAR_WORK_DIR:-"$project"}
-jar="$project/target/research-radar-0.3.2-all.jar"
+jar="$project/target/research-radar-0.3.3-all.jar"
 case "$work" in /*) ;; *) echo 'RADAR_WORK_DIR 需要绝对路径' >&2; exit 2 ;; esac
 cd -- "$work"
 # macOS 可直接定位已注册的 JDK 21；Linux 或手选 JDK 时传入绝对的 JAVA_HOME。

@@ -1,5 +1,19 @@
 # Research Radar 架构
 
+## V0.3.3 · 前端查询与简报恢复
+
+Tomcat 收到请求后，Spring Boot 注册的 WebLocalRequestFilter 先检查实际连接、Host 和可选 Origin。POST 在同一处额外校验写开关、控制头和空请求。过滤器通过后 DispatcherServlet 才选择控制器，未通过直接返回固定 JSON。启动时检查监听地址和代理头策略，读写使用相同信任边界。
+
+| 前端操作 | 业务对象与数据流 | 一致性范围 |
+| --- | --- | --- |
+| 查配置 | WebConfigController → SourcesScanCommand、KeywordConfig 与各业务预算常量 | 每个 GET 读一次有效词表，按字段构造 DTO |
+| 查任务 | WebScanController → ScanTaskService.list | 同一对象锁下读取活跃快照与已完成索引，返回独立只读列表 |
+| 翻运行列表 | WebController → WebService → WebRepository.page | 同一可重复读只读事务内计数、排序、分页，只投影原事件的窗口、时刻和计数 |
+| 打开简报 | WebReportController → WebRepository.report | 参数化主键查询只取 markdown；响应为 UTF-8 文本 |
+| 恢复简报 | WebReportController → PostgresHistoryStore → RunLedger.recover | 独立自动提交连接检查模型与导入状态，文件字节核验完成后登记 published |
+
+恢复横跨文件系统和数据库。进程可能在公布完整文件后失去数据库连接。下一次恢复会从事件取得同一原文，识别并复用已完整发布的文件，然后重新确认发布。候选组、快照、观察时期和不可变运行事件均不需要重写。[接口与故障响应](reports/V0.3.3.md)
+
 ## V0.3.2 · 单实例扫描任务与提交证据
 
 WebScanController 负责接纳校验、HTTP 状态和 Location。ScanTaskService 负责独占资格、调度、内存快照索引和生命周期。WebApplication 组装固定的 SourcesScanCommand 与 PostgreSQL 后端。CLI 仍使用 run 创建运行对象；Web 在接纳时创建对象，两个入口都进入 execute。ScanRun 在来源完成、开始存储、已知提交、发布及结束时发布 ScanStatus。异常文本只在 CLI 的既有诊断路径中使用，Web 日志和 DTO 使用阶段及受控来源诊断。

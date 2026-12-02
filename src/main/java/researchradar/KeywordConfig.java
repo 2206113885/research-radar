@@ -18,9 +18,10 @@ import researchradar.filter.DatasetFilter;
 /**
  * 一次扫描使用的配置快照。文件读取集中在这里，筛选器负责关键词本身的比较规则。
  * @param source 报告中可辨认的配置位置
+ * @param bundled 本次是否实际选用内置资源，供 Web 在隐藏路径时展示
  * @param filter 已按首次拼写和顺序固定的关键词条件，供平台查询和本地匹配共享
  */
-record KeywordConfig(String source, DatasetFilter filter) {
+record KeywordConfig(String source, boolean bundled, DatasetFilter filter) {
     /** 开发时在 src/main/resources 下，打包后位于 JAR 内的同一相对位置。 */
     private static final String RESOURCE = "researchradar/keywords.txt";
 
@@ -44,7 +45,7 @@ record KeywordConfig(String source, DatasetFilter filter) {
                 if (input == null) {
                     throw new IOException("类路径中缺少默认词表");
                 }
-                return new KeywordConfig(source, readFilter(input));
+                return new KeywordConfig(source, bundled, readFilter(input));
             }
         } catch (IOException failure) {
             throw new IOException("关键词配置读取失败（" + source + "）：" + failure.getMessage(), failure);

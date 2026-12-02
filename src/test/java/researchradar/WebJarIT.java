@@ -32,11 +32,14 @@ class WebJarIT extends WebJarTestServer {
             return new ScanRun.Source("成功", 1, 1, 0, received, received, coverage, null);
         });
         var store = new PostgresHistoryStore(env);
-        store.save(groups.result(), clock, run, DataCiteFixtures.WINDOW);
+        // 回放窗口、墙钟启动和锁内观察取三个不同时刻，交换任何两个投影字段都会被识别。
+        var observed = Clock.offset(clock, java.time.Duration.ofSeconds(3));
+        var window = new ScanWindow(clock.instant().minusSeconds(60));
+        store.save(groups.result(), observed, run, window);
         var other = new ScanRun(directory, "--scan-sources-db", clock);
         other.sources.putAll(run.sources);
         other.keywords = run.keywords;
-        store.save(groups.result(), clock, other, DataCiteFixtures.WINDOW);
+        store.save(groups.result(), observed, other, window);
         database.runs().recover(other.id, directory.resolve("existing-reports"));
         var before = HistoryDatabase.JSON.valueToTree(database.read());
         var event = database.runs().get(run.id);
@@ -78,6 +81,14 @@ class WebJarIT extends WebJarTestServer {
         assertEquals(2, runs.get("total").intValue());
         assertEquals(ids.getFirst(), runs.at("/items/0/runId").asText());
         assertEquals(ids.getLast(), get("runs?size=1&page=1", 200).at("/items/0/runId").asText());
+        // 从两个不同的事件逐字段比对投影，建档及重复的计数正好不同。
+        for (var summary : runs.required("items")) {
+            var originalEvent = summary.required("runId").asText().equals(run.id) ? event : published;
+            assertEquals(originalEvent.published(), summary.required("published").booleanValue());
+            for (String key : List.of("startedAt", "observedAt", "windowStart", "windowEnd", "counts"))
+                assertEquals(originalEvent.event().required(key), summary.required(key));
+            assertEquals(7, summary.size());
+        }
         var runDetail = get("runs/" + run.id, 200);
         assertFalse(runDetail.get("published").booleanValue());
         assertTrue(get("runs/" + other.id, 200).get("published").booleanValue());

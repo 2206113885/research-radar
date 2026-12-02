@@ -28,7 +28,7 @@ public final class ZenodoClient {
 
     /** 生产入口使用公开 HTTPS 端点，给一次完整查询留出 30 秒等待时间。 */
     public ZenodoClient() {
-        this(URI.create("https://zenodo.org/api/records"), Duration.ofSeconds(30));
+        this(URI.create("https://zenodo.org/api/records"), MetadataHttpClient.REQUEST_TIMEOUT);
     }
 
     /**

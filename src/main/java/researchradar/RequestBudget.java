@@ -22,6 +22,8 @@ import java.util.function.LongSupplier;
 final class RequestBudget {
     /** 每来源共用三个额外 GET，每页至多使用其中一个。 */
     static final int EXTRA_ATTEMPTS = 3;
+    /** 同一逻辑页最多使用一次重试。配置 API 读取实际循环的边界值。 */
+    static final int RETRIES_PER_PAGE = 1;
     /** 来源的网络、退避与页间处理共享这个时限。 */
     static final Duration SOURCE_LIMIT = Duration.ofMinutes(3);
     /** 单次允许等待的最长退避；超出时放弃该来源。 */
@@ -73,38 +75,40 @@ final class RequestBudget {
      * @return 首次或重试成功取得的响应
      * @throws IOException 永久错误、预算耗尽、第二次暂时故障或中断 */
     HttpResponse<String> get(MetadataHttpClient http, URI uri, String accept) throws IOException {
-        var left = remaining();
-        attempts++;
-        try {
-            return http.get(uri, accept, left);
-        } catch (TransientGetFailure first) {
-            if (retries >= EXTRA_ATTEMPTS) {
-                throw new IOException(first.getMessage() + "，来源重试预算已耗尽", first);
-            }
-            var minimum = retryDelay(first.retryAfter, wall.instant());
-            var backoff = Duration.ofMillis(500L << retries);
-            var delay = minimum.compareTo(backoff) > 0 ? minimum : backoff;
-            if (delay.compareTo(MAX_DELAY) > 0 || delay.compareTo(remaining()) >= 0) {
-                throw new IOException(first.getMessage() + "，等待要求超过预算（Retry-After="
-                        + first.retryAfter + "）", first);
-            }
-            out.printf("第 %d 页首次尝试失败：%s；退避 %d ms 后重试同一 GET%n",
-                    pages(), first.getMessage(), delay.toMillis());
+        for (int retry = 0; ; retry++) {
+            // 首次 GET 与重试都先核实时限，仅在即将发送时消耗额度。
+            var left = remaining();
+            if (retry > 0) retries++;
+            attempts++;
             try {
-                sleeper.sleep(delay);
-            } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                throw new IOException("重试等待被中断", interrupted);
+                return http.get(uri, accept, left);
+            } catch (TransientGetFailure failure) {
+                if (retry >= RETRIES_PER_PAGE)
+                    throw new IOException(failure.getMessage() + "，本页重试已用完", failure);
+                if (retries >= EXTRA_ATTEMPTS)
+                    throw new IOException(failure.getMessage() + "，来源重试预算已耗尽", failure);
+                backoff(failure);
             }
         }
-        // 退避也消耗总时限。仅在实际准备重新发送时计入重试。
-        left = remaining();
-        retries++;
-        attempts++;
+    }
+
+    /** @param failure 本页暂时故障及 Retry-After 提示
+     * @throws IOException 剩余额度不足以等待，或等待被中断 */
+    private void backoff(TransientGetFailure failure) throws IOException {
+        var minimum = retryDelay(failure.retryAfter, wall.instant());
+        var backoff = Duration.ofMillis(500L << retries);
+        var delay = minimum.compareTo(backoff) > 0 ? minimum : backoff;
+        if (delay.compareTo(MAX_DELAY) > 0 || delay.compareTo(remaining()) >= 0) {
+            throw new IOException(failure.getMessage() + "，等待要求超过预算（Retry-After="
+                    + failure.retryAfter + "）", failure);
+        }
+        out.printf("第 %d 页首次尝试失败：%s；退避 %d ms 后重试同一 GET%n",
+                pages(), failure.getMessage(), delay.toMillis());
         try {
-            return http.get(uri, accept, left);
-        } catch (TransientGetFailure second) {
-            throw new IOException(second.getMessage() + "，本页重试已用完", second);
+            sleeper.sleep(delay);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IOException("重试等待被中断", interrupted);
         }
     }
 

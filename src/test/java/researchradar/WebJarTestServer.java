@@ -37,11 +37,17 @@ abstract class WebJarTestServer extends PostgresTestSchema {
 
     /** @param fixturePort 零时使用 java -jar；正数时仅从测试目录装入固定回环来源的装配器 */
     void start(int fixturePort) throws Exception {
+        start(fixturePort, fixturePort != 0);
+    }
+
+    /** @param fixturePort 零表示直接运行正式 JAR，正数启用固定回环响应
+     * @param writes 是否显式开启扫描和恢复，可只验收恢复而完全不发出采集请求 */
+    void start(int fixturePort, boolean writes) throws Exception {
         proxy = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
         var args = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
                 "-Dhttps.proxyHost=127.0.0.1", "-Dhttp.proxyHost=127.0.0.1",
                 "-Dhttps.proxyPort=" + proxy.getLocalPort(), "-Dhttp.proxyPort=" + proxy.getLocalPort()));
-        String jar = Path.of("target/research-radar-0.3.2-web.jar").toAbsolutePath().toString();
+        String jar = Path.of("target/research-radar-0.3.3-web.jar").toAbsolutePath().toString();
         if (fixturePort == 0) args.addAll(List.of("-jar", jar));
         else {
             var extra = directory.resolve("test-bootstrap");
@@ -56,8 +62,9 @@ abstract class WebJarTestServer extends PostgresTestSchema {
             args.addAll(List.of("-Dloader.path=" + extra, "-Dradar.fixture.port=" + fixturePort,
                     "-Dresearchradar.preview.windowEnd=" + DataCiteFixtures.WINDOW.end(),
                     "-cp", jar,
-                    "org.springframework.boot.loader.launch.PropertiesLauncher", "--radar.web.scan-enabled=true"));
+                    "org.springframework.boot.loader.launch.PropertiesLauncher"));
         }
+        if (writes) args.add("--radar.web.scan-enabled=true");
         args.add("--server.port=0");
         var builder = new ProcessBuilder(args);
         var log = directory.resolve("server.log");

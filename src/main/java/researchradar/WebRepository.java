@@ -149,8 +149,30 @@ final class WebRepository {
     /** @param page 零基页号 @param size 容量 @return 按原始 Run ID 排序的发布状态 */
     WebDto.Page<WebDto.Run> runs(int page, int size) throws SQLException, IOException {
         return page("SELECT count(*) FROM scan_run",
-                "SELECT run_id,published FROM scan_run ORDER BY run_id LIMIT ? OFFSET ?", List.of(), page, size,
-                rows -> new WebDto.Run(rows.getString(1), rows.getBoolean(2)));
+                """
+                SELECT run_id,published,event->>'startedAt',event->>'observedAt',
+                       event->>'windowStart',event->>'windowEnd',event->'counts'
+                FROM scan_run ORDER BY run_id LIMIT ? OFFSET ?
+                """, List.of(), page, size,
+                rows -> {
+                    // 存量事件若缺少某字段则保留未知，不以零或当前历史补齐。
+                    String counts = rows.getString(7);
+                    return new WebDto.Run(rows.getString(1), rows.getBoolean(2), rows.getString(3), rows.getString(4),
+                            rows.getString(5), rows.getString(6),
+                            counts == null ? null : HistoryDatabase.JSON.readValue(counts, OBJECT));
+                });
+    }
+
+    /** @param id 运行主键 @return 在只读事务中直接取出的原始 Markdown，缺行返回空 */
+    Optional<String> report(String id) throws SQLException, IOException {
+        return read((connection, db) -> {
+            try (var statement = connection.prepareStatement("SELECT markdown FROM scan_run WHERE run_id=?")) {
+                statement.setString(1, id);
+                try (var rows = statement.executeQuery()) {
+                    return rows.next() ? Optional.of(rows.getString(1)) : Optional.empty();
+                }
+            }
+        });
     }
 
     /** @param id 原始 Run ID @return 该事件的精确 JSON 值，省略 Markdown 正文；缺行返回空 */

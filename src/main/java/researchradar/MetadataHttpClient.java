@@ -19,9 +19,11 @@ import java.util.concurrent.TimeoutException;
 
 /** 封装两个来源相同的连接、状态与等待行为。服务名仅用于让调用者定位错误。 */
 final class MetadataHttpClient {
+    /** 两个正式客户端共用的完整响应等待上限。 */
+    static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     /** 匿名请求的程序标识及公开项目地址。 */
     private static final String USER_AGENT =
-            "ResearchRadar/0.3.2 (+https://github.com/2206113885/research-radar)";
+            "ResearchRadar/0.3.3 (+https://github.com/2206113885/research-radar)";
     /** 诊断中显示的元数据服务名。 */
     private final String service;
     /** 从发出请求到完整正文到齐的最长等待时间。 */

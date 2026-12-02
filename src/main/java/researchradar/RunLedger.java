@@ -24,6 +24,22 @@ record RunLedger(Connection connection) {
      * @param published 最近一次成功文件核验是否已登记 */
     record Entry(JsonNode event, String markdown, boolean published) {}
 
+    /** 缺失事件与文件系统错误分别映射成 HTTP 404 和发布故障。 */
+    static final class MissingRun extends IOException {
+        /** Java 异常序列化版本。 */
+        private static final long serialVersionUID = 1L;
+        /** @param id CLI 核对的原始运行标识 */
+        MissingRun(String id) { super("当前未查到已提交运行 " + id + "，无法确认该次提交"); }
+    }
+
+    /** 文件系统阶段失败，数据库事件已读出，尚未尝试发布登记。 */
+    static final class FileFailure extends IOException {
+        /** Java 异常序列化版本。 */
+        private static final long serialVersionUID = 1L;
+        /** @param cause 原始文件诊断，供 CLI 使用 */
+        FileFailure(IOException cause) { super(cause.getMessage(), cause); }
+    }
+
     /** 只收录发生变化的组。重复与未命中确认只计数，避免把整个候选历史复制到每次运行。
      * @param run 唯一标识、实际启动时间、词表及分页证据
      * @param window 此次请求使用的固定窗口
@@ -62,7 +78,7 @@ record RunLedger(Connection connection) {
         try (var statement = connection.prepareStatement("SELECT event,markdown,published FROM scan_run WHERE run_id=?")) {
             statement.setString(1, id);
             try (var rows = statement.executeQuery()) {
-                if (!rows.next()) throw new IOException("当前未查到已提交运行 " + id + "，无法确认该次提交");
+                if (!rows.next()) throw new MissingRun(id);
                 return new Entry(JSON.readTree(rows.getString(1)), rows.getString(2), rows.getBoolean(3));
             }
         }
@@ -93,6 +109,32 @@ record RunLedger(Connection connection) {
         if (!id.matches("[A-Za-z0-9.+-]+")) throw new IOException("运行标识不可作为文件名");
         var target = reports.resolve(id + ".md");
         byte[] expected = entry.markdown().getBytes(UTF_8);
+        try {
+            verifyFile(reports, target, expected);
+        } catch (FileAlreadyExistsException conflict) {
+            throw conflict;
+        } catch (IOException failure) {
+            throw new FileFailure(failure);
+        }
+        if (!entry.published()) {
+            try (var mark = connection.prepareStatement("UPDATE scan_run SET published=true WHERE run_id=? RETURNING published")) {
+                mark.setString(1, id);
+                try (var rows = mark.executeQuery()) {
+                    if (!rows.next() || !rows.getBoolean(1)) throw new SQLException("发布确认未保存");
+                }
+            } catch (SQLException failure) {
+                throw new HistoryRepository.UnconfirmedPublication(failure);
+            }
+        }
+        return target;
+    }
+
+    /** @param reports 启动时选定的简报目录 @param target 已限制为单一文件名的目标
+     * @param expected 数据库原文的 UTF-8 字节 @throws IOException 名称冲突或文件系统发布失败 */
+    private static void verifyFile(Path reports, Path target, byte[] expected) throws IOException {
+        // data 与 reports 都属于本机发布目录，已有链接不能将发布改道到其他位置。
+        if (Files.isSymbolicLink(reports) || (reports.getParent() != null && Files.isSymbolicLink(reports.getParent())))
+            throw new FileAlreadyExistsException("简报文件冲突，目录为符号链接：" + reports);
         Files.createDirectories(reports);
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             var temp = Files.createTempFile(reports, ".brief-", ".tmp");
@@ -110,19 +152,12 @@ record RunLedger(Connection connection) {
                 Files.deleteIfExists(temp);
             }
         }
-        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
-                || !Arrays.equals(expected, Files.readAllBytes(target)))
-            throw new IOException("简报文件冲突，保留现有内容：" + target);
-        if (!entry.published()) {
-            try (var mark = connection.prepareStatement("UPDATE scan_run SET published=true WHERE run_id=? RETURNING published")) {
-                mark.setString(1, id);
-                try (var rows = mark.executeQuery()) {
-                    if (!rows.next() || !rows.getBoolean(1)) throw new SQLException("发布确认未保存");
-                }
-            } catch (SQLException failure) {
-                throw new HistoryRepository.UnconfirmedPublication(failure);
-            }
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS))
+            throw new FileAlreadyExistsException("简报文件冲突，保留现有内容：" + target);
+        // 打开文件本身也禁止跟随链接，核验的是此次发布的实际字节。
+        try (var input = Files.newInputStream(target, LinkOption.NOFOLLOW_LINKS)) {
+            if (!Arrays.equals(expected, input.readNBytes(expected.length)) || input.read() != -1)
+                throw new FileAlreadyExistsException("简报文件冲突，保留现有内容：" + target);
         }
-        return target;
     }
 }

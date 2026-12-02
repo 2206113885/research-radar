@@ -12,6 +12,9 @@ import java.time.temporal.ChronoUnit;
  * @param end 本次查询的截止时间，两端都包括在内
  */
 record ScanWindow(Instant end) {
+    /** 查询与配置视图共用的 UTC 窗口长度。 */
+    static final Duration LENGTH = Duration.ofDays(7);
+
     /** 固定到毫秒精度，使报告和查询发送完全相同的边界。
      * @param end 扫描启动时读取一次的时刻 */
     ScanWindow {
@@ -20,7 +23,7 @@ record ScanWindow(Instant end) {
 
     /** @return 从截止时间精确回溯七个 24 小时得到的起点 */
     Instant start() {
-        return end.minus(Duration.ofDays(7));
+        return end.minus(LENGTH);
     }
 
     /** 检查响应中的创建时间，边界值也属于本次扫描。
