@@ -1,4 +1,22 @@
-# V0.1.6.1 架构
+# V0.1.7 架构
+
+## 一次多源历史提交
+
+1. `SourcesScanCommand` 沿用两个来源的分页、重试与窗口核验。在 `CandidateGroups` 收齐成功批次后，`result()` 固定身份组、全部观察、冲突、概念关系和统计。报告与比较器读取同一个对象。
+2. 两端正常结束且选择保存时，`CandidateHistoryStore` 通过 `HistoryFiles` 取得 JVM 许可和相邻文件锁。此时加载的快照会包含前一个成功进程的提交。`HistoryComparison` 按推荐组、渠道与原始 ID 比较所有成员，维护元数据快照表和带 UTC 时间的状态序列。
+3. Jackson 将新状态写到历史旁边的临时文件。关闭字符流、检查中断、原子替换目标后，`CandidateHistoryReport` 才取得这次提交对应的新增和变化明细。读取列表使用独立入口，能够在写入者暂存期间读取上一份完整文件。
+4. `DatasetStore.StoredRecord` 保留 Properties 解码后的六字段原文。迁移时按照原始来源和 ID 判重，仅在显式调用时接触旧历史。旧证据与实时快照分别建模；列表用本次读到的身份声明计算关联，在出现冲突时能重新解释。
+
+| JSON 字段 | 含义与约束 |
+| --- | --- |
+| `schemaVersion` | 整数 2，缺失或未知版本使操作失败 |
+| `candidates[].identity` | 带类型的 DOI 键或本地联合键 |
+| `sources[].local`、`snapshots` | 一个来源身份及其不同元数据快照，保留原文和嵌套列表 |
+| `periods[]` | 各观察状态的首次、最近确认时间及在本来源快照表中的编号 |
+| `claims[]` | 平台身份声称的键，保留已跟踪身份的矛盾和同轮冲突 |
+| `legacy[]` | 带原始来源的旧六字段，无法追溯的时间在列表标明未知 |
+
+组的首次发现取各来源最早时期的起点，最近发现取各来源最后时期的终点。每轮先按平台身份汇集元数据，同来源在同一轮收到多个快照时，每个不同值都能被引用；跨页重现及返回次序不改变这个集合。[比较算法](../src/main/java/researchradar/HistoryComparison.java) · [领域约束](../src/main/java/researchradar/CandidateHistory.java) · [原子发布](../src/main/java/researchradar/store/HistoryFiles.java)
 
 ## 一个 GET 的失败如何传到分页命令
 

@@ -8,33 +8,21 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import java.net.URI;
-import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
-import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
-import java.util.concurrent.Semaphore;
 import researchradar.model.Dataset;
 import researchradar.model.DatasetCatalog;
 
 /** 管理一个历史文件。存储对象封装路径、文件格式与替换过程，业务身份判断复用目录。 */
 public final class DatasetStore {
-    /**
-     * 一个 JVM 进程内的各线程共享这个静态信号量，创建多个 DatasetStore 也只会有一份许可。
-     * 其他 JVM 有各自的内存和许可，因此跨进程的竞争还需由同目录的文件锁协调。
-     */
-    private static final Semaphore SAVE_PERMIT = new Semaphore(1);
-
     /** 使用绝对路径，确保相邻的临时文件和锁文件始终与历史文件位于同一目录。 */
     private final Path file;
 
@@ -72,12 +60,43 @@ public final class DatasetStore {
         }
     }
 
+    /** 文件里已经解码的六个原文值。显式导入可保留纯空白描述等旧格式可读的拼写。
+     * @param source 原来源名
+     * @param id 平台 ID 原文
+     * @param title 题名
+     * @param description 描述原文
+     * @param publicationDate 原发布日期
+     * @param link 链接原文 */
+    public record StoredRecord(String source, String id, String title, String description,
+                               String publicationDate, String link) {
+        /** 让 JSON 和 Properties 输入经过与旧领域对象相同的校验，同时保留六项字段原文。 */
+        public StoredRecord {
+            Objects.requireNonNull(description);
+            new Dataset(id, title, description, source, LocalDate.parse(publicationDate), URI.create(link));
+        }
+
+        /** @return 旧命令使用的六字段领域对象，沿用它的描述规范化规则 */
+        private Dataset dataset() {
+            return new Dataset(id, title, description, source, LocalDate.parse(publicationDate), URI.create(link));
+        }
+    }
+
     /**
      * 读取一个完整目录；仅在打开文件确实报告路径不存在时返回空历史。
      * @return 按首次发现顺序重建的独立目录
      * @throws IOException 路径不可读、字符无效、字段损坏或历史身份重复
      */
     public DatasetCatalog load() throws IOException {
+        var catalog = new DatasetCatalog();
+        for (var record : readRecords(true)) catalog.add(record.dataset());
+        return catalog;
+    }
+
+    /** 显式迁移必须成功打开源文件，普通目录首次加载则允许历史尚未建立。
+     * @param allowMissing 文件缺失时是否允许返回空清单
+     * @return 按原下标排序且保留原文的六字段记录
+     * @throws IOException 文件损坏、身份重复、打开出错或显式迁移缺少输入 */
+    public List<StoredRecord> readRecords(boolean allowMissing) throws IOException {
         Reader input;
         try {
             input = Files.newBufferedReader(file, StandardCharsets.UTF_8);
@@ -86,7 +105,8 @@ public final class DatasetStore {
             if (Files.isSymbolicLink(file)) {
                 throw new IOException("历史文件的符号链接失效：" + file, missing);
             }
-            return new DatasetCatalog();
+            if (!allowMissing) throw new IOException("找不到旧历史：" + file, missing);
+            return List.of();
         }
 
         // load 通过 put 收集解码后的键值；普通 Properties 会悄悄用后一个值覆盖同名键。
@@ -112,23 +132,24 @@ public final class DatasetStore {
             if (count < 0) {
                 throw new IllegalArgumentException("count 不能为负数");
             }
-            DatasetCatalog catalog = new DatasetCatalog();
+            var records = new ArrayList<StoredRecord>();
+            var identities = new java.util.HashSet<List<String>>();
             // Properties 无顺序承诺；文件中的数字下标才是保存时的插入次序。
             for (int i = 0; i < count; i++) {
                 String prefix = "dataset." + i + ".";
-                Dataset record = new Dataset(required(fields, prefix + "id"), required(fields, prefix + "title"),
-                        required(fields, prefix + "description"), required(fields, prefix + "source"),
-                        LocalDate.parse(required(fields, prefix + "publicationDate")),
-                        URI.create(required(fields, prefix + "link")));
-                if (!catalog.add(record)) {
+                var record = new StoredRecord(required(fields, prefix + "source"), required(fields, prefix + "id"),
+                        required(fields, prefix + "title"), required(fields, prefix + "description"),
+                        required(fields, prefix + "publicationDate"), required(fields, prefix + "link"));
+                if (!identities.add(List.of(record.source(), record.id()))) {
                     throw new IllegalArgumentException(prefix + "来源与 ID 重复");
                 }
+                records.add(record);
             }
             // 读齐必填字段后检查多余字段，防止 count 被改小导致重新保存时丢掉尾部记录。
             if (fields.size() != 1L + 6L * count) {
                 throw new IllegalArgumentException("存在 count 或六项字段无法解释的属性");
             }
-            return catalog;
+            return List.copyOf(records);
         } catch (IllegalArgumentException | DateTimeParseException invalid) {
             throw new IOException("历史文件格式错误：" + invalid.getMessage(), invalid);
         }
@@ -158,40 +179,7 @@ public final class DatasetStore {
      */
     public SaveResult mergeAndSave(List<Dataset> discoveries) throws IOException {
         Objects.requireNonNull(discoveries, "待合并的列表不能为空");
-        // tryAcquire 立即尝试把唯一的许可从 1 减到 0。竞争失败者不会打开锁文件通道：
-        // 部分系统关闭同一文件的任何通道，都可能连带释放本进程在其他通道上取得的锁。
-        if (!SAVE_PERMIT.tryAcquire()) {
-            throw new IOException("历史文件正在保存，请重试");
-        }
-        try {
-            return mergeWithFileLock(discoveries);
-        } finally {
-            // 只有获得许可的调用才进入 try。内层文件锁和通道先关闭，成功或异常都会在此归还一次许可。
-            SAVE_PERMIT.release();
-        }
-    }
-
-    /**
-     * 在当前调用独占 JVM 保存许可期间取得操作系统文件锁，再从磁盘合并并发布新快照。
-     * 若两个写入者先后基于同一份旧快照保存，后者会覆盖前者的新记录，这就是丢失更新。
-     * @param discoveries 已检查非空的本批输入
-     * @return 原子替换成功后的统计
-     * @throws IOException 加锁失败、目标是符号链接、读取或写入失败
-     */
-    private SaveResult mergeWithFileLock(List<Dataset> discoveries) throws IOException {
-        Files.createDirectories(file.getParent());
-        // 历史文件每次保存都会被替换，所以锁固定在另一文件上。通道关闭时锁释放，锁文件保留。
-        Path lockFile = file.resolveSibling(file.getFileName() + ".lock");
-        try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
-             FileLock lock = channel.tryLock()) {
-            if (lock == null) {
-                throw new IOException("历史文件正在保存，请重试");
-            }
-            // load 对有效链接会读到目标，move 却会替换链接目录项本身。保存前先检查最终路径，
-            // 同时识别有效和悬空链接；此检查假定外部程序不会在保存中途改换路径。
-            if (Files.isSymbolicLink(file)) {
-                throw new IOException("不能保存到符号链接形式的历史文件：" + file);
-            }
+        return HistoryFiles.locked(file, () -> {
             DatasetCatalog catalog = load();
             List<Dataset> added = new ArrayList<>();
             int duplicates = 0;
@@ -205,10 +193,7 @@ public final class DatasetStore {
             // 写入或替换失败会直接抛出异常，尚在内存中的清单不会作为成功结果返回。
             write(catalog);
             return new SaveResult(added, duplicates, catalog.size());
-        } catch (OverlappingFileLockException busy) {
-            // 同 JVM 内直接操作锁文件的其他代码仍可能触发重叠锁异常。
-            throw new IOException("历史文件正在保存，请重试", busy);
-        }
+        });
     }
 
     /**
@@ -232,16 +217,11 @@ public final class DatasetStore {
             index++;
         }
 
-        Path staged = Files.createTempFile(file.getParent(), "datasets-", ".tmp");
-        try {
+        HistoryFiles.replace(file, staged -> {
             // close 还可能刷新缓冲区并报告编码或磁盘错误，必须在 move 前完成。
             try (Writer writer = Files.newBufferedWriter(staged, StandardCharsets.UTF_8)) {
                 fields.store(writer, "Research Radar");
             }
-            Files.move(staged, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            // 成功移动后旧路径已消失；失败时只清理临时文件，历史文件没有被主动截断。
-            Files.deleteIfExists(staged);
-        }
+        });
     }
 }

@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 用一份科研词表查询最近 168 小时内创建的数据集记录。V0.1.6.1 的 `--scan-sources-preview` 对两个来源有界翻页，按自身 DOI 展示候选组及各条发现的命中理由。 `--preview-sources` 分别从 Zenodo 仓储与 DataCite DOI 索引读取首页，列出命中原因和相同 DOI 的记录对。需要保存新发现时，仍可单独运行 Zenodo 分页扫描。
+Research Radar 按关键词查询最近 168 小时内创建的数据集记录。V0.1.7 的 `--scan-sources` 同时使用 Zenodo 和 DataCite，保存命中组的全部来源证据。以后在同一目录重跑，可以看到首次发现、历史重复、新增来源证据和已有元数据的变化。[V0.1.7 开发与实测报告](docs/reports/V0.1.7.md)
 
 ## 第一次运行
 
@@ -11,10 +11,11 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.6.1-all.jar --scan-sources-preview
+java -jar target/research-radar-0.1.7-all.jar --scan-sources
+java -jar target/research-radar-0.1.7-all.jar --list-candidates
 ~~~
 
-上面的命令匿名获取元数据并将结果打印到终端。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
+第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
 
 ## 调整本次扫描的关键词
 
@@ -31,9 +32,9 @@ developer-LLM interaction
 
 从源码运行时，可先执行 `mkdir -p config`，再用 `cp -n src/main/resources/researchradar/keywords.txt config/keywords.txt` 复制一份起始词表。个人词表已加入 Git 忽略规则。每次扫描都会打印实际采用的来源和完整词表。[默认词表](src/main/resources/researchradar/keywords.txt)
 
-## 九种命令
+## 命令
 
-以下参数接在 `java -jar target/research-radar-0.1.6.1-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.1.7-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -46,6 +47,9 @@ developer-LLM interaction
 | `--scan-datacite` | 在 DOI 索引中请求 Dataset 首页，显示每条有效候选、原始出版值、仓储账户、页面链接及本地命中词 |
 | `--preview-sources` | 使用同一词表与 UTC 窗口，分别读取两张首页、按相同规则匹配、报告 DOI 配对 |
 | `--scan-sources-preview` | 同一窗口内分别翻页，展示成功批次的身份组、逐条命中、版本关系与身份冲突 |
+| `--scan-sources` | 两端均正常结束后，比较并原子保存推荐组，列出新增、重复及变化 |
+| `--list-candidates` | 离线读取 JSON，展示身份、快照、观察时间、冲突及旧记录关联 |
+| `--import-legacy` | 从同一启动目录的六字段历史显式导入，重复运行可安全核对 |
 
 单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
 
@@ -55,9 +59,9 @@ developer-LLM interaction
 
 若看到「逻辑请求页数 5，应用层尝试 6，重试 1」，说明有一页发了第二次 GET。只有完整成功响应参与本页计数。每页可多试一次，每来源共用三个额外 GET 和 180 秒。若服务要求的等待超过预算，报告会给出原因。线上结果、固定故障用例和各项预算见本轮报告。[V0.1.6.1 稳定性报告](docs/reports/V0.1.6.1.md)
 
-要复核同一 168 小时窗口，在 `-jar` 前加 `-Dresearchradar.preview.windowEnd=2026-12-02T19:18:34.455Z`。这个选项只对多源分页预览生效，默认仍取启动时刻。即使窗口相同，在线索引也可能更新。
+要复核同一 168 小时窗口，在 `-jar` 前加 `-Dresearchradar.preview.windowEnd=2026-12-02T19:18:34.455Z`。这个选项对两个多源分页命令生效，默认仍取启动时刻。即使窗口相同，在线索引也可能更新。
 
-再看每组保留的发现。两个渠道的同一自身 DOI 各出现一次，就有两条记录和一个 DOI 组。若仅一条匹配两个词，报告计一条命中记录、两次逐词命中和一个推荐组。缺 DOI 时使用渠道与原始 ID。同一概念下的两个版本 DOI 可各自成组，版本标签及关系方向保留在声明它们的记录下。全部分组只在内存中进行，报告中的推荐候选尚未与历史比较。[设计、固定样例和线上证据](docs/reports/V0.1.6.md)
+再看每组保留的发现。两个渠道的同一自身 DOI 各出现一次，就有两条记录和一个 DOI 组。若仅一条匹配两个词，报告计一条命中记录、两次逐词命中和一个推荐组。缺 DOI 时使用渠道与原始 ID。同一概念下的两个版本 DOI 可各自成组，版本标签及关系方向保留在声明它们的记录下。只读预览到此结束。保存命令接着比较历史，返回成功提交的明细。[设计、固定样例和线上证据](docs/reports/V0.1.6.md)
 
 ## 怎样读双源首页预览
 
@@ -98,7 +102,13 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 
 ## 历史文件放在哪里
 
-默认历史是**启动 JVM 时所在目录**下的 `data/datasets.properties`。与旧版本共用 UTF-8 六字段 Properties，原有来源与 ID 可直接参与去重。首次列出空历史只读。首次成功保存（包括空批次）会创建文件。要保留自己的扫描历史，每次从同一工作目录启动。
+多源命令使用 `data/history-v2.json`。组内有一条命中，就保存该组各平台取得的不同元数据快照。后续只改变词表或重复返回同一快照时，最近发现时间可前移，快照数和首次发现时间保持稳定。每次提交满足「本轮推荐组 = 首次发现 + 历史重复 + 证据变化」。同一组可同时补充一个平台的证据并观察到另一个平台的元数据变化，统计中只占一个变化组。
+
+缺 DOI 的记录按渠道及原始 ID 建组。某平台 ID 先缺 DOI、以后声明 DOI，或声明多个 DOI 时，各身份分别保留，列表会显示冲突。概念 DOI 与版本关系可在组内查看。出现有限覆盖提示时，本次只保存已取得的推荐组。任一来源失败时，终端仍可查看成功批次，退出码为 1。
+
+在有旧历史的目录执行 `--import-legacy` 可保留六个原始字段。列表把导入记录单列，来源名及 ID 完全匹配且只有一个已观察身份时显示关联。旧档里的发现时间为未知。导入遇到同一来源及 ID 的不同旧内容会报告冲突，原文件可继续使用。
+
+旧命令的默认历史是**启动 JVM 时所在目录**下的 `data/datasets.properties`。与旧版本共用 UTF-8 六字段 Properties，原有来源与 ID 可直接参与去重。首次列出空历史只读。首次成功保存（包括空批次）会创建文件。要保留自己的扫描历史，每次从同一工作目录启动。
 
 缺描述的记录会显式写出类似 `dataset.0.description=` 的一行。重新打开历史时，详情显示“描述：未提供”。单独删掉整个属性会使历史缺键，程序报告文件损坏并保留原文件。含空描述的历史可使用 V0.1.3 及以上版本读取。DataCite 预览可以在没有 `data/` 目录的工作目录独立运行。
 
@@ -107,7 +117,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.6.1-all.jar"
+jar_path="$PWD/target/research-radar-0.1.7-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -128,9 +138,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.6.1.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.6.1-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.1.7.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.7-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 完整构建通过 257 项测试，包括原有 237 项覆盖和本轮新增的 20 项。依赖已缓存时可用 `./mvnw -o test` 复跑。
+JDK 21 完整构建通过 281 项测试，包括原有 257 项覆盖和本轮新增的 24 项。依赖已缓存时可用 `./mvnw -o test` 复跑。
 
 ## 代码与教学材料
 

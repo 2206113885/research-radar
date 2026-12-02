@@ -251,8 +251,8 @@ class SourcesScanTest {
     }
 
     /** 使用两个实际适配器；首个 GET 正在等待响应头时中断命令线程，第二来源应收到零个请求。 */
-    @Test
-    void interruptStopsBothTheRetryAndFollowingSource() throws Exception {
+    @ParameterizedTest @ValueSource(booleans = {true, false})
+    void interruptStopsBothTheRetryAndFollowingSource(boolean save) throws Exception {
         var base = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
         var timeout = Duration.ofSeconds(3);
         var command = new SourcesScanCommand(new ZenodoSource(new ZenodoClient(base.resolve("/records"), timeout)),
@@ -261,9 +261,13 @@ class SourcesScanTest {
         var out = new java.io.PrintStream(bytes, true, StandardCharsets.UTF_8);
         var interrupted = new java.util.concurrent.atomic.AtomicBoolean();
         var result = new java.util.concurrent.atomic.AtomicInteger(-1);
+        var target = directory.resolve("history-v2.json");
+        byte[] before = {1, 2, 3};
+        Files.write(target, before);
         holdFirst = true;
         var thread = Thread.ofPlatform().start(() -> {
-            result.set(command.run(DataCiteFixtures.WINDOW, out, out));
+            result.set(command.run(DataCiteFixtures.WINDOW, out, out, save ? new CandidateHistoryStore(target) : null,
+                    Clock.systemUTC()));
             interrupted.set(Thread.currentThread().isInterrupted());
         });
         try {
@@ -271,6 +275,8 @@ class SourcesScanTest {
             thread.interrupt();
             assertTrue(thread.join(Duration.ofSeconds(3)));
             assertTrue(interrupted.get());
+            assertArrayEquals(before, Files.readAllBytes(target));
+            assertFalse(Files.exists(target.resolveSibling("history-v2.json.lock")));
             assertEquals(1, result.get());
             assertEquals(1, requests.size());
             contains(bytes.toString(StandardCharsets.UTF_8), "停止后续来源采集", "逻辑请求页数 1，应用层尝试 1，重试 0");
@@ -353,6 +359,62 @@ class SourcesScanTest {
         assertTrue(requests.isEmpty());
     }
 
+    /** 在两个独立 JVM 中扫描同一组固定响应；再用第三个列表进程逐项核对历史。
+     * DataCite 的未命中成员与 Zenodo 推荐组共用 DOI，另一个未命中 DOI 不应落盘。 */
+    @Test
+    void commitsThenDeduplicatesInFreshProcesses() throws Exception {
+        var page = ZenodoFixtures.numberedPage(1, 1, 1, null);
+        ((ObjectNode) page.at("/hits/hits/0")).put("doi", "10.987/TEST.1");
+        replies.put("/records1", page.toString());
+        replies.put("/dois1", dataPage(1, 1, 2, 2).toString());
+        String cutoff = DataCiteFixtures.WINDOW.end().toString();
+        contains(command(0, cutoff, "--scan-sources", 1), "新增 1，历史重复 0，证据变化 0，候选总数 1");
+        contains(command(0, cutoff, "--scan-sources", 2), "新增 0，历史重复 1，证据变化 0，候选总数 1");
+        var report = command(0, null, "--list-candidates", 3);
+        contains(report, "候选 10.987/test.1", "来源 Zenodo[1]", "来源 DataCite[10.987/test.1]",
+                "首次发现 1970-01-01T00:00:01Z", "最近发现 1970-01-01T00:00:02Z", "候选总数 1，旧记录 0");
+        var store = new CandidateHistoryStore(directory.resolve("data/history-v2.json"));
+        assertTrue(store.load().candidates().getFirst().sources().stream()
+                .allMatch(e -> e.snapshots().size() == 1 && e.periods().size() == 1));
+        assertEquals(4, requests.size());
+        var before = Files.readAllBytes(store.file());
+        contains(run(0), "尚未比较历史");
+        assertArrayEquals(before, Files.readAllBytes(store.file()));
+        replies.put("/dois1", "{");
+        contains(command(1, cutoff, "--scan-sources", 4), "仅展示只读结果", "成功来源 1/2");
+        assertArrayEquals(before, Files.readAllBytes(store.file()));
+    }
+
+    /** 达到最后允许页时有 next，保存已取得的推荐身份且明确标记有限覆盖。 */
+    @Test
+    void commitsLimitedCoverage() throws Exception {
+        for (int page = 1; page <= 10; page++) {
+            replies.put("/records" + page, ZenodoFixtures.numberedPage(page, 1, 11, "?page=" + (page + 1)).toString());
+        }
+        contains(command(0, DataCiteFixtures.WINDOW.end().toString(), "--scan-sources", 1),
+                "有限覆盖（请求预算截断）", "新增 10，历史重复 0，证据变化 0，候选总数 10");
+    }
+
+    /** 父进程持有 JSON 锁，子 JVM 的保存须失败，释放后重试可见两个来源身份。 */
+    @Test
+    void competingProcessMustRetryAfterUnlock() throws Exception {
+        replies.put("/records1", ZenodoFixtures.numberedPage(1, 1, 1, null).toString());
+        String end = DataCiteFixtures.WINDOW.end().toString();
+        command(0, end, "--scan-sources", 1);
+        var path = directory.resolve("data/history-v2.json");
+        byte[] before = Files.readAllBytes(path);
+        replies.put("/records1", ZenodoFixtures.numberedPage(2, 1, 1, null).toString());
+        try (var channel = java.nio.channels.FileChannel.open(path.resolveSibling("history-v2.json.lock"),
+                java.nio.file.StandardOpenOption.WRITE); var held = channel.lock()) {
+            assertTrue(held.isValid());
+            var failed = command(1, end, "--scan-sources", 2);
+            contains(failed, "正在保存");
+            assertFalse(failed.contains("历史提交成功"));
+            assertArrayEquals(before, Files.readAllBytes(path));
+        }
+        contains(command(0, end, "--scan-sources", 3), "新增 1，历史重复 0，证据变化 0，候选总数 2");
+    }
+
     /** @param expected 期望退出码
      * @return 默认窗口的子进程输出 */
     private String run(int expected) throws Exception {
@@ -364,6 +426,11 @@ class SourcesScanTest {
      * @param end 仅窗口复现用例传入覆盖值
      * @return 标准输出与诊断 */
     private String run(int expected, String end) throws Exception {
+        return command(expected, end, "--scan-sources-preview", 0);
+    }
+
+    /** 在隔离目录派发指定命令，使真实运行时钟和窗口截止点独立可控。 */
+    private String command(int expected, String end, String command, int observed) throws Exception {
         var log = Files.createTempFile("radar-preview-test-", ".log");
         String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         var args = new java.util.ArrayList<String>();
@@ -371,7 +438,8 @@ class SourcesScanTest {
         if (end != null) {
             args.add("-Dresearchradar.preview.windowEnd=" + end);
         }
-        args.addAll(List.of("-cp", cp, getClass().getName(), Integer.toString(server.getAddress().getPort())));
+        args.addAll(List.of("-cp", cp, getClass().getName(), Integer.toString(server.getAddress().getPort()),
+                command, Integer.toString(observed)));
         var process = new ProcessBuilder(args)
                 .directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile()).start();
         try {
@@ -407,7 +475,9 @@ class SourcesScanTest {
                 return DataCiteFixtures.WINDOW.end();
             }
         };
-        System.exit(Main.run(new String[]{"--scan-sources-preview"}, new ZenodoClient(base.resolve("/records"), timeout),
-                new DataCiteClient(base.resolve("/dois"), timeout), clock));
+        Clock runtime = args[1].equals("--scan-sources-preview") ? clock
+                : Clock.fixed(Instant.ofEpochSecond(Integer.parseInt(args[2])), ZoneOffset.UTC);
+        System.exit(Main.run(new String[]{args[1]}, new ZenodoClient(base.resolve("/records"), timeout),
+                new DataCiteClient(base.resolve("/dois"), timeout), runtime));
     }
 }

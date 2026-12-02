@@ -23,6 +23,8 @@ import researchradar.store.DatasetStore;
 public final class Main {
     /** 本地存储命令和 Zenodo 扫描使用同一份历史，相对路径按启动 JVM 的工作目录解析。 */
     private static final Path HISTORY_FILE = Path.of("data", "datasets.properties");
+    /** 多源推荐历史独立于六字段 Properties。 */
+    private static final Path CANDIDATES = Path.of("data", "history-v2.json");
     /** 扫描专用的用户词表。改变工作目录可以分别管理不同研究主题及其历史。 */
     private static final Path KEYWORD_FILE = Path.of("config", "keywords.txt");
 
@@ -50,7 +52,7 @@ public final class Main {
     static int run(String[] args, ZenodoClient zenodo, DataCiteClient dataCite, Clock clock) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.6.1-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview]");
+            System.out.println("用法：java -jar target/research-radar-0.1.7-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --list-candidates | --import-legacy]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
@@ -65,7 +67,22 @@ public final class Main {
             return scan.run(new ScanWindow(clock.instant()), System.out, System.err);
         }
 
-        if (args.length == 1 && args[0].equals("--scan-sources-preview")) {
+        if (args.length == 1 && (args[0].equals("--list-candidates") || args[0].equals("--import-legacy"))) {
+            var store = new CandidateHistoryStore(CANDIDATES);
+            try {
+                if (args[0].equals("--import-legacy")) {
+                    System.out.println("旧记录导入成功：新增 " + store.importLegacy(HISTORY_FILE));
+                } else {
+                    CandidateHistoryReport.list(store.load(), System.out);
+                }
+                return 0;
+            } catch (IOException failure) {
+                System.err.println("候选历史操作失败：" + failure.getMessage());
+                return 1;
+            }
+        }
+
+        if (args.length == 1 && (args[0].equals("--scan-sources-preview") || args[0].equals("--scan-sources"))) {
             var preview = new SourcesScanCommand(new ZenodoSource(zenodo), new DataCiteSource(dataCite), KEYWORD_FILE);
             // 复核历史观测可固定窗口截止点；网络截止时间和 HTTP 日期仍按当次运行计算。
             String end = System.getProperty("researchradar.preview.windowEnd");
@@ -77,6 +94,8 @@ public final class Main {
                 System.err.println("多源预览窗口截止时间无效：" + invalid.getMessage());
                 return 1;
             }
+            if (args[0].equals("--scan-sources"))
+                return preview.run(window, System.out, System.err, new CandidateHistoryStore(CANDIDATES), clock);
             return preview.run(window, System.out, System.err);
         }
 
@@ -104,7 +123,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.6.1 | 模拟数据");
+        System.out.println("Research Radar V0.1.7 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -162,7 +181,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.6.1 | 已保存的记录");
+        System.out.println("Research Radar V0.1.7 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

@@ -1,4 +1,4 @@
-/* 只读控制台：在一个词表和窗口中分页，按来源隔离错误，最后输出内存身份组。 */
+/* 多源控制台：在一个词表和窗口中分页，按来源隔离错误，最后输出内存身份组。 */
 package researchradar;
 
 import java.io.IOException;
@@ -8,7 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import researchradar.filter.DatasetFilter;
 
-/** 组合两个来源与本地配置，所有业务数据只存在本次调用的内存中。
+/** 组合两个来源与本地配置，由入口选择只读预览或双端成功后的事务提交。
  * @param first 第一发现渠道
  * @param second 第二发现渠道
  * @param keywordFile 启动目录内的词表覆盖文件 */
@@ -18,6 +18,17 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
      * @param err 来源或配置失败的诊断
      * @return 全部来源正常结束为 0，任一来源或配置出错为 1 */
     int run(ScanWindow window, PrintStream out, PrintStream err) {
+        return run(window, out, err, null, java.time.Clock.systemUTC());
+    }
+
+    /** 共用一次采集和分组；只有保存入口携带存储对象。
+     * @param window 搜索窗口
+     * @param out 批次诊断和成功结果
+     * @param err 失败原因
+     * @param store 目标存储，预览时为 null
+     * @param clock 实际扫描时钟，只在持久化时读取
+     * @return 双端成功且所选操作完成时为 0 */
+    int run(ScanWindow window, PrintStream out, PrintStream err, CandidateHistoryStore store, java.time.Clock clock) {
         KeywordConfig config;
         try {
             config = KeywordConfig.load(keywordFile);
@@ -25,7 +36,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             err.println("多源预览配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.1.6.1 | 双源有界分页只读预览");
+        out.println("Research Radar V0.1.7 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
@@ -43,8 +54,21 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         }
         out.printf("%n成功来源 %d/2%s。以下分组仅使用成功批次，尚未比较历史。%n",
                 successes, successes == 2 ? "" : "，预览不完整");
-        groups.print(out);
-        return successes == 2 ? 0 : 1;
+        var result = groups.result();
+        CandidateGroups.print(result, out);
+        if (successes != 2 || Thread.currentThread().isInterrupted()) {
+            if (store != null) err.println("仅展示只读结果，本次未提交多源历史");
+            return 1;
+        }
+        if (store != null) {
+            try {
+                CandidateHistoryReport.saved(store.save(result, clock), out);
+            } catch (IOException failure) {
+                err.println("候选历史保存失败：" + failure.getMessage());
+                return 1;
+            }
+        }
+        return 0;
     }
 
     /** 一个来源暂存全部发现，只有自然到末页或预算耗尽才向 groups 交付。
