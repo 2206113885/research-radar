@@ -34,7 +34,7 @@ final class DataCiteScanCommand {
             List<String> keywords = config.filter().keywords();
             var response = client.fetchFirstPage(keywords, window);
             var page = new DataCiteResponseParser().parse(response.body(), window);
-            out.println("Research Radar V0.3.1 | DataCite 只读预览 | HTTP " + response.statusCode());
+            out.println("Research Radar V0.3.2 | DataCite 只读预览 | HTTP " + response.statusCode());
             out.println("DOI 记录创建时间（UTC，含两端）：" + window.start() + " 至 " + window.end());
             out.println("关键词配置来源：" + config.source());
             out.println("启用关键词（" + keywords.size() + " 个）：" + String.join("、", keywords));

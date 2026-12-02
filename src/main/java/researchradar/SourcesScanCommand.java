@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import researchradar.filter.DatasetFilter;
+import researchradar.ScanStatus.Stage;
 
 /** 组合两个来源与本地配置，由入口选择只读预览或双端成功后的事务提交。
  * @param first 第一发现渠道
@@ -26,7 +27,17 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
      * @return 本轮退出状态 */
     int run(HistoryRepository store, Path directory, String command, Clock clock, PrintStream out, PrintStream err) {
         var run = store == null ? null : new ScanRun(directory, command, clock);
-        if (run != null) out.println("运行标识：" + run.id);
+        return execute(store, run, clock, out, err);
+    }
+
+    /** CLI 与后台线程的共同入口；调用者在安排执行前即可取得正式运行的标识。
+     * @param store 历史后端，预览传空 @param run 正式扫描记录器，预览传空
+     * @param clock 统一时钟 @param out 人类可读进度 @param err 控制台诊断 @return CLI 退出码 */
+    int execute(HistoryRepository store, ScanRun run, Clock clock, PrintStream out, PrintStream err) {
+        if (run != null) {
+            out.println("运行标识：" + run.id);
+            run.step(Stage.CONFIGURATION);
+        }
         ScanWindow window;
         try {
             String end = System.getProperty("researchradar.preview.windowEnd");
@@ -36,7 +47,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             String message = "多源扫描窗口截止时间无效：" + invalid.getMessage();
             err.println(message);
             if (run == null) return 1;
-            run.error = message;
+            run.failed(Stage.CONFIGURATION, message);
             return run.finish(null, 1, out, err);
         }
         int code = scan(window, out, err, store, clock, run);
@@ -57,11 +68,11 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         try {
             config = KeywordConfig.load(keywordFile);
         } catch (IOException failure) {
-            if (run != null) run.error = failure.getMessage();
+            if (run != null) run.failed(Stage.CONFIGURATION, failure.getMessage());
             err.println("多源扫描配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.3.1 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        out.println("Research Radar V0.3.2 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
@@ -74,8 +85,9 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
                 err.println("线程已中断，停止后续来源采集");
                 break;
             }
+            if (run != null) run.collecting(source.channel().label);
             var outcome = collect(source, config.filter(), keywords, window, groups, out, err);
-            if (run != null) run.sources.put(source.channel().label, outcome);
+            if (run != null) run.collected(source.channel().label, outcome);
             if (outcome.succeeded()) {
                 successes++;
             }
@@ -86,32 +98,34 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         CandidateGroups.print(result, out);
         if (successes != 2 || Thread.currentThread().isInterrupted()) {
             if (run != null) {
-                run.error = "采集未完成，本次未提交多源历史";
+                run.failed(Stage.COLLECTION, "采集未完成，本次未提交多源历史");
                 err.println("仅展示只读结果，本次未提交多源历史");
             }
             return 1;
         }
         if (run != null) {
+            run.step(Stage.STORAGE);
             HistoryComparison committed;
             try {
                 committed = store.save(result, clock, run, window);
             } catch (HistoryRepository.CommittedCleanupFailure failure) {
                 // COMMIT 已收到成功回复，关闭会话失败仍应按同一次比较发布简报和计数。
                 committed = failure.result;
-                run.error = failure.getMessage();
+                run.failed(Stage.CLEANUP, failure.getMessage());
                 err.println(run.error);
             } catch (IOException failure) {
                 run.storageFailed(failure);
                 err.println("候选历史保存失败：" + failure.getMessage());
                 return 1;
             }
+            run.committed(committed);
             CandidateHistoryReport.saved(committed, out);
             try {
                 run.publish(store, committed, window, out);
             } catch (IOException failure) {
                 String message = "历史已提交，" + (failure instanceof HistoryRepository.UnconfirmedPublication
                         ? "" : "简报发布失败：") + failure.getMessage();
-                run.error = run.error == null ? message : run.error + "；" + message;
+                run.failed(Stage.REPORT, message);
                 err.println(message);
                 return 1;
             }

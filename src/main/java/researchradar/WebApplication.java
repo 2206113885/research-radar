@@ -1,16 +1,22 @@
-/* Web 入口：为只读 API 建立独立的 Spring 容器，与 CLI 的 Main 分别打包启动。 */
+/* Web 入口：为本机 API 建立独立的 Spring 容器，与 CLI 的 Main 分别打包启动。 */
 package researchradar;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Clock;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 
-/** 自动配置提供 MVC、Tomcat 和 Jackson 3。显式导入只读业务类，便于核对服务能执行哪些操作。 */
+/** 自动配置提供 MVC、Tomcat 和 Jackson 3。显式导入查询和受控扫描业务类，便于核对服务能执行哪些操作。 */
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({WebController.class, WebService.class, WebErrors.class})
+@Import({WebController.class, WebService.class, WebErrors.class, WebScanController.class})
 public class WebApplication {
     /** @param args Spring 启动参数，例如 --server.port=8081 */
     public static void main(String[] args) {
@@ -21,5 +27,34 @@ public class WebApplication {
     @Bean
     WebRepository repository() {
         return new WebRepository(System.getenv());
+    }
+
+    /** @return 与 CLI 相同的两个正式客户端、词表和分页业务，调用时才发出网络请求 */
+    @Bean
+    SourcesScanCommand scanCommand() {
+        return new SourcesScanCommand(new ZenodoSource(new ZenodoClient()), new DataCiteSource(new DataCiteClient()),
+                Path.of("config", "keywords.txt"));
+    }
+
+    /** @param command 共用的双源业务 @param repository 前置条件只读探针
+     * @return 容器关闭时调用 close 的本进程唯一任务服务 */
+    @Bean(destroyMethod = "close")
+    ScanTaskService scanTasks(SourcesScanCommand command, WebRepository repository) {
+        var clock = Clock.systemUTC();
+        var store = new PostgresHistoryStore(System.getenv());
+        return new ScanTaskService(Path.of("data"), clock, 100, run -> {
+            // Web 不把 CLI 的异常原文送到容器日志；状态来自记录器而非文本解析。
+            try (var quiet = new PrintStream(OutputStream.nullOutputStream())) {
+                run.step(ScanStatus.Stage.PRECONDITION);
+                try {
+                    repository.health();
+                } catch (SQLException | IOException failure) {
+                    run.failed(ScanStatus.Stage.PRECONDITION, "数据库未就绪");
+                    run.finish(null, 1, quiet, quiet);
+                    return;
+                }
+                command.execute(store, run, clock, quiet, quiet);
+            }
+        });
     }
 }

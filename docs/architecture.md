@@ -1,5 +1,21 @@
 # Research Radar 架构
 
+## V0.3.2 · 单实例扫描任务与提交证据
+
+WebScanController 负责接纳校验、HTTP 状态和 Location。ScanTaskService 负责独占资格、调度、内存快照索引和生命周期。WebApplication 组装固定的 SourcesScanCommand 与 PostgreSQL 后端。CLI 仍使用 run 创建运行对象；Web 在接纳时创建对象，两个入口都进入 execute。ScanRun 在来源完成、开始存储、已知提交、发布及结束时发布 ScanStatus。异常文本只在 CLI 的既有诊断路径中使用，Web 日志和 DTO 使用阶段及受控来源诊断。
+
+~~~text
+POST → 校验本机写入 → 锁内创建 Run ID 并提交工作 → 202 + Location
+工作线程 → 数据库前置检查 → 词表和窗口 → 双源有界分页
+        → 状态行锁内提交历史、scan_run 与 Markdown → 简报发布 → JSON 运行日志
+GET /scans/{id} → 本进程登记簿
+GET /runs/{id}  → PostgreSQL 只读事务
+~~~
+
+任务的整份快照通过 volatile 引用发布，各来源在结束时复制计数。短临界区以内处理检查、替换活跃记录、按完成顺序归档与淘汰；HTTP、数据库和文件等待都发生在锁外。存储返回时立即记录比较计数，独立跟踪后续简报及日志。两个文件均写完才是完整成功。工作进程停止接受任务后，最多等待两秒，发送中断后再等两秒；仍未取得的提交结果由数据库事件核对。
+
+关系模型仍为 2。两个 Web 实例各有自己的线程和登记簿，CLI 也可以同时采集；跨进程的一致性由原有事务、状态行锁和 Run ID 唯一约束维持。内存保留上限与数据库运行历史的保存期彼此独立。[状态字段、故障注入和 HTTP 证据](reports/V0.3.2.md)
+
 ## V0.3.1 · 一页候选的入选条件与展示依据
 
 `WebController` 用多值参数表识别重复键。服务把查询交给不可变的 `WebCandidateQuery` 校验，排序枚举只暴露三段固定 SQL。数据值走 JDBC 占位符。查询仓库在启动时读入两个 SQL 资源，共享的 `eligible` 从每个组号出发，通过相关 `EXISTS` 检查渠道与末期元数据。计数读取这组组号，列表在同一事务中使用相同资源和绑定值。[查询对象](../src/main/java/researchradar/WebCandidateQuery.java) · [公共条件](../src/main/resources/researchradar/db/candidate-filter.sql)

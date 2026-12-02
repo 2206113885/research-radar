@@ -27,7 +27,7 @@ record SourcePreviewCommand(DatasetSource first, DatasetSource second, Path keyw
             return 1;
         }
         var keywords = config.filter().keywords();
-        out.println("Research Radar V0.3.1 | 双源只读预览 | 各取首页，最多各 25 条");
+        out.println("Research Radar V0.3.2 | 双源只读预览 | 各取首页，最多各 25 条");
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         out.println("启用关键词：" + String.join("、", keywords));
