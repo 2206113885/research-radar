@@ -40,7 +40,7 @@ final class ScanRun {
     /** 真实运行时钟，独立于可重放的查询窗口。 */
     private final Clock clock;
     /** 启动时立即保存，结束时单独读取时钟。 */
-    private final Instant started;
+    final Instant started;
     /** 两种后端均在这个目录发布运行记录与简报。 */
     private final Path directory;
     /** 启动命令，用来区分 JSON 和数据库扫描的证据。 */
@@ -78,16 +78,23 @@ final class ScanRun {
     }
 
     /** 接受已完成的提交；报告目录或写入失败仍保留提交计数。
-     * @param result 同一次历史替换返回的结果
+     * @param store 负责按后端约定发布简报
+     * @param result 同一次历史提交返回的结果
      * @param window 扫描采用的窗口
      * @param out 输出已完成的文件位置
      * @throws IOException 独立简报发布失败 */
-    void publish(HistoryComparison result, ScanWindow window, PrintStream out) throws IOException {
+    void publish(HistoryRepository store, HistoryComparison result, ScanWindow window, PrintStream out) throws IOException {
         historyStatus = "已提交";
         counts = result.counts();
         var path = directory.resolve("reports").resolve(id + ".md");
         reportStatus = "发布失败";
-        writeNew(path, ResearchBrief.render(this, window, result));
+        try {
+            store.publish(path, this, window, result);
+        } catch (HistoryRepository.UnconfirmedPublication failure) {
+            reportStatus = "文件已核验，数据库发布状态待核对";
+            reportFile = "reports/" + path.getFileName();
+            throw failure;
+        }
         reportStatus = "已发布";
         reportFile = "reports/" + path.getFileName();
         out.println("科研简报：" + path);
@@ -118,7 +125,7 @@ final class ScanRun {
      * @param target 本轮产物路径
      * @param content 完整文本
      * @throws IOException 建目录、写入或移动失败 */
-    private static void writeNew(Path target, String content) throws IOException {
+    static void writeNew(Path target, String content) throws IOException {
         Files.createDirectories(target.getParent());
         var temp = Files.createTempFile(target.getParent(), ".scan-", ".tmp");
         try {

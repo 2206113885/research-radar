@@ -114,7 +114,7 @@ public final class ZenodoClientTest {
             check(output.toString(StandardCharsets.UTF_8).equals("HTTP 200" + System.lineSeparator() + body),
                     "状态行或完整正文发生变化");
             check(List.of("GET", "/api/records?q=%22software%20engineering%22&type=dataset&size=5",
-                    "application/json", "ResearchRadar/0.2.1 (+https://github.com/2206113885/research-radar)",
+                    "application/json", "ResearchRadar/0.2.2 (+https://github.com/2206113885/research-radar)",
                     "false").equals(seen.get()), "实际请求不符：" + seen.get());
         } finally {
             server.stop(0);

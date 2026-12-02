@@ -39,9 +39,17 @@ class PostgresIncrementIT extends PostgresTestSchema {
         return Clock.fixed(Instant.ofEpochSecond(second, 987654321), ZoneOffset.UTC);
     }
 
+    /** 构造与固定批次相配的运行上下文，让底层事务测试也通过正式的事件写入路径。 */
+    private ScanRun run(Clock clock) {
+        var run = new ScanRun(directory, "--scan-sources-db", clock);
+        var coverage = new Pagination.Coverage("完整分页", "无下一页", 1, "1", "1/1");
+        run.sources.replaceAll((label, old) -> new ScanRun.Source("成功", 1, 1, 0, 1, 1, coverage, null));
+        return run;
+    }
+
     /** 每次调用都经过生产仓库的新连接。 */
     private HistoryComparison save(String id, String title, int second) throws IOException {
-        return new PostgresHistoryStore(env).save(batch(id, title), clock(second));
+        return new PostgresHistoryStore(env).save(batch(id, title), clock(second), run(clock(second)), DataCiteFixtures.WINDOW);
     }
 
     /** 通过测例专用连接执行固定 DDL 或事务外的准备语句。 */
@@ -181,7 +189,7 @@ class PostgresIncrementIT extends PostgresTestSchema {
     private HistoryComparison writer(String id) throws Exception {
         try (var client = DatabaseCommand.connect(env); var statement = client.createStatement()) {
             statement.execute("SET application_name='" + schema + "'");
-            return new HistoryDatabase(client, schema).save(batch(id, "A"), clock(1));
+            return new HistoryDatabase(client, schema).save(batch(id, "A"), clock(1), run(clock(1)), DataCiteFixtures.WINDOW);
         }
     }
 
@@ -211,6 +219,39 @@ class PostgresIncrementIT extends PostgresTestSchema {
         assertEquals(original, HistoryDatabase.JSON.valueToTree(database.read()));
     }
 
+    /** 新建库直接采用版本 2；运行事件写入出错或读回被改写都会撤销当轮候选增量。 */
+    @ParameterizedTest @ValueSource(booleans = {false,true})
+    void eventFailureRollsBackHistory(boolean rewrite) throws Exception {
+        assertEquals(List.of("2"), strings("SELECT format_version FROM migration_state"));
+        database.importHistory(CandidateHistory.empty());
+        save("a", "首次", 1);
+        var before = HistoryDatabase.JSON.valueToTree(database.read());
+        execute("CREATE FUNCTION damage_event() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN " +
+                (rewrite ? "NEW.markdown='已改写'; RETURN NEW;" : "RAISE EXCEPTION '事件写入故障';") + " END $$");
+        execute("CREATE TRIGGER damage_event BEFORE INSERT ON scan_run FOR EACH ROW EXECUTE FUNCTION damage_event()");
+        var failure = assertThrows(IOException.class, () -> save("b", "第二组", 2));
+        assertTrue(failure.getMessage().contains(rewrite ? "回读不一致" : "事件写入故障"));
+        assertEquals(before, HistoryDatabase.JSON.valueToTree(database.read()));
+        assertEquals(List.of("1"), strings("SELECT count(*) FROM scan_run"));
+    }
+
+    /** 同一标识用于另一个输入，即使比较已经算出新增，唯一约束也使整轮回滚。 */
+    @Test void conflictingRunIdCannotReplaceFirstResult() throws Exception {
+        database.importHistory(CandidateHistory.empty());
+        var store = new PostgresHistoryStore(env);
+        var run = run(clock(1));
+        store.save(batch("a","第一组"), clock(1), run, DataCiteFixtures.WINDOW);
+        var before = HistoryDatabase.JSON.valueToTree(database.read());
+        var original = database.runs().get(run.id);
+        var failure = assertThrows(IOException.class, () ->
+                store.save(batch("b","另一组"), clock(2), run, DataCiteFixtures.WINDOW));
+        assertEquals("23505", ((SQLException) failure.getCause()).getSQLState());
+        assertEquals(before, HistoryDatabase.JSON.valueToTree(database.read()));
+        assertEquals(original, database.runs().get(run.id));
+        assertThrows(SQLException.class, () -> execute("UPDATE scan_run SET markdown='改写'"));
+        assertEquals(original, database.runs().get(run.id));
+    }
+
     /** 让真实 COMMIT 生效后模拟确认丢失，另一连接证明服务器已经保存，日志必须表达不确定。 */
     @Test void distinguishesLostCommitAcknowledgement() throws Exception {
         database.importHistory(CandidateHistory.empty());
@@ -224,10 +265,13 @@ class PostgresIncrementIT extends PostgresTestSchema {
                         } catch (InvocationTargetException wrapped) { throw wrapped.getCause(); }
                     });
             var session = new HistoryDatabase(lostReply, schema);
+            var run = run(clock(1));
             var failure = assertThrows(HistoryRepository.UnconfirmedCommit.class,
-                    () -> session.save(batch("a", "A"), clock(1)));
+                    () -> session.save(batch("a", "A"), clock(1), run, DataCiteFixtures.WINDOW));
             assertEquals(1, database.read().candidates().size());
-            var run = new ScanRun(directory, "--scan-sources-db", clock(1));
+            var event = database.runs().get(run.id);
+            assertEquals(1, event.event().at("/counts/added").intValue());
+            assertTrue(event.markdown().contains(run.id));
             run.storageFailed(failure);
             assertEquals(1, run.finish(null, 1, System.out, System.err));
             var log = HistoryDatabase.JSON.readTree(directory.resolve("runs").resolve(run.id + ".json").toFile());

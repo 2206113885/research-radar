@@ -61,7 +61,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             err.println("多源扫描配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.2.1 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        out.println("Research Radar V0.2.2 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
@@ -94,7 +94,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         if (run != null) {
             HistoryComparison committed;
             try {
-                committed = store.save(result, clock);
+                committed = store.save(result, clock, run, window);
             } catch (HistoryRepository.CommittedCleanupFailure failure) {
                 // COMMIT 已收到成功回复，关闭会话失败仍应按同一次比较发布简报和计数。
                 committed = failure.result;
@@ -107,9 +107,10 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             }
             CandidateHistoryReport.saved(committed, out);
             try {
-                run.publish(committed, window, out);
+                run.publish(store, committed, window, out);
             } catch (IOException failure) {
-                String message = "历史已提交，简报发布失败：" + failure.getMessage();
+                String message = "历史已提交，" + (failure instanceof HistoryRepository.UnconfirmedPublication
+                        ? "" : "简报发布失败：") + failure.getMessage();
                 run.error = run.error == null ? message : run.error + "；" + message;
                 err.println(message);
                 return 1;

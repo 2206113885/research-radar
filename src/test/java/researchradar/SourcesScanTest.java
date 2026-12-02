@@ -534,7 +534,7 @@ class SourcesScanTest {
             /** 回读真实文件，避免替身仅在内存里声称已提交。 */
             @Override public CandidateHistory load() throws IOException { return file.load(); }
             /** 保存成功才抛出携带结果的清理异常。 */
-            @Override public HistoryComparison save(CandidateGroups.Result batch, Clock clock) throws IOException {
+            @Override public HistoryComparison save(CandidateGroups.Result batch, Clock clock, ScanRun run, ScanWindow window) throws IOException {
                 throw new CommittedCleanupFailure("提交后清理失败", file.save(batch, clock), new IOException("故障"));
             }
         };

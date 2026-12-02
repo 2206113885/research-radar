@@ -86,12 +86,18 @@ record CandidateHistoryStore(Path file) implements HistoryRepository {
         return history;
     }
 
+    /** 文件后端沿用原有锁协议，运行记录由扫描命令在提交后发布。 */
+    @Override public HistoryComparison save(CandidateGroups.Result result, Clock clock, ScanRun run, ScanWindow window)
+            throws IOException {
+        return save(result, clock);
+    }
+
     /** 两端成功后，在锁内读到的历史上比较，使用实际运行时钟确认观测。
      * @param result 成功批次的分组快照
      * @param clock 当前运行的时钟
      * @return 原子替换成功的明细
      * @throws IOException 文件损坏、冲突、取消或无法替换 */
-    @Override public HistoryComparison save(CandidateGroups.Result result, Clock clock) throws IOException {
+    public HistoryComparison save(CandidateGroups.Result result, Clock clock) throws IOException {
         return HistoryFiles.locked(file, () -> {
             var old = load();
             HistoryComparison comparison;

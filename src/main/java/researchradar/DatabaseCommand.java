@@ -1,4 +1,4 @@
-/* 控制台适配器：把四个独立数据库命令连接到现有文件读取器、JDBC 仓库及历史报告。 */
+/* 控制台适配器：把各个独立数据库命令连接到现有文件读取器、JDBC 仓库及历史报告。 */
 package researchradar;
 
 import java.io.IOException;
@@ -13,8 +13,11 @@ import java.util.Set;
 
 /** 连接只在显式数据库命令期间存活。单次 CLI 不需要连接池。 */
 final class DatabaseCommand {
-    /** 精确匹配四个保留命令，其余参数继续走原分派路径。 */
-    static final Set<String> COMMANDS = Set.of("--db-check", "--db-init", "--db-import-history", "--db-list");
+    /** 精确匹配各个保留命令，其余参数继续走原分派路径。 */
+    static final Set<String> COMMANDS = Set.of("--db-check", "--db-init", "--db-import-history", "--db-list",
+            "--db-upgrade", "--db-list-runs");
+    /** 以下两个命令还需要一个位置参数 Run ID。 */
+    static final Set<String> BY_ID = Set.of("--db-run", "--db-recover-report");
 
     /** 工具入口没有实例状态。 */
     private DatabaseCommand() {}
@@ -46,6 +49,12 @@ final class DatabaseCommand {
      * @param err 失败原因
      * @return 成功时 0，输入、连接或迁移失败时 1 */
     static int run(String command, Path file, Map<String, String> env, PrintStream out, PrintStream err) {
+        return run(command, null, file, env, out, err);
+    }
+
+    /** 根据命令分别进行版本升级、运行核对、简报恢复或原有迁移操作。
+     * @param id 查询或恢复已有事件所需的原始标识，其余命令传 null */
+    static int run(String command, String id, Path file, Map<String, String> env, PrintStream out, PrintStream err) {
         try {
             if (command.equals("--db-list")) {
                 CandidateHistoryReport.list(new PostgresHistoryStore(env).load(), out);
@@ -62,6 +71,15 @@ final class DatabaseCommand {
                 var store = new HistoryDatabase(connection, env.getOrDefault("RADAR_DB_SCHEMA", "research_radar"));
                 switch (command) {
                     case "--db-init" -> out.println(store.initialize() ? "项目 schema 已初始化" : "项目 schema 已初始化过");
+                    case "--db-upgrade" -> out.println(store.upgrade() ? "关系模型已升级至 2" : "当前已是关系模型 2");
+                    case "--db-list-runs" -> store.runs().list(out);
+                    case "--db-run" -> {
+                        var entry = store.runs().get(id);
+                        out.println("运行 " + id + " 已提交 | " + RunLedger.status(entry.published()));
+                        out.println(entry.event().toPrettyString());
+                    }
+                    case "--db-recover-report" -> out.println("科研简报已核验：" +
+                            store.runs().recover(id, file.toAbsolutePath().getParent().resolve("reports")));
                     case "--db-import-history" -> {
                         out.println(store.importHistory(input) ? "导入已提交，逐字段核对一致" : "已导入相同历史，逐字段核对一致");
                         MigrationAudit.print(input, out);

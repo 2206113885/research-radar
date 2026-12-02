@@ -1,7 +1,8 @@
-/* 数据库 Repository：仅在调用 load 或 save 时打开独立连接，网络分页不占数据库事务。 */
+/* 数据库 Repository：读取、保存和发布各自打开独立连接，网络分页不占数据库事务。 */
 package researchradar;
 
 import java.io.IOException;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -31,15 +32,28 @@ final class PostgresHistoryStore implements HistoryRepository {
 
     /** @param batch 已完成的双端批次 @param clock 持锁后读取的时钟
      * @return 本次提交的比较结果 @throws IOException 存储失败或提交后的清理失败 */
-    @Override public HistoryComparison save(CandidateGroups.Result batch, Clock clock) throws IOException {
+    @Override public HistoryComparison save(CandidateGroups.Result batch, Clock clock, ScanRun run, ScanWindow window)
+            throws IOException {
         HistoryComparison committed = null;
         try (var connection = DatabaseCommand.connect(env)) {
-            committed = database(connection).save(batch, clock);
+            committed = database(connection).save(batch, clock, run, window);
+        } catch (UnconfirmedCommit failure) {
+            throw new UnconfirmedCommit("数据库提交结果不确定，请使用 --db-run " + run.id + " 核对", failure);
         } catch (SQLException | RuntimeException failure) {
             if (committed != null) throw new CommittedCleanupFailure("历史已提交，关闭数据库连接失败："
                     + failure.getMessage(), committed, failure);
             throw new IOException("数据库保存失败：" + failure.getMessage(), failure);
         }
         return committed;
+    }
+
+    /** 首次发布与事后恢复共用相同的数据库读取和文件核验逻辑。 */
+    @Override public void publish(Path path, ScanRun run, ScanWindow window, HistoryComparison result)
+            throws IOException {
+        try (var connection = DatabaseCommand.connect(env)) {
+            database(connection).runs().recover(run.id, path.getParent());
+        } catch (SQLException failure) {
+            throw new IOException("请使用 --db-recover-report " + run.id + " 核对简报：" + failure.getMessage(), failure);
+        }
     }
 }

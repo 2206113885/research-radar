@@ -45,9 +45,12 @@ abstract class PostgresTestSchema {
         cleanupEnv = Map.copyOf(env);
         connection = DatabaseCommand.connect(env);
         database = new HistoryDatabase(connection, schema);
-        owned = database.initialize();
+        owned = initializeSchema();
         assertTrue(owned);
     }
+
+    /** 普通测试从新版空库开始。升级测试覆写此步以载入上一版实际 DDL。 */
+    boolean initializeSchema() throws Exception { return database.initialize(); }
 
     /** 关闭测试会话，只删除本用例新建的随机命名空间。 */
     @AfterEach void clean() throws Exception {

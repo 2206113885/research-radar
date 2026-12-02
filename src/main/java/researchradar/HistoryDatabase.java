@@ -80,7 +80,7 @@ final class HistoryDatabase {
             String state = failure.getSQLState();
             if (state != null && (state.startsWith("23") || state.startsWith("40") && !state.equals("40003")))
                 throw failure;
-            throw new HistoryRepository.UnconfirmedCommit("数据库提交结果不确定，请使用 --db-list 核对历史："
+            throw new HistoryRepository.UnconfirmedCommit("数据库提交结果不确定，请通过独立连接核对已提交状态："
                     + failure.getMessage(), failure);
         }
         return result;
@@ -120,19 +120,52 @@ final class HistoryDatabase {
             try (var ddl = connection.createStatement()) {
                 ddl.execute("CREATE SCHEMA " + schema);
                 ddl.execute(sql("schema.sql"));
+                ddl.execute(sql("runs.sql"));
             }
             return true;
         });
+    }
+
+    /** 显式升级关系模型。先取表级排他锁，串行化多个升级者和仍持有状态行的旧写者。
+     * @return 本次是否完成了从版本 1 到 2 的转换
+     * @throws SQLException 格式未知或任一 DDL 未成功
+     * @throws IOException SQL 资源或历史回读失败 */
+    boolean upgrade() throws SQLException, IOException {
+        return migration(() -> {
+            try (var ddl = connection.createStatement()) {
+                ddl.execute("LOCK TABLE migration_state IN ACCESS EXCLUSIVE MODE");
+                int version;
+                try (var rows = ddl.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
+                    if (!rows.next()) throw new SQLException("项目迁移状态缺失");
+                    version = rows.getInt(1);
+                }
+                if (version == 2) return false;
+                if (version != 1) throw new SQLException("无法升级未知关系模型版本 " + version);
+                // 删除的只是版本 1 的格式约束。八张历史表和 imported 列均无需改写。
+                ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
+                ddl.execute("UPDATE migration_state SET format_version=2 WHERE singleton");
+                ddl.execute("ALTER TABLE migration_state ADD CHECK (format_version=2)");
+                ddl.execute(sql("runs.sql"));
+                read();
+                return true;
+            }
+        });
+    }
+
+    /** @return 仅在当前格式已核实的会话中访问运行事件。 */
+    RunLedger runs() throws SQLException {
+        state(false);
+        return new RunLedger(connection);
     }
 
     /** @param lock 导入时锁住状态行，等待中的会话随后看到前一事务的提交
      * @return 是否已完整导入过（包括有效的空历史）
      * @throws SQLException 未初始化或关系模型版本不匹配 */
     private boolean state(boolean lock) throws SQLException {
-        String query = "SELECT imported FROM migration_state WHERE singleton AND format_version=1";
+        String query = "SELECT imported FROM migration_state WHERE singleton AND format_version=2";
         try (var statement = connection.prepareStatement(lock ? query + " FOR UPDATE" : query);
              var rows = statement.executeQuery()) {
-            if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配");
+            if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配，需要关系模型 2；版本 1 请先执行 --db-upgrade");
             return rows.getBoolean(1);
         }
     }
@@ -161,18 +194,23 @@ final class HistoryDatabase {
     }
 
     /** @param batch 事务外已完整采集的分组
+     * @param run 持有本次 Run ID 和采集证据
+     * @param window 实际使用的 UTC 窗口
      * @param clock 锁内生成观察时间
      * @return 已提交的比较明细，调用者随后关闭本次专用连接
      * @throws SQLException 无法加锁、尚未导入或写入失败
      * @throws IOException 领域数据、回读或提交确认失败 */
-    HistoryComparison save(CandidateGroups.Result batch, Clock clock) throws SQLException, IOException {
+    HistoryComparison save(CandidateGroups.Result batch, Clock clock, ScanRun run, ScanWindow window)
+            throws SQLException, IOException {
         // 等锁后的下一条 SELECT 要看到前一位写者刚提交的历史。
         connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
         return transaction(() -> {
             if (!state(true)) throw new SQLException("请先用 --db-import-history 显式导入 v2 历史（可为空档）");
             var old = read();
-            var comparison = HistoryComparison.compare(old, batch, clock.instant());
+            var observed = clock.instant();
+            var comparison = HistoryComparison.compare(old, batch, observed);
             new HistoryRows(connection).append(old, comparison.history());
+            new RunLedger(connection).insert(run, window, observed, comparison);
             if (!same(comparison.history(), read())) throw new IOException("增量回读逐字段核对失败");
             if (Thread.currentThread().isInterrupted()) throw new IOException("线程已中断，取消历史保存");
             return comparison;

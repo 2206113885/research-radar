@@ -1,18 +1,18 @@
-/* 科研简报：把一次已提交的身份变化和本轮覆盖证据排成 UTF-8 Markdown。 */
+/* 科研简报：把一次锁内比较的身份变化和本轮覆盖证据排成 UTF-8 Markdown。 */
 package researchradar;
 
 import java.util.LinkedHashMap;
 import java.util.Objects;
 import static researchradar.CandidateHistoryReport.name;
 
-/** 无状态格式化器。输入是刚提交的不可变结果，避免报告读到另一进程的历史。 */
+/** 无状态格式化器。输入是本轮不可变比较结果。数据库在历史事务内渲染，文件后端在提交后渲染。 */
 final class ResearchBrief {
     /** 仅通过静态方法生成文本。 */
     private ResearchBrief() {}
 
     /** @param run 本轮运行标识、词表与两端的分页诊断
      * @param window 统一查询窗口
-     * @param result 持锁比较并成功保存的结果
+     * @param result 本轮状态锁内比较的结果
      * @return 仅展示新增和变化的简报，零新增也有完整摘要 */
     static String render(ScanRun run, ScanWindow window, HistoryComparison result) {
         var c = result.counts();

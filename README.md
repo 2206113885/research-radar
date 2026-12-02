@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描可以继续写入 JSON，也可以显式选择已导入历史的本机 PostgreSQL。两条命令共用采集与比较规则，运行记录和中文简报保存在启动目录。[V0.2.1 开发与验收报告](docs/reports/V0.2.1.md)
+Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描可以继续写入 JSON，也可以显式选择已导入历史的本机 PostgreSQL。两条命令共用采集与比较规则，运行记录和中文简报保存在启动目录。[V0.2.2 开发与验收报告](docs/reports/V0.2.2.md)
 
 ## 第一次运行
 
@@ -11,8 +11,8 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.2.1-all.jar --scan-sources
-java -jar target/research-radar-0.2.1-all.jar --list-candidates
+java -jar target/research-radar-0.2.2-all.jar --scan-sources
+java -jar target/research-radar-0.2.2-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -51,7 +51,7 @@ export RADAR_TEST_DB_NAME=radar_v020_it
 
 ~~~sh
 ./mvnw clean package
-jar="$PWD/target/research-radar-0.2.1-all.jar"
+jar="$PWD/target/research-radar-0.2.2-all.jar"
 export RADAR_DB_SCHEMA=research_radar_example
 rr_copy=$(mktemp -d)
 mkdir "$rr_copy/data"
@@ -73,9 +73,26 @@ cp src/test/resources/researchradar/db/history-v2.json "$rr_copy/data/"
 (cd "$rr_copy" && java -jar "$jar" --db-list)
 ~~~
 
-首次启用需要先执行 `--db-init` 和 `--db-import-history`。若确实要从零开始，在**新建的工作目录**内创建 `data/history-v2.json`，内容为 `{"schemaVersion":2,"candidates":[],"claims":[],"legacy":[]}`，再向新 schema 显式导入它。只完成建表的库会拒绝提交扫描。原 JSON 继续供 `--list-candidates` 读取；数据库扫描失败也只向本地运行日志记录诊断。
+首次启用需要先执行 `--db-init` 和 `--db-import-history`。若确实要从零开始，在**新建的工作目录**内创建 `data/history-v2.json`，内容为 `{"schemaVersion":2,"candidates":[],"claims":[],"legacy":[]}`，再向新 schema 显式导入它。只完成建表的库会拒绝提交扫描。原 JSON 继续供 `--list-candidates` 读取；采集未完成时，诊断保存在本地运行日志。
 
-两个来源达到提交条件后，数据库才开始事务。锁最长等待 3 秒，每条 SQL 最长执行 30 秒，驱动连接预算为 5 秒，套接字单次读取等待上限为 45 秒。遇到「提交结果不确定」时，先读取同一 schema 的 `--db-list` 核对观察时期。日志中的 `command` 标明本轮后端。简报或日志发布失败时进程返回 1，已确认提交的数据库历史仍然有效。
+两个来源达到提交条件后，数据库才开始事务。锁最长等待 3 秒，每条 SQL 最长执行 30 秒，驱动连接预算为 5 秒，套接字单次读取等待上限为 45 秒。遇到「提交结果不确定」时，用原 Run ID 查询同一 schema 的运行事件。日志中的 `command` 标明本轮后端。简报或日志发布失败时进程返回 1，已确认提交的数据库历史仍然有效。
+
+## 升级已有库并按 Run ID 恢复简报
+
+V0.2.2 的新库由 `--db-init` 直接建立关系模型 2。对于用 V0.2.0 或 V0.2.1 初始化的库，配置好原库、原 schema 与具有 DDL 权限的角色，执行一次 `java -jar "$jar" --db-upgrade`。升级保留已导入标记及已有历史，可重复运行。旧库需要显式升级后才能使用新版扫描。
+
+从**原扫描的工作目录**执行以下命令。将 `run_id` 设为扫描启动时打印或列表显示的完整标识。
+
+~~~sh
+java -jar "$jar" --db-list-runs
+read -r run_id
+java -jar "$jar" --db-run "$run_id"
+java -jar "$jar" --db-recover-report "$run_id"
+~~~
+
+`--db-run` 展示原始窗口、词表、来源分页证据、观察时刻、六项计数和实际变化成员。查到事件即可确认历史已提交；查不到或数据库不可达时，提交结果仍待核对。简报恢复需要本机数据库可连接，可以关闭两个采集端点。文件发布到当前目录的 `data/reports/<run-id>.md`。若文件已存在，工具逐字节核对，一致时确认发布，冲突时保留现场并以 1 退出。若要同时保留人工修改稿与原稿，可在另一工作目录恢复原稿。
+
+数据库记录最近成功核验过文件这一事实。移动、删除或修改本地文件后，重新执行恢复命令可核验当前位置。发布使用支持同目录硬链接的文件系统。本地运行日志记录当时的执行结果，恢复后的发布状态可从数据库读取。旧版扫描发生时尚未保存事件，查询和恢复适用于升级后提交的数据库扫描。[故障注入与实测](docs/reports/V0.2.2.md)
 
 ## 每天运行与阅读结果
 
@@ -119,7 +136,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.2.1-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.2.2-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -140,8 +157,12 @@ developer-LLM interaction
 | `--db-init` | 显式建好项目 schema 和表 |
 | `--db-import-history` | 锁内导入并回读核对启动目录的 data/history-v2.json，输出身份审计 |
 | `--db-list` | 从数据库重建历史，使用原列表格式展示 |
+| `--db-upgrade` | 在一个事务中将既有关系模型 1 升级到 2 |
+| `--db-list-runs` | 列出已提交的扫描标识与发布确认状态 |
+| `--db-run <run-id>` | 查指定运行在提交时的状态、计数与变化明细 |
+| `--db-recover-report <run-id>` | 从数据库原文发布或核验同名 Markdown |
 
-单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
+核对和恢复命令各需一个 Run ID。单个空白关键词会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
 
 ## 怎样读多页身份组报告
 
@@ -207,7 +228,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.2.1-all.jar"
+jar_path="$PWD/target/research-radar-0.2.2-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -228,9 +249,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.2.1.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.2.1-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.2.2.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.2.2-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 默认构建通过 291 项回归，PostgreSQL profile 另通过 32 项真实数据库集成测试。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.2.1 验收结果](docs/reports/V0.2.1.md)
+JDK 21 默认构建通过 291 项回归，PostgreSQL profile 另通过 42 项真实数据库集成测试。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.2.2 验收结果](docs/reports/V0.2.2.md)
 
 ## 代码与教学材料
 

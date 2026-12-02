@@ -1,5 +1,19 @@
 # Research Radar 架构
 
+## V0.2.2 · 一次数据库提交与一次文件发布
+
+`SourcesScanCommand` 在网络阶段收齐两个来源的证据。随后 `HistoryRepository.save` 接收同一批次、时钟、ScanRun 与 ScanWindow。PostgresHistoryStore 将连接交给 HistoryDatabase，使用 READ COMMITTED 和状态行锁串行比较。取得观察时刻后，HistoryRows 写增量，RunLedger 把本次计数、变化组、分页证据和原始 Markdown 插入 scan_run。回读同时核对事件 JSON 树、原文、初始发布状态及完整候选历史。异常使同一事务内的写入全部回滚。[事务](../src/main/java/researchradar/HistoryDatabase.java) · [事件及发布](../src/main/java/researchradar/RunLedger.java)
+
+| 边界 | 可核对的证据 |
+| --- | --- |
+| 历史事务提交前 | 外部会话看不到该事件。写入或核验失败时，候选增量和事件一起回滚 |
+| COMMIT 确认丢失 | 日志保留 Run ID 和不确定状态。独立会话查到该 ID 即证明事务已提交，并能读出原计数 |
+| 历史已提交 | 同一行保存待发布内容。首次发布和手工恢复共用 RunLedger.recover |
+| 文件创建完成 | 文件名含 Run ID。通过临时文件与同目录硬链接公布完整字节，已有同名目标进入内容比较 |
+| 字节核验完成 | 数据库单独登记 published。该步失败或 JVM 终止后，恢复仍检查文件，并可补记状态 |
+
+单表合并了事件和待发布内容，因为当前每轮只有一份原始简报。主键拒绝重复 Run ID，触发器保护已提交的标识、JSON 与 Markdown。仅新增和证据变化组保存本轮成员与变化来源；普通重复观察汇总到计数。候选的完整时期和快照仍由八张历史表维护。初始化与升级共用运行表 DDL；升级取状态表排他锁，以便替换版本约束。[运行表](../src/main/resources/researchradar/db/runs.sql) · [版本 1 测试基线](../src/test/resources/researchradar/db/schema-v1.sql)
+
 ## V0.2.1 正式双源扫描如何提交到数据库
 
 `Main` 按命令选择 `HistoryRepository`。接口的 `load` 面向完整读取，`save` 接受同一份分组和运行时钟。文件实现用既有锁与原子替换。PostgresHistoryStore 在调用时打开一条本机 JDBC 连接，HistoryDatabase 管理事务，HistoryRows 按父子依赖写行。ScanRun 显式接收运行产物目录和命令名，因此数据库后端可以独立于历史 JSON 所在目录工作。[接口](../src/main/java/researchradar/HistoryRepository.java) · [连接生命周期](../src/main/java/researchradar/PostgresHistoryStore.java)
