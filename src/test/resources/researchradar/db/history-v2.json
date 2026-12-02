@@ -1,0 +1,294 @@
+{
+  "schemaVersion": 2,
+  "candidates": [
+    {
+      "identity": {
+        "kind": "doi",
+        "name": "10.2/Äa"
+      },
+      "sources": [
+        {
+          "local": {
+            "kind": "local",
+            "channel": "DATACITE",
+            "id": "10.2/ÄA"
+          },
+          "snapshots": [
+            {
+              "channel": "DATACITE",
+              "recordId": "10.2/ÄA",
+              "doi": "10.2/ÄA",
+              "titles": [
+                "标题 B's / A",
+                "Title A"
+              ],
+              "descriptions": [
+                "  段二\n下一行",
+                "段一"
+              ],
+              "publication": {
+                "field": "Issued",
+                "raw": "2022",
+                "precision": "YEAR"
+              },
+              "created": "1969-12-31T23:59:59.999999999Z",
+              "repository": "",
+              "landingPage": "https://EXAMPLE.org/%2f",
+              "conceptDoi": "10.2/Family",
+              "version": " v01 ",
+              "versionIndex": "01",
+              "relations": [
+                {
+                  "type": "IsVersionOf",
+                  "doi": "10.2/Family"
+                },
+                {
+                  "type": "IsNewVersionOf",
+                  "doi": "10.2/Old"
+                }
+              ]
+            },
+            {
+              "channel": "DATACITE",
+              "recordId": "10.2/ÄA",
+              "doi": "10.2/Äa",
+              "titles": [
+                "标题 B's / A",
+                "Title A"
+              ],
+              "descriptions": [
+                "  段二\n下一行",
+                "段一"
+              ],
+              "publication": {
+                "field": "Issued",
+                "raw": "2022-08",
+                "precision": "MONTH"
+              },
+              "created": "1969-12-31T23:59:59.999999999Z",
+              "repository": "",
+              "landingPage": "https://EXAMPLE.org/%2f",
+              "conceptDoi": "10.2/Family",
+              "version": " v01 ",
+              "versionIndex": "01",
+              "relations": [
+                {
+                  "type": "IsVersionOf",
+                  "doi": "10.2/Family"
+                },
+                {
+                  "type": "IsNewVersionOf",
+                  "doi": "10.2/Old"
+                }
+              ]
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000001Z",
+              "lastSeen": "2020-01-01T00:00:00.000000002Z",
+              "snapshots": [
+                0
+              ]
+            },
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000003Z",
+              "lastSeen": "2020-01-01T00:00:00.000000004Z",
+              "snapshots": [
+                1
+              ]
+            },
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000005Z",
+              "lastSeen": "2020-01-01T00:00:00.000000006Z",
+              "snapshots": [
+                0
+              ]
+            },
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000007Z",
+              "lastSeen": "2020-01-01T00:00:00.000000008Z",
+              "snapshots": [
+                0,
+                1
+              ]
+            }
+          ]
+        },
+        {
+          "local": {
+            "kind": "local",
+            "channel": "DATACITE",
+            "id": "10.2/Äa"
+          },
+          "snapshots": [
+            {
+              "channel": "DATACITE",
+              "recordId": "10.2/Äa",
+              "doi": "10.2/Äa",
+              "titles": [
+                "标题 B's / A",
+                "Title A"
+              ],
+              "descriptions": [
+                "  段二\n下一行",
+                "段一"
+              ],
+              "publication": {
+                "field": "Issued",
+                "raw": "2020/2021-02",
+                "precision": "RANGE"
+              },
+              "created": "1969-12-31T23:59:59.999999999Z",
+              "repository": "",
+              "landingPage": "https://EXAMPLE.org/%2f",
+              "conceptDoi": "10.2/Family",
+              "version": " v01 ",
+              "versionIndex": "01",
+              "relations": [
+                {
+                  "type": "IsVersionOf",
+                  "doi": "10.2/Family"
+                },
+                {
+                  "type": "IsNewVersionOf",
+                  "doi": "10.2/Old"
+                }
+              ]
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000001Z",
+              "lastSeen": "2020-01-01T00:00:00.000000002Z",
+              "snapshots": [
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "identity": {
+        "kind": "local",
+        "channel": "ZENODO",
+        "id": "001"
+      },
+      "sources": [
+        {
+          "local": {
+            "kind": "local",
+            "channel": "ZENODO",
+            "id": "001"
+          },
+          "snapshots": [
+            {
+              "channel": "ZENODO",
+              "recordId": "001",
+              "doi": "",
+              "titles": [
+                "标题 B's / A",
+                "Title A"
+              ],
+              "descriptions": [
+                "  段二\n下一行",
+                "段一"
+              ],
+              "publication": {
+                "field": "Issued",
+                "raw": "未知",
+                "precision": "UNRECOGNIZED"
+              },
+              "created": "1969-12-31T23:59:59.999999999Z",
+              "repository": "",
+              "landingPage": "https://EXAMPLE.org/%2f",
+              "conceptDoi": "10.2/Family",
+              "version": " v01 ",
+              "versionIndex": "01",
+              "relations": [
+                {
+                  "type": "IsVersionOf",
+                  "doi": "10.2/Family"
+                },
+                {
+                  "type": "IsNewVersionOf",
+                  "doi": "10.2/Old"
+                }
+              ]
+            }
+          ],
+          "periods": [
+            {
+              "firstSeen": "2020-01-01T00:00:00.000000001Z",
+              "lastSeen": "2020-01-01T00:00:00.000000002Z",
+              "snapshots": [
+                0
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "claims": [
+    {
+      "local": {
+        "kind": "local",
+        "channel": "ZENODO",
+        "id": "001"
+      },
+      "identities": [
+        {
+          "kind": "local",
+          "channel": "ZENODO",
+          "id": "001"
+        },
+        {
+          "kind": "doi",
+          "name": "10.2/future"
+        },
+        {
+          "kind": "doi",
+          "name": "10.2/untracked"
+        }
+      ]
+    },
+    {
+      "local": {
+        "kind": "local",
+        "channel": "DATACITE",
+        "id": "10.2/Äa"
+      },
+      "identities": [
+        {
+          "kind": "doi",
+          "name": "10.2/Äa"
+        }
+      ]
+    },
+    {
+      "local": {
+        "kind": "local",
+        "channel": "DATACITE",
+        "id": "10.2/ÄA"
+      },
+      "identities": [
+        {
+          "kind": "doi",
+          "name": "10.2/Äa"
+        }
+      ]
+    }
+  ],
+  "legacy": [
+    {
+      "source": "Zenodo",
+      "id": "001",
+      "title": "旧记录",
+      "description": "  ",
+      "publicationDate": "2020-02-29",
+      "link": "https://example.org/%2F"
+    }
+  ]
+}

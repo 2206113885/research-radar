@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。V0.1.8 每次正式扫描都会记录运行结果，历史提交成功后生成独立的中文 Markdown 简报。研究者可以直接查看当天的新增身份、命中词和来源证据变化。[V0.1.8 开发与实测报告](docs/reports/V0.1.8.md)
+Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描将跨轮历史保存在 JSON 中，每轮记录运行结果，提交后生成中文简报。V0.2.0 新增 PostgreSQL 迁移，能将一份历史副本完整导入本机数据库，核对来源、快照、观察时期与身份声明。[V0.2.0 开发与实测报告](docs/reports/V0.2.0.md)
 
 ## 第一次运行
 
@@ -11,11 +11,58 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.1.8-all.jar --scan-sources
-java -jar target/research-radar-0.1.8-all.jar --list-candidates
+java -jar target/research-radar-0.2.0-all.jar --scan-sources
+java -jar target/research-radar-0.2.0-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
+
+## 在本机迁移一份历史
+
+V0.2.0 增加四个独立的 JDBC 命令。正式扫描继续将历史、运行记录和简报写入启动目录。迁移的输入是一次完整的 v2 文件快照，范围包含其中已导入的六字段旧记录。准备好一份数据库后，可以在没有采集网络访问的情况下反复验证。
+
+**准备数据库。** 已有本机 PostgreSQL 时，在项目专用库上给登录角色建 schema 的权限即可。下面是 macOS 上从零创建独立环境的例子。Homebrew 提供与本轮验收相同的大版本。选择空闲端口，保留终端中的 `rr_pgdata` 路径以便启停。管理员和应用角色的密码在交互提示中输入。[PostgreSQL 的 macOS 安装选项](https://www.postgresql.org/download/macosx/)
+
+~~~sh
+brew install postgresql@18
+export PATH="$(brew --prefix postgresql@18)/bin:$PATH"
+umask 077
+mkdir -p private
+rr_pgdata=$(mktemp -d "$PWD/private/pg-XXXXXX")
+initdb -D "$rr_pgdata" -E UTF8 --locale=C -A scram-sha-256 -U radar_admin -W
+export PGHOST=127.0.0.1 PGPORT=55432 PGUSER=radar_admin
+pg_ctl -D "$rr_pgdata" -l "$rr_pgdata/server.log" -o "-h 127.0.0.1 -p $PGPORT" -w start
+createuser -P radar_app
+createdb -O radar_app radar_v020
+createdb -O radar_app radar_v020_it
+~~~
+
+**配置连接。** 在 zsh 中读取应用角色的密码。应用用 `jdbc:postgresql://127.0.0.1:端口/库名` 建立连接，端口默认 5432。`RADAR_DB_SCHEMA` 默认 `research_radar`，也可选 `research_radar_` 加小写字母、数字或下划线的新名称，标识符总长最多 63 字节。独立的 schema 可保存另一份历史。
+
+~~~sh
+export RADAR_DB_NAME=radar_v020 RADAR_DB_USER=radar_app RADAR_DB_PORT=$PGPORT
+read -rs 'RADAR_DB_PASSWORD?请输入 radar_app 的密码：'
+echo
+export RADAR_DB_PASSWORD
+export RADAR_TEST_DB_NAME=radar_v020_it
+~~~
+
+**执行迁移。** 在项目根目录运行下列命令可用公开的合成样本复验。使用自己的历史时，将复制来源换成待验收的 `history-v2.json`，并为不同历史选用新 schema。每次从副本所在的工作目录启动 JAR。重复导入相同历史返回成功，内容不一致返回 1 并报告冲突。
+
+~~~sh
+./mvnw clean package
+jar="$PWD/target/research-radar-0.2.0-all.jar"
+export RADAR_DB_SCHEMA=research_radar_example
+rr_copy=$(mktemp -d)
+mkdir "$rr_copy/data"
+cp src/test/resources/researchradar/db/history-v2.json "$rr_copy/data/"
+(cd "$rr_copy" && java -jar "$jar" --db-check && java -jar "$jar" --db-init)
+(cd "$rr_copy" && java -jar "$jar" --db-import-history && java -jar "$jar" --db-import-history)
+(cd "$rr_copy" && java -jar "$jar" --db-list > db.txt && java -jar "$jar" --list-candidates > json.txt && cmp db.txt json.txt)
+./mvnw -Ppostgres verify
+~~~
+
+默认构建执行常规回归。显式 profile 另在 `RADAR_TEST_DB_NAME` 中创建、使用并清理每项测试的随机 schema。测试库名须与迁移库不同，两库使用同一应用角色和端口。若要停止上述示例集群，执行 `pg_ctl -D "$rr_pgdata" -m fast -w stop`。再次启动时重复上面的 `pg_ctl ... start` 命令。[模型与教学](docs/learning-notes.md) · [V0.2.0 迁移实测及建表 SQL](docs/reports/V0.2.0.md)
 
 ## 每天运行与阅读结果
 
@@ -59,7 +106,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.1.8-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.2.0-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -75,6 +122,10 @@ developer-LLM interaction
 | `--scan-sources` | 记录运行状态，两端正常结束后提交历史并发布本轮简报 |
 | `--list-candidates` | 离线读取 JSON，展示身份、快照、观察时间、冲突及旧记录关联 |
 | `--import-legacy` | 从同一启动目录的六字段历史显式导入，重复运行可安全核对 |
+| `--db-check` | 连接指定库，显示 PostgreSQL 与 JDBC 驱动版本 |
+| `--db-init` | 显式建好项目 schema 和表 |
+| `--db-import-history` | 锁内导入并回读核对启动目录的 data/history-v2.json，输出身份审计 |
+| `--db-list` | 从数据库重建历史，使用原列表格式展示 |
 
 单个空白参数或多个参数会打印用法。无匹配的本地关键词会显示匹配数 0。原文命令和四种本地用法的行为由原有回归测试覆盖。
 
@@ -142,7 +193,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.1.8-all.jar"
+jar_path="$PWD/target/research-radar-0.2.0-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -163,9 +214,9 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.1.8.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.1.8-all.jar` 还包含入口清单以及 Jackson 的 databind、core、annotations，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.2.0.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.2.0-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 完整构建通过 290 项测试，详情及实扫证据见 [V0.1.8 报告](docs/reports/V0.1.8.md)。依赖已缓存时可用 `./mvnw -o test` 复跑。
+JDK 21 默认构建通过 290 项回归，PostgreSQL profile 另通过 11 项真实数据库集成测试。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.2.0 验收结果](docs/reports/V0.2.0.md)
 
 ## 代码与教学材料
 

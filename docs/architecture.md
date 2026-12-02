@@ -1,5 +1,23 @@
 # Research Radar 架构
 
+## V0.2.0 从历史副本到数据库
+
+`Main → DatabaseCommand → CandidateHistoryStore.load(false) → HistoryDatabase.importHistory → HistoryRows`。命令适配器管理连接和退出状态，文件读取器承担 UTF-8、重复键、类型和领域约束校验。仓库管理事务，行映射器只负责编码。这个组合允许扫描流程继续调用同一个 JSON 存储。两个列表入口复用同一个报告类，可以逐字节比较输出。
+
+```mermaid
+erDiagram
+    candidate_group ||--|{ source_evidence : contains
+    source_evidence ||--|{ metadata_snapshot : describes
+    source_evidence ||--|{ observation_period : observes
+    observation_period ||--|{ period_snapshot : references
+    metadata_snapshot ||--|{ period_snapshot : appears_in
+    source_claim ||--|{ claim_identity : asserts
+```
+
+`legacy_record` 独立保留六字段。声明与候选通过类型化身份值在领域层核对，允许声明引用未收录身份。`migration_state` 的唯一行存格式号和导入标志，空历史也能与新初始化的库区分。初始化时使用事务级咨询锁，建立状态行后，导入者使用行锁串行比较目标。相同历史只读核对，不同内容在写入前报冲突。
+
+每级列表的零基位置构成主键或复合主键。快照与时期共享来源坐标，关联行同时受两条复合外键保护。SQL 在每层聚合中按位置排序，读取各表使用同一个 SELECT 的一致性快照。候选身份和复杂元数据用 JSONB，时间段两端各用 bigint 秒与 integer 纳秒。数据库重组的对象再次经过 v2 领域校验，提交前额外核对 JSON 树，覆盖 Java URI 相等规则忽略的原始拼写差异。[建表语句](../src/main/resources/researchradar/db/schema.sql) · [回读查询](../src/main/resources/researchradar/db/read.sql) · [事务代码](../src/main/java/researchradar/HistoryDatabase.java)
+
 ## V0.1.8 正式扫描的三个文件边界
 
 `Main → SourcesScanCommand → CandidateHistoryStore.save → ScanRun.publish → ScanRun.finish`。预览与正式命令共用采集流程。正式命令在读取配置前建立运行标识，给每个来源预置「未执行」。来源返回的值携带实发页数、尝试和重试、核验记录数、分页状态和错误。控制台、简报、JSON 直接使用领域对象。少于两个成功来源时只完成诊断。

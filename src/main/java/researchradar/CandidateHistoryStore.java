@@ -31,7 +31,7 @@ record CandidateHistoryStore(Path file) {
     CandidateHistoryStore { file = file.toAbsolutePath(); }
 
     /** @return 严格读取单一 JSON 值、使用 ISO 时刻字符串的映射器 */
-    private static ObjectMapper mapper() {
+    static ObjectMapper mapper() {
         // 标准库 Instant 按原始纳秒精度序列化。只用现有 Jackson，无需增加日期模块。
         var times = new SimpleModule();
         times.addSerializer(Instant.class, ToStringSerializer.instance);
@@ -51,24 +51,39 @@ record CandidateHistoryStore(Path file) {
     /** @return 经格式及跨字段约束核验的完整快照
      * @throws IOException 路径存在但不可读、编码损坏或结构不符合第二版 */
     CandidateHistory load() throws IOException {
+        return load(true);
+    }
+
+    /** @param allowMissing 扫描允许首次启动，显式迁移要求文件确实存在
+     * @return 完整的源历史
+     * @throws IOException 文件打不开或不符合 v2 领域格式 */
+    CandidateHistory load(boolean allowMissing) throws IOException {
         java.io.Reader reader;
         try {
             reader = Files.newBufferedReader(file, StandardCharsets.UTF_8);
         } catch (NoSuchFileException missing) {
             if (Files.isSymbolicLink(file)) throw new IOException("历史文件的符号链接失效：" + file, missing);
+            if (!allowMissing) throw missing;
             return CandidateHistory.empty();
         }
         try (reader) {
-            var tree = JSON.readTree(reader);
-            if (tree == null || !tree.path("schemaVersion").isInt() || tree.path("schemaVersion").intValue() != 2)
-                throw new IOException("缺少或未知 schemaVersion");
-            var history = JSON.treeToValue(tree, CandidateHistory.class);
-            // 禁止 Jackson 把数值 ID、布尔值等悄悄转换成字符串后重新发布。
-            if (!tree.equals(JSON.valueToTree(history))) throw new IOException("JSON 字段类型或原文不符合第二版格式");
-            return history;
+            return decode(JSON.readTree(reader));
         } catch (IOException | RuntimeException invalid) {
             throw new IOException("候选历史格式错误（" + file + "）：" + invalid.getMessage(), invalid);
         }
+    }
+
+    /** 文件与数据库重组的 JSON 共用类型、原文及跨表引用检查。
+     * @param tree 单个历史对象
+     * @return 通过所有构造不变量的领域对象
+     * @throws IOException 结构或原文不符合格式 */
+    static CandidateHistory decode(com.fasterxml.jackson.databind.JsonNode tree) throws IOException {
+        if (tree == null || !tree.path("schemaVersion").isInt() || tree.path("schemaVersion").intValue() != 2)
+            throw new IOException("缺少或未知 schemaVersion");
+        var history = JSON.treeToValue(tree, CandidateHistory.class);
+        // 禁止 Jackson 把数值 ID、布尔值等悄悄转换成字符串后重新发布。
+        if (!tree.equals(JSON.valueToTree(history))) throw new IOException("JSON 字段类型或原文不符合第二版格式");
+        return history;
     }
 
     /** 两端成功后，在锁内读到的历史上比较，使用实际运行时钟确认观测。

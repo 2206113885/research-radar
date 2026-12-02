@@ -7,7 +7,7 @@
     <!-- 三段坐标分别标识项目所属组织、构件名称和本轮发布版本。默认打包类型是 jar。 -->
     <groupId>io.github.2206113885</groupId>
     <artifactId>research-radar</artifactId>
-    <version>0.1.8</version>
+    <version>0.2.0</version>
 
     <properties>
         <!-- release 同时约束可用语法、JDK API 和生成的字节码。源码与测试资源统一为 UTF-8。 -->
@@ -24,6 +24,12 @@
             <groupId>com.fasterxml.jackson.core</groupId>
             <artifactId>jackson-databind</artifactId>
             <version>${jackson.version}</version>
+        </dependency>
+        <!-- 官方纯 Java JDBC 驱动随 all 包分发，数据库服务由用户在本机运行。 -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.15</version>
         </dependency>
         <!-- Jupiter 给测试提供注解、断言和执行引擎，test 范围将它们限制在测试阶段。 -->
         <dependency>
@@ -117,4 +123,20 @@
             </plugin>
         </plugins>
     </build>
+    <!-- 默认 Surefire 只运行常规测试。显式 verify 再用 Failsafe 执行 *IT。 -->
+    <profiles>
+        <profile>
+            <id>postgres</id>
+            <build><plugins><plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-failsafe-plugin</artifactId>
+                <version>3.5.4</version>
+                <configuration><failIfNoTests>true</failIfNoTests></configuration>
+                <executions><execution><goals>
+                    <goal>integration-test</goal>
+                    <goal>verify</goal>
+                </goals></execution></executions>
+            </plugin></plugins></build>
+        </profile>
+    </profiles>
 </project>

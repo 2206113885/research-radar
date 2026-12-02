@@ -52,9 +52,14 @@ public final class Main {
     static int run(String[] args, ZenodoClient zenodo, DataCiteClient dataCite, Clock clock) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.1.8-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --list-candidates | --import-legacy]");
+            System.out.println("用法：java -jar target/research-radar-0.2.0-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
+        }
+
+        // 只有显式数据库命令才读取连接配置。正式扫描仍使用原来的文件存储。
+        if (args.length == 1 && DatabaseCommand.COMMANDS.contains(args[0])) {
+            return DatabaseCommand.run(args[0], CANDIDATES, System.getenv(), System.out, System.err);
         }
 
         // 原文命令只打印已通过状态检查的响应，扫描命令另有自己的解析与保存流程。
@@ -112,7 +117,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.1.8 | 模拟数据");
+        System.out.println("Research Radar V0.2.0 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -170,7 +175,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.1.8 | 已保存的记录");
+        System.out.println("Research Radar V0.2.0 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }
