@@ -1,10 +1,12 @@
 /*
- * 控制台模块：组装模拟数据，用 DatasetCatalog 管理记录，按参数调用 DatasetFilter 或 DatasetStore 并输出。MainTest 检查入口和展示格式。
+ * 控制台模块：分派模拟目录、历史文件和 Zenodo 查询命令。MainTest 检查本地展示，ZenodoClientTest 检查联网输出。
  */
 package researchradar;
 
 import java.io.IOException;
+import java.io.PrintStream;
 import java.net.URI;
+import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
@@ -23,14 +25,23 @@ public final class Main {
     }
 
     /**
-     * 按启动参数保存模拟记录、读取历史、展示全部记录或筛选结果。无效输入只打印用法，随后返回。
+     * 按参数查询 Zenodo、保存模拟记录、读取历史、展示全部记录或筛选结果。无效输入只打印用法，随后返回。
      * @param args Java 启动器传入的参数，每个数组元素对应主类名后的一个参数
      */
     public static void main(String[] args) {
         // 数组长度决定运行方式。只有恰好一个参数时才读取 args[0]。
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -cp out/main researchradar.Main [关键词 | --save-demo | --list-saved]");
+            System.out.println("用法：java -cp out/main researchradar.Main [关键词 | --save-demo | --list-saved | --fetch-zenodo]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
+            return;
+        }
+
+        // 联网分支在创建演示目录或历史路径前返回，远程响应只进入控制台。
+        if (args.length == 1 && args[0].equals("--fetch-zenodo")) {
+            int exitCode = runZenodoCommand(new ZenodoClient(), System.out, System.err);
+            if (exitCode != 0) {
+                System.exit(exitCode);
+            }
             return;
         }
 
@@ -48,7 +59,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.0.4 | 模拟数据");
+        System.out.println("Research Radar V0.0.5 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -65,6 +76,26 @@ public final class Main {
             System.out.println(formatDataset(dataset));
         }
         System.out.println("数据集总数：" + catalog.size());
+    }
+
+    /**
+     * 将一次查询的结果送到控制台，使用返回码让测试也能观察失败，不必退出测试 JVM。
+     * @param client 负责发送查询和检查状态的客户端
+     * @param out 成功时输出状态行与正文的流
+     * @param err 失败时输出诊断的流
+     * @return 成功为 0，请求失败为 1
+     */
+    static int runZenodoCommand(ZenodoClient client, PrintStream out, PrintStream err) {
+        try {
+            HttpResponse<String> response = client.fetch();
+            out.println("HTTP " + response.statusCode());
+            // 使用 print 保留原始正文，末尾是否有换行由服务端决定。
+            out.print(response.body());
+            return 0;
+        } catch (IOException failure) {
+            err.println(failure.getMessage());
+            return 1;
+        }
     }
 
     /**
@@ -85,7 +116,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.0.4 | 已保存的记录");
+        System.out.println("Research Radar V0.0.5 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

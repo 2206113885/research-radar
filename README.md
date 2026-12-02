@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-V0.0.4 可以把三条离线模拟数据集保存到本机。再次启动时，目录按来源与 ID 识别已经发现的记录，并保留首次加入的内容。无参数演示和单关键词查询继续直接使用内置样例。
+V0.0.5 新增 `--fetch-zenodo`。一次 GET 查询公开的软件工程数据集元数据，终端先显示 HTTP 状态，再显示服务端返回的完整 JSON。原有四种用法继续支持本地模拟目录、关键词筛选、保存与历史读取。
 
 ## 编译与运行
 
@@ -12,12 +12,22 @@ javac -version
 mkdir -p out/main out/test
 javac --release 21 -encoding UTF-8 -d out/main \
   src/main/java/researchradar/model/*.java src/main/java/researchradar/filter/*.java \
-  src/main/java/researchradar/store/*.java src/main/java/researchradar/Main.java
+  src/main/java/researchradar/store/*.java src/main/java/researchradar/*.java
 java -cp out/main researchradar.Main
 java -cp out/main researchradar.Main '  持续集成  '
 ~~~
 
 无参数时按顺序显示三条模拟记录和六项详情。“持续集成”只命中 DEMO-002 的描述，匹配数为 1，目录总数为 3。关键词在标题和描述中按连续子串匹配，忽略英文大小写及关键词首尾空白。双字段同时命中仍只列一次。零命中会显示提示；空白参数或多个参数会显示用法。
+
+## 查询一次 Zenodo
+
+```sh
+java -cp out/main researchradar.Main --fetch-zenodo
+```
+
+命令匿名访问 `https://zenodo.org/api/records`。参数 `q="software engineering"` 按短语检索，`type=dataset` 限定资源类型，`size=5` 只取第一页的至多五条。首行预期为 `HTTP 200`，后面是 UTF-8 正文。目录和历史只用于本地命令。请求参数的含义见 [Zenodo Records 文档](https://developers.zenodo.org/#records) 和 [搜索指南](https://help.zenodo.org/guides/search/)。
+
+若电脑通过已配置的系统代理访问外网，可运行 `java -Djava.net.useSystemProxies=true -cp out/main researchradar.Main --fetch-zenodo`。本轮真实验证使用了这个启动选项。服务端拒绝、超时、连接失败或中断时，诊断写到标准错误，进程退出码为 1。可紧接着用 `echo $?` 查看退出码。
 
 ## 保存并重新打开
 
@@ -49,7 +59,7 @@ demo_dir=$(mktemp -d)
 ~~~sh
 javac --release 21 -encoding UTF-8 -cp out/main -d out/test \
   src/test/java/researchradar/model/*.java src/test/java/researchradar/filter/*.java \
-  src/test/java/researchradar/store/*.java src/test/java/researchradar/MainTest.java
+  src/test/java/researchradar/store/*.java src/test/java/researchradar/*.java
 java -cp out/main:out/test researchradar.model.DatasetTest
 java -cp out/main:out/test researchradar.model.DatasetCatalogTest
 java -cp out/main:out/test researchradar.filter.DatasetFilterTest
@@ -57,17 +67,19 @@ java -cp out/main:out/test researchradar.MainTest
 java -cp out/main:out/test researchradar.store.DatasetStoreTest
 java -cp out/main:out/test researchradar.store.DatasetStoreLockTest
 java -cp out/main:out/test researchradar.store.DatasetStoreLinkTest
+java -cp out/main:out/test researchradar.ZenodoClientTest
 ~~~
 
-七个纯 Java 测试入口使用显式断言，无需 `-ea`。存储测试自动创建并清理临时目录，包含跨进程保存、坏文件保护、真实编码失败、同 JVM 竞争后的跨进程互斥和符号链接保护。
+八个纯 Java 测试入口使用显式断言，无需 `-ea`。联网测试在本机随机端口启动 JDK HttpServer，控制响应内容、状态及等待阶段。存储测试自动创建并清理临时目录，包含跨进程保存、坏文件保护、真实编码失败、同 JVM 竞争后的跨进程互斥和符号链接保护。
 
 ## 源码与学习材料
 
 | 阅读位置 | 可跟踪的问题 |
 | --- | --- |
 | [Main.java](src/main/java/researchradar/Main.java) | 哪两个参数会触发文件操作？ |
+| [ZenodoClient.java](src/main/java/researchradar/ZenodoClient.java) · [联网测试](src/test/java/researchradar/ZenodoClientTest.java) | 如何发送 GET 并验证服务端实际收到的请求？ |
 | [Dataset.java](src/main/java/researchradar/model/Dataset.java) · [DatasetCatalog.java](src/main/java/researchradar/model/DatasetCatalog.java) | 怎样校验一条记录，又怎样判定两条记录指向同一业务对象？ |
 | [DatasetStore.java](src/main/java/researchradar/store/DatasetStore.java) · [存储测试](src/test/java/researchradar/store/DatasetStoreTest.java) | 为什么在关闭 Writer 之后才替换文件？ |
 | [DatasetFilter.java](src/main/java/researchradar/filter/DatasetFilter.java) · [筛选测试](src/test/java/researchradar/filter/DatasetFilterTest.java) | 如何保护输入顺序和结果列表？ |
 | [学习笔记](docs/learning-notes.md) · [架构说明](docs/architecture.md) | 从首次发现、写盘到重新启动，各类分别承担什么职责？ |
-| [V0.0.4 开发审阅报告](docs/reports/V0.0.4.md) · [修复复审报告](docs/reports/V0.0.4-fix.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md) | 验收范围、实测证据和复现命令在哪里？ |
+| [V0.0.5 开发审阅报告](docs/reports/V0.0.5.md) · [V0.0.4 开发审阅报告](docs/reports/V0.0.4.md) · [修复复审报告](docs/reports/V0.0.4-fix.md) · [版本记录](CHANGELOG.md) · [协作约定](AGENTS.md) | 验收范围、实测证据和复现命令在哪里？ |
