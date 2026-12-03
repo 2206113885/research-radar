@@ -1,0 +1,75 @@
+// 导航外壳跨页面保留一份任务列表订阅，因此用户在资源页也能看到提交后的刷新。
+import { useEffect, useRef } from 'react'
+import { NavLink, Outlet, Route, Routes, useLocation } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { refreshHistory, useTasks } from './api/queries'
+import { Overview } from './pages/Overview'
+import { Candidates, CandidateDetail } from './pages/Candidates'
+import { Runs, RunDetail } from './pages/Runs'
+import { Scans } from './pages/Scans'
+import { Settings } from './pages/Settings'
+const nav = [
+  ['/', '监控总览', '◉'],
+  ['/candidates', '资源检索', '⌕'],
+  ['/scans', '扫描任务', '◎'],
+  ['/runs', '运行历史', '≡'],
+  ['/settings', '监控配置', '⚙']
+] as const
+function Layout() {
+  const registry = useTasks(), client = useQueryClient(), previous = useRef<string | undefined>(undefined)
+  const location = useLocation(), latest = registry.data?.finished[0]?.runId
+  useEffect(() => {
+    if (!registry.data) return
+    if (previous.current !== undefined && previous.current !== (latest ?? '')) {
+      void refreshHistory(client)
+      void client.invalidateQueries({ queryKey: ['scans', 'item'] })
+    }
+    previous.current = latest ?? ''
+  }, [client, latest, registry.data])
+  const section = nav.find(([path]) => path === '/' ? path === location.pathname : location.pathname.startsWith(path))?.[1]
+  useEffect(() => { document.title = (section ?? '工作台') + ' · Research Radar' }, [section])
+  return <div className="shell">
+    <a className="skip" href="#main">跳至页面内容</a>
+    <aside className="sidebar">
+      <div className="brand">
+        <span className="radar-mark" aria-hidden="true" />
+        <span className="wordmark">Research
+          <span>Radar</span>
+        </span>
+      </div>
+      <nav aria-label="工作台导航">{nav.map(([path, label, icon]) => <NavLink key={path} to={path} end={path === '/'}>
+        <span className="nav-icon" aria-hidden="true">{icon}</span>
+        {label}
+      </NavLink>)}</nav>
+      <div className="side-foot">
+        <span className="dot" /> 本机工作台
+        <small>V0.4.0</small>
+      </div>
+    </aside>
+    <div className="workspace">
+      <div className="topbar">
+        <span>科研工作台
+          <span aria-hidden="true"> / </span>
+          <b>{section}</b>
+        </span>
+        <span className="local">127.0.0.1</span>
+      </div>
+      <main id="main" tabIndex={-1}>
+        <Outlet context={registry} />
+      </main>
+    </div>
+  </div>
+}
+export default function App() {
+  return <Routes>
+    <Route element={<Layout />}>
+      <Route index element={<Overview />} />
+      <Route path="candidates" element={<Candidates />} />
+      <Route path="candidates/:id" element={<CandidateDetail />} />
+      <Route path="scans" element={<Scans />} />
+      <Route path="runs" element={<Runs />} />
+      <Route path="runs/:runId" element={<RunDetail />} />
+      <Route path="settings" element={<Settings />} />
+    </Route>
+  </Routes>
+}

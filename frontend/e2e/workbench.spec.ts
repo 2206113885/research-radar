@@ -1,0 +1,192 @@
+// 浏览器只访问 JUnit 启动的同源制品。断言以 HTTP 响应、DOM 状态和门闩驱动。
+import { test, expect, type Page } from '@playwright/test'
+import { writeFile, mkdir } from 'node:fs/promises'
+import { resolve } from 'node:path'
+const output = resolve('../docs/reports/V0.4.0-images')
+async function capture(page: Page, name: string) {
+  if (process.env.RADAR_CAPTURE !== '1') return
+  await mkdir(output, { recursive: true })
+  await page.screenshot({ path: resolve(output, name + '.png') })
+}
+test('只读服务与数据库未就绪', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('button', { name: '发起扫描' })).toBeDisabled()
+  await expect(page.getByText(/SCHEMA_NOT_READY/).first()).toBeVisible()
+  await expect(page.getByText(/启动 Web JAR 时加入/)).toBeVisible()
+  await expect(page.locator('.total strong')).toHaveCount(0)
+})
+test('工作台跨页采集、历史与证据', async ({ page, request, context }) => {
+  const errors: string[] = []
+  context.on('page', p => p.on('pageerror', e => errors.push(e.message)))
+  page.on('pageerror', e => errors.push(e.message))
+  const index = await page.goto('/')
+  expect(index?.headers()['content-security-policy']).toContain("frame-ancestors 'none'")
+  for (const path of ['/private/test', '/data/history-v2.json', '/config/keywords.txt', '/assets/private/test', '/api/v1/unknown']) {
+    expect((await request.get(path)).status()).toBe(404)
+  }
+  // 用同源父页面实际嵌入工作台，浏览器应拦截子框架的页面内容。
+  const framed = await context.newPage()
+  await framed.route('**/frame-check', r => r.fulfill({ contentType: 'text/html', body: '<iframe src="/settings"></iframe>' }))
+  const policy = framed.waitForEvent('console', { predicate: m => m.text().includes('frame-ancestors') })
+  await framed.goto('/frame-check')
+  await policy
+  await framed.close()
+
+  await expect(page.getByText('尚无已提交运行')).toBeVisible()
+  const ledger = await context.newPage()
+  await ledger.goto('/runs')
+  await expect(ledger.getByText('本页尚无已提交运行。')).toBeVisible()
+  const observer = await context.newPage()
+  await observer.goto('/candidates')
+  await expect(observer.getByText('2 个身份')).toBeVisible()
+  await page.getByRole('link', { name: '扫描任务', exact: true }).click()
+  const admission = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scans'))
+  await page.getByRole('button', { name: '发起扫描' }).click()
+  const response = await admission
+  expect(response.status()).toBe(202)
+  const id = (await response.json()).runId
+  await expect(page.getByText('采集中', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(page.getByText('采集中', { exact: true })).toBeVisible()
+  expect((await request.post('/api/v1/scans', { headers: { 'X-Radar-Scan': '1' } })).status()).toBe(409)
+  await expect(page.locator('.source').filter({ hasText: 'Zenodo' }).getByText('成功')).toBeVisible()
+  await capture(page, 'scans')
+  await writeFile(resolve(process.env.RADAR_BROWSER_DIRECTORY!, 'release-source'), 'ok')
+  await expect(page.getByRole('heading', { name: /SUCCEEDED/ })).toBeVisible({ timeout: 20000 })
+  await observer.bringToFront()
+  await expect(observer.getByText('15 个身份')).toBeVisible({ timeout: 20000 })
+  await observer.close()
+  await ledger.bringToFront()
+  await expect(ledger.getByText('Run ID　' + id)).toBeVisible({timeout:20000})
+  await ledger.close()
+  await page.getByRole('link', { name: '监控总览' }).click()
+  await expect(page.locator('.total strong')).toHaveText('15')
+  await expect(page.getByRole('link', { name: '持续集成中的构建失败与修复' })).toBeVisible()
+  await capture(page, 'overview')
+  await page.getByRole('link', { name: '持续集成中的构建失败与修复' }).click()
+  await expect(page.getByText(/<strong>观察原文<\/strong>/)).toBeVisible()
+  await page.goto('/candidates/0')
+  const period = page.getByLabel('观察时期').first()
+  await expect(period).toHaveValue('3')
+  await expect(page.locator('.snapshot').filter({ hasText: '快照 1' })).toBeVisible()
+  await period.selectOption('2')
+  await expect(page.locator('.snapshot').filter({ hasText: '快照 1' })).toHaveCount(0)
+  await capture(page, 'detail')
+  await page.goto('/candidates')
+  await page.getByLabel('发现渠道').selectOption('ZENODO')
+  await page.getByLabel('排序').selectOption('lastSeen-desc')
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(page).toHaveURL(/page=1/)
+  await page.reload()
+  await expect(page.getByText(/第 2 页/)).toBeVisible()
+  await page.goBack()
+  await expect(page.getByText(/第 1 页/)).toBeVisible()
+  await page.goForward()
+  await expect(page.getByText(/第 2 页/)).toBeVisible()
+  // 旧条件先抵达真实服务器，延迟交付；在新条件显示后才放行旧结果。
+  let unblock!: () => void
+  let oldDelivered!: () => void
+  const settled = new Promise<void>(r => {oldDelivered = r})
+  const gate = new Promise<void>(r => { unblock = r })
+  await page.route('**/api/v1/candidates?**', async route => {
+    if (new URL(route.request().url()).searchParams.get('q') === '代码') {
+      const old = await route.fetch()
+      await gate
+      await route.fulfill({ response: old }).catch(() => { /* 浏览器已取消此请求。 */ })
+      oldDelivered()
+    } else await route.continue()
+  })
+  const pending = page.waitForRequest(r => new URL(r.url()).searchParams.get('q') === '代码')
+  await page.getByRole('searchbox').fill('代码')
+  await pending
+  await page.getByRole('searchbox').fill('修复')
+  await expect(page.getByText('1 个身份')).toBeVisible()
+  unblock()
+  await settled
+  await expect(page.getByText('1 个身份')).toBeVisible()
+  await expect(page.getByRole('searchbox')).toHaveValue('修复')
+  await expect(page).not.toHaveURL(/page=1/)
+  await page.getByRole('searchbox').fill('')
+  await expect(page.getByText('13 个身份')).toBeVisible()
+  await capture(page, 'candidates')
+  await page.goto('/runs')
+  await expect(page.getByText('Run ID　' + id)).toBeVisible()
+  await capture(page, 'runs')
+  await page.locator('.list-row h3 a').click()
+  const raw = await (await request.get('/api/v1/runs/' + id + '/report')).text()
+  expect(await page.locator('pre.brief').textContent()).toBe(raw)
+  await page.locator('#report').evaluate(el => el.scrollIntoView({ block: 'start' }))
+  await capture(page, 'brief')
+  expect(raw).toContain('&lt;script&gt;')
+  expect(await page.locator('pre.brief script').count()).toBe(0)
+  const download = page.waitForEvent('download')
+  await page.getByRole('button',{name:'下载 Markdown'}).click()
+  const artifact = await download
+  expect(artifact.suggestedFilename()).toBe(id+'.md')
+  const {readFile}=await import('node:fs/promises')
+  expect(await readFile(await artifact.path(),'utf8')).toBe(raw)
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: '恢复发布' }).click()
+  await expect(page.getByText('文件已核验，数据库已确认发布。')).toBeVisible()
+  await page.goto('/settings')
+  await expect(page.getByText('18 个 · BUILTIN')).toBeVisible()
+  await capture(page, 'settings')
+  await page.setViewportSize({ width: 390, height: 844 })
+  for (const path of ['/settings', '/', '/scans', '/runs', '/runs/' + id, '/candidates', '/candidates/0']) {
+    await page.goto(path)
+    await expect(page.locator('main h2').first()).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  }
+  await capture(page, 'narrow')
+  expect(errors).toEqual([])
+})
+
+// 扫描已提交而报告目录暂时不可写。只改本用例拥有的临时目录，核验恢复前后原文相同。
+test('工作台处理简报部分成功', async ({ page, request }) => {
+  const { rename, unlink } = await import('node:fs/promises')
+  const dir = resolve(process.env.RADAR_BROWSER_DIRECTORY!, 'data/reports')
+  await rename(dir, dir + '-saved')
+  await writeFile(dir, 'fixture')
+  await page.goto('/scans')
+  const accepted = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scans'))
+  await page.getByRole('button', { name: '发起扫描' }).click()
+  const id = (await (await accepted).json()).runId
+  await expect(page.getByRole('heading', { name: /PARTIAL/ })).toBeVisible({ timeout: 15000 })
+  await page.getByRole('link', { name: '查阅运行事件' }).click()
+  const original = await (await request.get('/api/v1/runs/' + id + '/report')).text()
+  await expect(page.locator('pre.brief')).toBeVisible()
+  expect(await page.locator('pre.brief').textContent()).toBe(original)
+  await expect(page.getByText('待确认发布', { exact: true })).toBeVisible()
+  await unlink(dir)
+  await rename(dir + '-saved', dir)
+  page.once('dialog', d => d.accept())
+  await page.getByRole('button', { name: '恢复发布' }).click()
+  await expect(page.getByText('已确认发布', { exact: true })).toBeVisible()
+  await page.goto('/candidates/1')
+  await expect(page.getByText('javascript:void(0)（不可打开）')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '<script>/* synthetic */</script>' })).toBeVisible()
+  expect(await page.locator('main script,main a[href^="javascript:"]').count()).toBe(0)
+})
+test('提交核对保留原 Run ID', async ({ page }) => {
+  // 库内存量简报可含原生标记。逐字读出并断言 DOM 内没有对应元素。
+  await page.goto('/runs/fixture-raw')
+  await expect(page.locator('pre.brief')).toHaveText('<script>/* synthetic */</script>')
+  expect(await page.locator('pre.brief script').count()).toBe(0)
+  await page.goto('/scans')
+  const admission = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scans'))
+  await page.getByRole('button', { name: '发起扫描' }).click()
+  const id = (await (await admission).json()).runId
+  await expect(page.getByRole('heading', { name: /COMMIT_UNKNOWN/ })).toBeVisible({ timeout: 15000 })
+  await expect(page.getByText(/提交结果待确认，请用原 Run ID/)).toBeVisible()
+  await expect(page.getByRole('link', { name: '查阅运行事件' })).toHaveAttribute('href', '/runs/' + id)
+})
+// 独立进程的 JDBC 目标未监听；任务会在连接采集端点之前结束。
+test('数据库断开时的诊断和失败任务', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByText(/DATABASE_UNAVAILABLE/).first()).toBeVisible()
+  await expect(page.locator('.total strong')).toHaveCount(0)
+  await page.getByRole('link', { name: '扫描任务', exact: true }).click()
+  await page.getByRole('button', { name: '发起扫描' }).click()
+  await expect(page.getByRole('heading', { name: /FAILED/ })).toBeVisible({timeout:15000})
+  await expect(page.getByText('数据库前置检查', { exact: true })).toBeVisible()
+})

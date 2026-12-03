@@ -59,9 +59,14 @@ final class WebService {
         return HistoryDatabase.JSON.convertValue(value, WebRepository.OBJECT);
     }
 
-    /** @param page 页号 @param size 容量 @return 运行摘要 */
-    WebDto.Page<WebDto.Run> runs(String page, String size) throws SQLException, IOException {
-        return repository.runs(number(page), pageSize(size));
+    /** @param page 页号 @param size 容量 @param sort 固定排序名 @return 运行摘要 */
+    WebDto.Page<WebDto.Run> runs(String page, String size, String sort) throws SQLException, IOException {
+        boolean recent = switch (sort) {
+            case "id-asc" -> false;
+            case "startedAt-desc" -> true;
+            default -> throw new WebCandidateQuery.InvalidParameter("不支持的运行排序");
+        };
+        return repository.runs(number(page), pageSize(size), recent);
     }
 
     /** @param id 原始 Run ID @return 指定事件 @throws NoSuchElementException 对应事件不存在 */

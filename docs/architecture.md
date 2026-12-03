@@ -1,5 +1,28 @@
 # Research Radar 架构
 
+## V0.4.0 · 从地址栏到历史证据
+
+```mermaid
+flowchart LR
+  Browser[浏览器地址和受控输入] --> Router[React Router]
+  Router --> Page[页面组件]
+  Page --> Query[TanStack Query]
+  Query --> Fetch[Fetch 与响应校验]
+  Fetch --> Filter[本机请求过滤器]
+  Filter --> MVC[Spring MVC]
+  Filter --> Assets[Web JAR 内的静态资源]
+  MVC --> DB[(PostgreSQL 模型 2)]
+  MVC --> Task[内存任务登记簿]
+  Task --> Scan[双源采集与提交]
+  Scan --> DB
+```
+
+页面组件通过组合复用导航、分页、证据视图和错误提示。React 根据 Props 和查询结果生成界面，Java 对象继续负责分页预算、身份判断、事务与发布。浏览器的每个查询键包含资源和参数，查询函数把取消信号传给 Fetch。提交动作独立使用 Mutation。导航外壳发现新终态后使候选、运行和就绪查询失效，仍在屏幕上的订阅重新读取数据库。
+
+候选详情沿 source → period → snapshot 引用展示证据。最近新增列表取事件 changes 中 added 成员；提交时各新组按遍历顺序追加，首个新组序号等于 total 减 added。只有计数与完整新增清单相符时，界面才据此生成详情链接。简报展示与恢复都使用同一个 Run ID。所有排序、匹配、判重、历史比较和文件核验均由 Java 和数据库执行。
+
+Maven 在 generate-resources 执行 npm ci、严格类型检查和 Vite build。复制到类路径后，Spring Boot 打包 Web 制品；Shade 排除 workbench 目录和 Web 类。WebWorkbench 显式登记 SPA 路径，只映射类路径 assets 子目录。未知 API 保留原错误行为。[页面与端点对照](reports/V0.4.0.md)
+
 ## V0.3.3 · 前端查询与简报恢复
 
 Tomcat 收到请求后，Spring Boot 注册的 WebLocalRequestFilter 先检查实际连接、Host 和可选 Origin。POST 在同一处额外校验写开关、控制头和空请求。过滤器通过后 DispatcherServlet 才选择控制器，未通过直接返回固定 JSON。启动时检查监听地址和代理头策略，读写使用相同信任边界。

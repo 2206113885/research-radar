@@ -1,0 +1,93 @@
+/* 前后端联合验收：JUnit 管理数据库、服务、测试目录，Playwright 从浏览器操作最终制品。 */
+package researchradar;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** 通过 -Dradar.browser=true 显式选择需要本机浏览器的验收；复用既有测试隔离规则。 */
+@EnabledIfSystemProperty(named = "radar.browser", matches = "true")
+class WorkbenchBrowserIT extends WebJarTestServer {
+    /** @param scenario 按标题选取场景。只将 URL 和本例目录交给浏览器，不把凭据传给 Node。 */
+    private void browser(String scenario) throws Exception {
+        var builder = new ProcessBuilder("npm", "run", "e2e", "--", "--grep", scenario);
+        var log = directory.resolve("browser-" + scenario + ".log");
+        builder.directory(Path.of("frontend").toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
+        var environment = builder.environment();
+        environment.keySet().removeIf(key -> key.startsWith("RADAR_DB_") || key.startsWith("RADAR_TEST_DB_"));
+        environment.put("RADAR_BROWSER_URL", base.replace("/api/v1/", ""));
+        environment.put("RADAR_BROWSER_DIRECTORY", directory.toString());
+        var process = builder.start();
+        try {
+            assertTrue(process.waitFor(120, TimeUnit.SECONDS), "浏览器场景超时");
+            String output = Files.readString(log);
+            System.out.println(output);
+            assertEquals(0, process.exitValue(), output);
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    /** 未导入的独立 schema 触发真实 503，并同时验证默认关闭的写开关。 */
+    @Test void unavailableReadOnly() throws Exception {
+        start();
+        browser("只读");
+    }
+
+    /** 指向未监听的回环端口，检查连接失败及接纳后的真实前置检查终态。 */
+    @Test void unavailableDatabase() throws Exception {
+        try (var port = new java.net.ServerSocket(0, 1, java.net.InetAddress.getLoopbackAddress())) {
+            env.put("RADAR_DB_PORT", Integer.toString(port.getLocalPort()));
+        }
+        start(0, true);
+        browser("数据库断开");
+    }
+
+    /** 数据库先导入含时期回退的合成历史，再由真实异步扫描追加新身份。 */
+    @Test void interactiveWorkbench() throws Exception {
+        var seed = (ObjectNode) HistoryDatabase.JSON.readTree(file.toFile());
+        var metadata = (ObjectNode) seed.at("/candidates/1/sources/0/snapshots/0");
+        metadata.put("landingPage", "javascript:void(0)");
+        metadata.putArray("titles").add("<script>/* synthetic */</script>");
+        database.importHistory(CandidateHistoryStore.decode(seed));
+        var titles = List.of("持续集成中的构建失败与修复", "代码审查意见与修改轨迹", "开源仓库测试覆盖观测",
+                "缺陷报告的复现记录", "依赖更新与构建稳定性", "测试生成工具比较", "需求变更追踪记录",
+                "开发者协作与合并请求", "编译器诊断样本", "软件演化中的接口迁移", "回归测试选择", "代码生成评测样本 <script>/* synthetic */</script>");
+        var records = ZenodoFixtures.numberedPage(100, titles.size(), titles.size(), null);
+        for (int index = 0; index < titles.size(); index++) {
+            var recordMetadata = (ObjectNode) records.at("/hits/hits/" + index + "/metadata");
+            recordMetadata.put("title", titles.get(index));
+            recordMetadata.put("description", "公开合成样本 · software engineering · <strong>观察原文</strong>");
+        }
+        // 第二个来源等待浏览器确认“采集中”，文件信号仅在本例临时目录内可见。
+        var server = DataCiteFixtures.serve(exchange -> {
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(24);
+            while (!Files.exists(directory.resolve("release-source")) && System.nanoTime() < end) {
+                try { Thread.sleep(30); } catch (InterruptedException stop) { Thread.currentThread().interrupt(); return; }
+            }
+            ZenodoClientTest.reply(exchange, 200, DataCiteFixtures.single(DataCiteFixtures.first()));
+        });
+        server.createContext("/records", exchange -> ZenodoClientTest.reply(exchange, 200, records.toString()));
+        try {
+            start(server.getAddress().getPort());
+            browser("工作台");
+            try (var ddl = connection.createStatement()) {
+                ddl.execute("INSERT INTO scan_run(run_id,event,markdown) VALUES "
+                        + "('fixture-raw','{}','<script>/* synthetic */</script>')");
+                // 约束延迟到 COMMIT，复用 JDBC 对完成状态未知的既有处理。
+                ddl.execute("CREATE FUNCTION unknown_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN "
+                        + "RAISE EXCEPTION USING ERRCODE='40003', MESSAGE='fixture'; END $$");
+                ddl.execute("CREATE CONSTRAINT TRIGGER unknown_commit AFTER INSERT ON scan_run "
+                        + "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION unknown_commit()");
+                browser("提交核对");
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+}

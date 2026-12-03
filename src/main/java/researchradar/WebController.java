@@ -43,7 +43,8 @@ final class WebController {
     @GetMapping("/runs")
     WebDto.Page<WebDto.Run> runs(@RequestParam MultiValueMap<String, String> parameters)
             throws SQLException, IOException {
-        return service.runs(parameter(parameters, "page", "0"), parameter(parameters, "size", "20"));
+        return service.runs(parameter(parameters, "page", "0"), parameter(parameters, "size", "20"),
+                parameter(parameters, "sort", "id-asc"));
     }
 
     /** @param id 数据库中原样保存的 Run ID @return 已提交的原始事件和发布确认 */

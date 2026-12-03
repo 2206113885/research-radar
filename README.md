@@ -1,18 +1,26 @@
 # Research Radar 科研雷达
 
-Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。正式扫描可以继续写入 JSON，也可以显式选择已导入历史的本机 PostgreSQL。两条命令共用采集与比较规则，运行记录和中文简报保存在启动目录。V0.3.3 可在本机查看扫描配置、任务和运行摘要，直接读取已提交简报，并按 Run ID 恢复本地副本。候选仍可按最近观察到的元数据搜索、按来源筛选和按观察时间翻页。[本轮开发与验收报告](docs/reports/V0.3.3.md)
+Research Radar 在最近 168 小时的 UTC 窗口查询 Zenodo 与 DataCite。V0.4.0 提供中文本机科研工作台，可以查找候选、核对历史证据、发起扫描并阅读科研简报。浏览器与 CLI 共用采集和历史业务。数据库工作台从 PostgreSQL 读取已提交数据，每日脚本继续写入独立的 JSON 历史。[开发报告与浏览器截图](docs/reports/V0.4.0.md)
 
 ## 第一次运行
 
-准备 JDK 21，在项目根目录执行以下命令。首次构建需要访问 Maven Central，Wrapper 会下载指定的 Maven、依赖和插件。Windows 使用 `mvnw.cmd` 代替 `./mvnw`。
+准备 JDK 21、Node.js 26 LTS 和 npm 11，在项目根目录构建并启动工作台。Maven Wrapper 下载指定的 Maven、依赖和插件，npm 从 registry 按锁文件安装。Windows 使用 `mvnw.cmd` 代替 `./mvnw`。
 
 ~~~sh
 java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.3.3-all.jar --scan-sources
-java -jar target/research-radar-0.3.3-all.jar --list-candidates
+java -jar target/research-radar-0.4.0-web.jar
+~~~
+
+打开 [本机科研工作台](http://127.0.0.1:8080/)。配置页可直接查看；科研统计和历史需要已初始化并导入数据的项目库。首次准备时可使用仓库内的公开合成历史，步骤见下文“在本机迁移一份历史”。
+
+如要使用既有 JSON 扫描，在单独的终端执行以下命令。这会访问真实科研平台。
+
+~~~sh
+java -jar target/research-radar-0.4.0-all.jar --scan-sources
+java -jar target/research-radar-0.4.0-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -22,10 +30,10 @@ java -jar target/research-radar-0.3.3-all.jar --list-candidates
 先完成构建，在已设置项目数据库环境变量的终端启动服务。连接参数为 `RADAR_DB_NAME`、`RADAR_DB_USER`、可选的 `RADAR_DB_PASSWORD`、`RADAR_DB_PORT`（默认 5432）及 `RADAR_DB_SCHEMA`（默认 research_radar）。就绪条件为已显式初始化、已导入的关系模型 2，有效空历史也可就绪。初次准备见下节。密码只通过本机进程环境提供。
 
 ~~~sh
-java -jar target/research-radar-0.3.3-web.jar
+java -jar target/research-radar-0.4.0-web.jar
 ~~~
 
-默认监听 `127.0.0.1:8080`。保持终端打开，从另一个终端查询，完成后按 Ctrl-C 结束服务。端口占用时可在命令末尾加 `--server.port=8081`。服务供本机使用，无用户认证。
+保持 Java 进程运行，在浏览器打开 [本机科研工作台](http://127.0.0.1:8080/)。Web JAR 自带生产页面。也可以从另一个终端查询，完成后按 Ctrl-C 结束服务。端口占用时可在命令末尾加 `--server.port=8081`。服务供本机使用，无用户认证。
 
 ~~~sh
 curl -i http://127.0.0.1:8080/api/v1/health
@@ -42,7 +50,7 @@ curl -s http://127.0.0.1:8080/api/v1/runs
 | `/config` | 当前有效词表与来源、时间窗口、两端请求预算、写开关和数据库模型要求 |
 | `/scans` | `active`（空闲时为 null）和 `finished`（最近完成在前，至多 100 项），均来自本进程 |
 | `/scans/{runId}` | 单个在册任务的完整状态 |
-| `/runs` | 同一分页结构。按 Run ID 原文升序，每项有 `runId,published,startedAt,observedAt,windowStart,windowEnd,counts` |
+| `/runs` | 同一分页结构。默认按 Run ID 原文升序，`sort=startedAt-desc` 按实际启动时间倒序（空值最后，同刻按 Run ID 升序），每项有 `runId,published,startedAt,observedAt,windowStart,windowEnd,counts` |
 | `/runs/{runId}` | `runId,published,event`，含提交时保存的窗口、词表、来源证据、计数与变化成员 |
 | `/runs/{runId}/report` | 数据库中的 UTF-8 简报原文，媒体类型为 `text/plain`，可读取尚未发布的简报 |
 
@@ -94,7 +102,7 @@ curl -sG 'http://127.0.0.1:8080/api/v1/candidates' \
 先按下节准备好已导入历史的模型 2 数据库。在准备保存日志和简报的工作目录中启动 Web JAR。下面的示例从项目根目录运行。默认启动只开放查询，显式追加启动参数才能提交任务。
 
 ~~~sh
-java -jar target/research-radar-0.3.3-web.jar --radar.web.scan-enabled=true
+java -jar target/research-radar-0.4.0-web.jar --radar.web.scan-enabled=true
 ~~~
 
 在另一个终端执行一次 POST。这会使用本机词表、原有 168 小时窗口及双源请求预算进行正式扫描，成功时写入 PostgreSQL。请求须使用空正文、无查询串和固定控制头。
@@ -157,7 +165,7 @@ export RADAR_TEST_DB_NAME=radar_v020_it
 
 ~~~sh
 ./mvnw clean package
-jar="$PWD/target/research-radar-0.3.3-all.jar"
+jar="$PWD/target/research-radar-0.4.0-all.jar"
 export RADAR_DB_SCHEMA=research_radar_example
 rr_copy=$(mktemp -d)
 mkdir "$rr_copy/data"
@@ -242,7 +250,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.3.3-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.4.0-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -334,7 +342,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.3.3-all.jar"
+jar_path="$PWD/target/research-radar-0.4.0-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -355,9 +363,28 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.3.3.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.3.3-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.4.0.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.4.0-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
-JDK 21 默认构建通过 321 项回归（含原 318 项），PostgreSQL profile 另通过 54 项真实数据库集成测试（含原 50 项）。依赖已缓存时可用 `./mvnw -o test` 复跑默认回归。[V0.3.3 验收结果](docs/reports/V0.3.3.md)
+开发工作台时，`frontend/src/pages` 对应导航里的页面，`frontend/src/api` 对应 HTTP 数据契约。修改 TSX 后重新打包并重启 Web JAR，即可使用真实同源 API 联调。需要快速调整样式时，在前端目录执行 `npm run dev`。Vite 端口只提供开发资源，业务请求需要打包后的同源服务。
+
+~~~sh
+cd frontend
+npm ci
+npm run check
+npm run lint
+npm test
+npm run build
+cd ..
+./mvnw clean package
+~~~
+
+浏览器验收还需要已安装的桌面 Chrome、可用的独立 PostgreSQL 测试库和上文的数据库环境变量。下面的命令由 JUnit 启动最终制品、分配临时 schema 和回环来源，并调用 Playwright。可用 `RADAR_BROWSER_HEADFUL=1` 查看窗口，另加 `RADAR_CAPTURE=1` 更新报告截图。日常重跑默认不改截图。
+
+~~~sh
+./mvnw -Ppostgres -Dradar.browser=true verify
+~~~
+
+[测试结果与已知限制](docs/reports/V0.4.0.md) · [从一次检索学习前端工程](docs/learning-notes.md)
 
 ## 代码与教学材料
 

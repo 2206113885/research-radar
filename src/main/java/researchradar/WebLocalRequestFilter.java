@@ -36,6 +36,10 @@ final class WebLocalRequestFilter extends OncePerRequestFilter {
     /** 先验证 TCP 两端和唯一 Host，再按同源规则检查可选 Origin。只有 POST 可触发业务写入。 */
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                              FilterChain chain) throws ServletException, IOException {
+        // 同源策略覆盖页面与错误响应；拒绝框架嵌入、插件和内联脚本。
+        response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; "
+                + "connect-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+        response.setHeader("X-Content-Type-Options", "nosniff");
         String ip = "127.0.0.1";
         int port = request.getLocalPort();
         var hosts = Collections.list(request.getHeaders("Host"));

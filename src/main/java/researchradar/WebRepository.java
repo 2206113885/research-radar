@@ -146,14 +146,17 @@ final class WebRepository {
                 });
     }
 
-    /** @param page 零基页号 @param size 容量 @return 按原始 Run ID 排序的发布状态 */
-    WebDto.Page<WebDto.Run> runs(int page, int size) throws SQLException, IOException {
+    /** @param page 零基页号 @param size 容量 @param recent 是否按实际启动时间倒序
+     * @return 当前页的发布状态，默认按原始 Run ID 升序 */
+    WebDto.Page<WebDto.Run> runs(int page, int size, boolean recent) throws SQLException, IOException {
+        // Instant 写成 UTC；移除 Z 后同年段按秒和小数位比较，保留纳秒。旧事件缺值放在末尾。
+        String order = recent ? "rtrim(event->>'startedAt','Z') COLLATE \"C\" DESC NULLS LAST, run_id" : "run_id";
         return page("SELECT count(*) FROM scan_run",
                 """
                 SELECT run_id,published,event->>'startedAt',event->>'observedAt',
                        event->>'windowStart',event->>'windowEnd',event->'counts'
-                FROM scan_run ORDER BY run_id LIMIT ? OFFSET ?
-                """, List.of(), page, size,
+                FROM scan_run ORDER BY %s LIMIT ? OFFSET ?
+                """.formatted(order), List.of(), page, size,
                 rows -> {
                     // 存量事件若缺少某字段则保留未知，不以零或当前历史补齐。
                     String counts = rows.getString(7);

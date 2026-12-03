@@ -16,3 +16,9 @@
 # 默认历史、相邻的锁文件和写入中的临时文件
 /data/
 /logs/
+
+# npm 依赖、工作台构建及浏览器测试的临时文件
+/frontend/node_modules/
+/frontend/dist/
+/frontend/test-results/
+/frontend/playwright-report/

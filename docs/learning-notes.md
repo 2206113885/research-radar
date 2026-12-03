@@ -1,5 +1,23 @@
 # Research Radar 学习笔记
 
+## V0.4.0 · 从一次检索学习现代前端
+
+**先运行。** 按 README 构建并启动 Web JAR，在“资源检索”输入一个关键词，选择渠道并点击下一页。观察地址栏，再按浏览器后退。在开发者工具的 Network 面板查看候选 GET 的查询参数和响应。地址、请求、列表三个位置能逐项核对页号和条件。
+
+**浏览器如何画出页面。** HTML 提供根元素和本地入口脚本，CSS 决定列宽、间距和窄屏导航，JavaScript 给输入框和按钮接上行为。浏览器把元素组织成 DOM 树。React 通过 createRoot 接管根元素，按组件的返回值更新 DOM。本项目的 TSX 同时容纳 TypeScript、JSX 元素和花括号内的表达式。比如 `<Badge>{p.total} 个身份</Badge>` 中的 p 来自一次成功的分页响应，统计数变化时 React 会更新文本。[入口](../frontend/src/main.tsx) · [布局与本地样式](../frontend/src/styles.css)
+
+**组件和状态。** Pager 通过 Props 接收服务端返回的 page、size、total 和父组件提供的 onPage。它根据总数决定“下一页”能否点击。输入框的 value 绑定 useState 中的草稿，onChange 写入新值，这种方式称为受控输入。用户停止键入 300 毫秒后，React Router 将词写入 URLSearchParams，同时清除旧页号。useEffect 在地址变化时同步草稿，解绑或切换页面时清理计时器。函数组件每次渲染都会重新执行，useRef 保存跨渲染的计时器引用。[检索页](../frontend/src/pages/Candidates.tsx) · [通用组件](../frontend/src/components/Common.tsx)
+
+**类型和真实 JSON。** TypeScript 的接口和对象类型描述字段形状，泛型让同一份分页逻辑服务于不同元素类型。Reader<T> 表示从 unknown 得到 T 的函数，typeof、Array.isArray 和空值判断逐步收窄类型。比如 counts 为 null 时，组件显示“未提供”；只有读取到了数值 0 才会显示 0。输入响应需先通过运行时读取器，TypeScript 编译时无法看到未来的 HTTP 响应。[读取器](../frontend/src/api/decode.ts) · [DTO 契约](../frontend/src/api/contract.ts)
+
+**服务端状态与并发。** 数据库保存候选和运行事件，浏览器缓存某个查询最近读到的值。缓存键区分搜索条件、页号和资源 ID。切换页面会解除订阅，Query 把 AbortSignal 传给 fetch；即便旧结果较迟抵达，也只属于旧键。任务列表定期重新订阅服务快照，活跃时加快读取。POST 是一次显式 Mutation，接纳后查询任务，终态后令候选和运行缓存失效。观察时期选择、复制反馈等交互状态则属于当前组件。[查询与轮询](../frontend/src/api/queries.ts) · [任务视图](../frontend/src/components/Monitoring.tsx)
+
+**两套构建工具。** Node.js 在开发机执行前端工具。package.json 声明脚本与直接依赖，package-lock.json 固定传递依赖和完整性摘要。npm ci 按锁文件重新安装。Maven 使用 pom.xml 描述 Java 坐标与生命周期，本轮增加的 generate-resources 步骤把两套构建接起来。Vite 开发服务器支持热更新，生产构建输出带内容哈希的 JS 和 CSS。Tailwind 的 Vite 插件处理样式入口和工具类。Java 进程在部署时直接发送这些静态文件。[npm 脚本](../frontend/package.json) · [联合构建](../pom.xml)
+
+**从路由读到证据。** 点击链接时 React Router 可以改变地址并渲染新页面。直接打开或刷新一个详情地址时，浏览器先向服务器索取 HTML，随后运行相同的前端路由。Spring MVC 只给已知页面送入口 HTML。API 调用使用相同协议、主机和端口，所以仍可验证 Origin、Host 和真实连接。Java 输出 DTO，前端把不可信元数据作为文本节点；Markdown 使用 pre 保留换行。允许打开的来源链接还要通过协议检查。CSP 进一步限制脚本来源与 iframe 嵌入。[Web 装配](../src/main/java/researchradar/WebWorkbench.java) · [请求层](../frontend/src/api/client.ts)
+
+**如何修改并验证。** 调整一个列表字段时，先看 Java DTO，再修改 contract.ts 的读取器和页面；新增业务字段的依据应来自 API。修改布局可以从 styles.css 入手。tsc 检查类型，ESLint 检查源代码规则，Vitest 运行快速测试，React Testing Library 按标签和可访问名称操作页面。Playwright 操作真正的 Chrome，能发现 CSS 布局、同源头、时间顺序及最终 JAR 装配的问题。运行报告中的命令，再复核相应截图。[测试与验收记录](reports/V0.4.0.md)
+
 ## V0.3.3 · 让前端知道一次操作会读写什么
 
 **从浏览器到控制器。** 浏览器地址栏打开 `http://127.0.0.1:8080` 时，协议、主机和端口共同构成源。Host 说明请求要访问哪台服务，Origin 在浏览器提供时说明请求由哪个源发起。无 Origin 的 curl 仍须通过连接和 Host 校验。运行两个服务，即使都在本机，只要端口不同，浏览器也视为跨源。所有路径先经过同一个 Servlet 过滤器，再由 Spring MVC 将路径映射到具体 Java 方法；新增查询方法也获得相同的入口保护。
