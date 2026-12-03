@@ -279,13 +279,22 @@ test('会员模型与科研分析', async ({page})=>{
   await page.getByLabel('模型',{exact:true}).selectOption('0')
   const probe=page.getByRole('button',{name:'测试连接'})
   await expect(probe).toBeEnabled()
-  page.once('dialog',d=>d.accept())
+  const account=(await (await page.request.get('/api/v1/ai')).json()).session.account
+  // 确认窗口须绑定正在展示的账户、模型、范围和用量来源；只在内容核对后接受。
+  page.once('dialog',async d=>{
+    expect(d.message()).toContain(account)
+    expect(d.message()).toContain('fixture-model')
+    expect(d.message()).toContain('OK')
+    expect(d.message()).toContain('ChatGPT 套餐用量')
+    await d.accept()
+  })
   await probe.click()
   await expect(page.getByText('连接测试成功',{exact:true})).toBeVisible()
   if(process.env.RADAR_CAPTURE_AI==='1') {
     await mkdir(screenshots,{recursive:true})
     await page.screenshot({path:resolve(screenshots,'model-settings.png')})
   }
+  await expect(page.getByText(/推理请求 1 次.*response.completed/)).toBeVisible()
   await page.goto('/papers/2612.01234/1')
   page.once('dialog',d=>d.dismiss())
   await page.getByRole('button',{name:'分析摘要'}).click()
@@ -306,6 +315,7 @@ test('会员模型与科研分析', async ({page})=>{
   }
   await page.getByRole('button',{name:'查看第 2 页原文'}).first().click()
   await expect(page.locator('#page-evidence pre')).toHaveText('Evidence on second page')
+  await expect(page.getByText(/结构校验通过 · 作者事实 16 项，其中原文片段匹配 16 项/)).toBeVisible()
   const exported=page.waitForEvent('download')
   await page.getByRole('button',{name:'导出 Markdown'}).click()
   const download=await exported
@@ -313,7 +323,9 @@ test('会员模型与科研分析', async ({page})=>{
   const stream=await download.createReadStream()
   const chunks:Buffer[]=[]
   for await(const chunk of stream!) chunks.push(chunk)
-  expect(Buffer.concat(chunks).toString()).toContain('Evidence on second page')
+  const markdown=Buffer.concat(chunks).toString()
+  expect(markdown).toContain('Evidence on second page')
+  expect(markdown).toContain('作者事实 16 项，其中原文片段匹配 16 项')
   await page.reload()
   await expect(page.getByRole('button',{name:/正文 · 分析成功/})).toBeVisible()
 })

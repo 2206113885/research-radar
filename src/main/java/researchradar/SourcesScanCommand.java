@@ -72,7 +72,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             err.println("多源扫描配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.4.4 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        out.println("Research Radar V0.4.4.1 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();

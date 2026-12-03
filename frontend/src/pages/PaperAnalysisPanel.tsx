@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { request } from '../api/client'
-import { aiTask, coverage, entry, markdown, report, useAi } from '../api/analysis'
+import { aiTask, coverage, entry, evidenceSummary, markdown, report, useAi } from '../api/analysis'
 import { list } from '../api/decode'
 import { useRead } from '../api/queries'
 import { Problem, Result, time } from '../components/Common'
@@ -15,6 +15,7 @@ function SavedReport({id,onPage}:{id:string,onPage:(n:number)=>void}) {
     <p>{r.provider} / {r.entry.model} · {time(r.entry.started)} · {r.entry.state}</p>
     <p>响应报告的模型 · {r.entry.actualModel ?? '未知'}</p>
     <p>模板 {r.template} · Token 用量 {Object.keys(r.usage).length?JSON.stringify(r.usage):'未知'}</p>
+    <p>{evidenceSummary(r)}</p>
     <p>原文片段匹配只表示文字出现。双栏、公式、图表、图片与脚注请对照 PDF。</p>
     <details><summary>核对输入快照与指纹</summary><p>输入 SHA-256 {r.hash}</p><p>PDF {r.pdf} · {r.parser}</p><pre className="page-text">{r.input}</pre></details>
     <button onClick={()=>{
@@ -39,7 +40,7 @@ export function PaperAnalysisPanel({path,base,version,pages,onPage}:{path:string
   const blocked=!ai.data?.enabled || !ai.data.session.permitted || !ai.data.session.selection || !!task?.active || start.isPending || !history.isSuccess
   function confirmAnalysis(mode:string) {
     const range=mode==='abstract'?'摘要与版本元数据':partial?'部分正文第 '+first+'–'+last+' 页及元数据':'全部 '+pages+' 页正文及元数据'
-    if(confirm('将 '+base+'v'+version+' 的'+range+'发送给 OpenAI，使用 '+ai.data?.session.selection+' 的 ChatGPT 套餐用量，开始分析？')) start.mutate(mode)
+    if(confirm('账户 '+ai.data?.session.account+'。将 '+base+'v'+version+' 的'+range+'发送给 OpenAI，使用 '+ai.data?.session.selection+' 的 ChatGPT 套餐用量，开始分析？')) start.mutate(mode)
   }
   return <section className="panel padded ai-panel"><h2>科研分析</h2><p><Link to="/ai">AI 模型</Link> · {ai.data?.session.selection || '请先连接账户并选择模型'}</p>
     {pages>0 && <label><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>选择部分正文</label>}

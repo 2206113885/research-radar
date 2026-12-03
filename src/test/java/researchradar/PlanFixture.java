@@ -20,6 +20,8 @@ final class PlanFixture {
     volatile String scope=PlanSession.DIRECT;
     volatile int expires=3600,code=200;
     volatile boolean corrupt;
+    /** 仅覆盖合成推理响应，用来向相同端点注入不同的 HTTP 与 SSE 故障。 */
+    volatile String responseBody,mediaType;
     PlanFixture(HttpServer server) throws Exception {
         issuer=URI.create("http://127.0.0.1:"+server.getAddress().getPort());
         var gen=KeyPairGenerator.getInstance("RSA");gen.initialize(2048);pair=gen.generateKeyPair();
@@ -85,6 +87,11 @@ final class PlanFixture {
         if(!"Bearer fixture-access".equals(x.getRequestHeaders().getFirst("Authorization")) || body.size()!=5
                 || body.path("store").asBoolean(true) || !body.path("stream").asBoolean() || !body.path("input").isArray()
                 || !"fixture-model".equals(body.path("model").asText())) {text(x,400,"wrong request");return;}
+        if(responseBody!=null) {
+            if(mediaType!=null) x.getResponseHeaders().set("Content-Type",mediaType);
+            x.getResponseHeaders().set("x-request-id","req_fixture123");
+            text(x,code,responseBody);return;
+        }
         if(code!=200) {text(x,code,"secret error");return;}
         String input=body.at("/input/0/content").textValue();
         String output="OK";

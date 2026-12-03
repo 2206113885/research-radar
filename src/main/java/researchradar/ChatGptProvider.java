@@ -44,7 +44,11 @@ final class ChatGptProvider implements LlmProvider {
         if(body.length>INPUT_BYTES) throw new PlanHttp.Failure("输入超过预算，请选择更小页码范围");
         var call=request("responses",choice.registration()).header("Content-Type","application/json")
                 .header("Accept","text/event-stream").POST(HttpRequest.BodyPublishers.ofByteArray(body));
-        return http.read(call,120,2_000_000,ChatGptProvider::stream);
+        try { return http.read(call,120,2_000_000,ChatGptProvider::stream); }
+        catch(PlanHttp.Failure failure) {
+            failure.inferenceAttempted=true;
+            throw failure;
+        }
     }
     /** 保留供应商返回的非负整数计数，包括 cached_tokens 等分项；缺失的计数保持未知。 */
     private static void collectUsage(com.fasterxml.jackson.databind.JsonNode node,String prefix,Map<String,Long> counts,int depth) {
@@ -57,6 +61,22 @@ final class ChatGptProvider implements LlmProvider {
             else if(value.isObject()) collectUsage(value,key+".",counts,depth+1);
         }
     }
+    /** 完成或失败都只记录服务端实报的模型和计数；失败时舍弃部分输出文本。 */
+    private static Output observation(com.fasterxml.jackson.databind.JsonNode response,String text) {
+        var usage=new LinkedHashMap<String,Long>();
+        collectUsage(response.path("usage"),"",usage,0);
+        String model=response.path("model").textValue();
+        return new Output(model==null || model.isBlank()?null:model,text,Map.copyOf(usage));
+    }
+
+    /** 将终止事件附在受控异常上，使业务失败仍可与缺少终止事件的断流区分。 */
+    private static PlanHttp.Failure terminalFailure(String reason,String type,Output output) {
+        var failure=new PlanHttp.Failure(reason+"（"+type+"）");
+        failure.terminalEvent=type;
+        failure.observation=output;
+        return failure;
+    }
+
     /** SSE 的空行结束事件，多行 data 以换行连接；EOF、失败及不完整均不能代替 completed。 */
     static Output stream(InputStream input) throws IOException {
         var lines=new BufferedReader(new InputStreamReader(input,StandardCharsets.UTF_8));
@@ -79,20 +99,17 @@ final class ChatGptProvider implements LlmProvider {
                     }
                     case "response.completed" -> {
                         var response=row.path("response");
-                        if(!"completed".equals(response.path("status").asText()) || text.toString().isBlank())
-                            throw new PlanHttp.Failure("推理未完成");
-                        var usage=new LinkedHashMap<String,Long>();
-                        collectUsage(response.path("usage"),"",usage,0);
-                        return new Output(PlanHttp.field(response,"model"),text.toString(),Map.copyOf(usage));
+                        var observed=observation(response,text.toString());
+                        if(!"completed".equals(response.path("status").asText()) || observed.text().isBlank()
+                                || observed.model()==null)
+                            throw terminalFailure("推理未完成",type,observed);
+                        return observed;
                     }
                     case "error","response.failed","response.incomplete" -> {
-                        String code=row.path("code").asText(row.path("response").path("error").path("code").asText(""));
-                        throw new PlanHttp.Failure(switch(code) {
-                            case "insufficient_quota","usage_limit_reached","rate_limit_exceeded" -> "用量不足";
-                            case "invalid_api_key","invalid_token" -> "授权失败";
-                            case "model_not_found" -> "模型不可用";
-                            default -> "推理未完成";
-                        });
+                        var error=type.equals("response.failed") ? row.path("response").path("error")
+                                : row.has("error") ? row.path("error") : row;
+                        throw terminalFailure(PlanResponseError.reason(error,"推理未完成"),type,
+                                observation(row.path("response"),""));
                     }
                     default -> { /* 生命周期、推理摘要等事件不会进入交付文本。 */ }
                 }

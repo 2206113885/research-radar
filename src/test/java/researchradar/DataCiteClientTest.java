@@ -42,7 +42,7 @@ class DataCiteClientTest {
             var result = client.fetchFirstPage(List.of("代码 审查", "C++ & 100%", "say \"CI\" \\ OR"), WINDOW);
             assertEquals("一页 UTF-8 正文\n", result.body());
             assertEquals(List.of("GET", "application/vnd.api+json",
-                    "ResearchRadar/0.4.4 (+https://github.com/2206113885/research-radar)", "false"), headers.get());
+                    "ResearchRadar/0.4.4.1 (+https://github.com/2206113885/research-radar)", "false"), headers.get());
             assertEquals("/dois", seen.get().getPath());
             String raw = seen.get().getRawQuery();
             assertTrue(raw.contains("%E4%BB%A3%E7%A0%81%20") && raw.contains("C%2B%2B%20%26%20100%25"));

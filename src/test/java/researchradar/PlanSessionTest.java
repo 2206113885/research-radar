@@ -81,7 +81,7 @@ class PlanSessionTest {
         assertEquals(1,fixture.refreshes.get());assertThrows(IOException.class,()->provider.select(registration,"missing"));
         provider.select(registration,"fixture-model");var choice=provider.selected();
         assertEquals("OK",provider.infer(choice,"Return OK","Connection test").text());
-        fixture.code=429;assertEquals("用量不足",assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage());
+        fixture.code=429;assertTrue(assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage().contains("请求受到限流"));
         assertEquals(2,fixture.responses.get());assertThrows(IOException.class,()->provider.infer(choice,"OK","x".repeat(400000)));
         assertEquals(2,fixture.responses.get());
     }
@@ -92,6 +92,65 @@ class PlanSessionTest {
         var input=new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8));
         assertThrows(IOException.class,()->ChatGptProvider.stream(input));
     }
+    /** 同一账户的额度上限和暂时无法查询用量各经 HTTP、流内失败和显式错误验证一次。 */
+    @ParameterizedTest @ValueSource(strings={"subscription_sharing_usage_limit_exceeded","subscription_sharing_usage_unavailable"})
+    void classifiesPlanErrorsWithoutReplay(String code) throws Exception {
+        assertEquals(200,get(begin()).statusCode());
+        provider.select(session.revision(),"fixture-model");
+        var choice=provider.selected();
+        var error=Map.of("code",code,"message","sensitive fixture detail");
+        String hint=code.endsWith("exceeded")?"已达到本次会员用量限制":"暂时无法核对会员用量";
+        for(String format:List.of("http","response.failed","error")) {
+            boolean httpError=format.equals("http");
+            fixture.code=httpError?(code.endsWith("exceeded")?429:503):200;
+            fixture.mediaType=httpError?"application/json":"text/event-stream";
+            var payload=httpError?Map.of("error",error):format.equals("error")?Map.of("type","error","code",code)
+                    :Map.of("type",format,"response",Map.of("error",error,"model","reported","usage",Map.of("output_tokens",7)));
+            String json=PlanHttp.JSON.writeValueAsString(payload);
+            fixture.responseBody=httpError?json:"data: "+json+"\n\n";
+            int before=fixture.responses.get();
+            var failure=assertThrows(PlanHttp.Failure.class,()->provider.infer(choice,"OK","Connection test"));
+            assertTrue(failure.getMessage().contains(hint));
+            assertTrue(failure.getMessage().contains(code));
+            assertFalse(failure.getMessage().contains("sensitive"));
+            assertEquals(httpError?null:format,failure.terminalEvent);
+            if(format.equals("response.failed")) {
+                assertEquals("reported",failure.observation.model());
+                assertEquals(Map.of("output_tokens",7L),failure.observation.usage());
+            }
+            assertTrue(failure.inferenceAttempted);
+            assertEquals(before+1,fixture.responses.get());
+            assertEquals(choice,provider.selected());
+        }
+    }
+
+    /** HTTP 200 的代理 HTML 和直接准入的 detail 只报告外形，不展示潜在敏感正文。 */
+    @Test void redactsUnexpectedMediaAndAdmissionDetail() throws Exception {
+        assertEquals(200,get(begin()).statusCode()); provider.select(session.revision(),"fixture-model");
+        var choice=provider.selected();
+        fixture.mediaType="text/html; charset=utf-8"; fixture.responseBody="<html>sensitive fixture</html>";
+        var wrong=assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage();
+        assertTrue(wrong.contains("HTTP 200，媒体类型 text/html")); assertFalse(wrong.contains("sensitive"));
+        fixture.code=503; fixture.mediaType="application/json"; fixture.responseBody="{\"detail\":\"sensitive fixture\"}";
+        var rejected=assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage();
+        assertTrue(rejected.contains("会员服务暂不可用")); assertTrue(rejected.contains("detail，请求编号 req_fixture123"));
+        assertFalse(rejected.contains("sensitive"));assertEquals(2,fixture.responses.get());
+    }
+
+    /** 复现实际响应遗漏 Content-Type；相同的前缀只有在完整完成事件到达时才可成功。 */
+    @Test void acceptsHeaderlessStreamOnlyThroughSuccessfulTerminal() throws Exception {
+        assertEquals(200,get(begin()).statusCode()); provider.select(session.revision(),"fixture-model");
+        var choice=provider.selected();
+        String delta="event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}\n\n";
+        fixture.responseBody=delta;
+        assertEquals("响应流中断",assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage());
+        fixture.responseBody=delta+"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"returned\"}}\n\n";
+        assertEquals(new LlmProvider.Output("returned","OK",Map.of()),provider.infer(choice,"OK","Connection test"));
+        fixture.responseBody="{\"status\":\"completed\"}";
+        assertTrue(assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage().contains("不是 SSE"));
+        assertEquals(3,fixture.responses.get());
+    }
+
     @Test void multipleDataLinesAndTextDeltas() throws Exception {
         String stream=": keepalive\r\n\r\nevent: response.output_text.delta\r\ndata: {\"type\":\"response.output_text.delta\",\r\ndata: \"delta\":\"O\"}\r\n\r\n"
                 +"data: {\"type\":\"response.output_text.delta\",\"delta\":\"K\"}\n\n"

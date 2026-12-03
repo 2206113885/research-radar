@@ -30,8 +30,10 @@ export function AiSettings() {
         onChange={e=>action.mutate('select/'+catalog+'/'+e.target.value)}><option value="-1" disabled>选择模型</option>
         {models.map((m,i)=><option key={m.slug} value={i}>{m.name} · {m.slug}</option>)}</select></label>}
       <button disabled={disabled || !s.permitted || !s.selection} onClick={()=>{
-        if(confirm('向 OpenAI 发送一次简短连接测试，使用所选模型的 ChatGPT 套餐用量？')) action.mutate('test')
-      }}>测试连接</button>{task?.baseId==='' && <p role="status">{task.state}</p>}</section>
+        if(confirm('账户 '+s.account+'，模型 '+s.selection+'。向 OpenAI 发送一次只要求回复 OK 的连接测试，使用此账户的 ChatGPT 套餐用量？')) action.mutate('test')
+      }}>测试连接</button>{task?.baseId==='' && <><p role="status">{task.state}</p>
+        {!task.active && <p>推理请求 {task.requests} 次 · 任务耗时 {(task.elapsedMillis/1000).toFixed(3)} 秒 · 终止事件 {task.terminalEvent ?? '未收到'}
+          <br/>响应模型 {task.actualModel ?? '未知'} · Token 用量 {Object.keys(task.usage).length?JSON.stringify(task.usage):'未知'}</p>}</>}</section>
       <section className="panel padded ai-panel"><h2>会员用量</h2><p>剩余套餐用量未知。API Key 使用 API 组织额度，包括符合资格并已领取的 Pro API credits。</p>
         <External url={usageUrl} label="管理 ChatGPT 用量"/></section>
       {s.permitted && !welcomed && <dialog open aria-label="会员授权已生效"><h2>正在使用你的 ChatGPT 套餐</h2>

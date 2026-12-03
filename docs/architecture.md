@@ -1,5 +1,11 @@
 # Research Radar 架构
 
+## V0.4.4.1 · 从传输证据追到业务终态
+
+Java 先在 `PlanHttp` 内开启覆盖响应正文的截止计时器。`PlanResponseError` 对 HTTP 拒绝最多读取 16 KiB，仅从结构化字段选择预定义恢复提示。`ChatGptProvider` 对流内错误使用同一套解释。真实连接返回过省略媒体类型的 HTTP 200。对此只在同一输入流中检查有限的 SSE 字段前缀，复位后交给原有事件解析器；成功仍要求实收文本增量和完整的 `response.completed`。
+
+`AnalysisJobs.Task` 在内存中发布本次任务的耗时、推理请求数、终止事件、实际模型和已报告用量。已完成推理即使后来输出校验失败，也可保留完成事件；数据库继续采用模型 5 的分析历史。页面与 Markdown 共用 `evidenceSummary`，从已存的逐条校验记录生成计数。[传输错误分类](../src/main/java/researchradar/PlanResponseError.java) · [任务终态](../src/main/java/researchradar/AnalysisJobs.java)
+
 ## V0.4.4 · 账户、推理与科研证据
 
 `PlanSession` 在 Java 后端创建单次回环监听器，启动系统浏览器，以签发的客户端 ID 换取凭据。`OidcIdentity` 校验 OpenAI JWKS 签名、账户声明和本轮 nonce。`PlanVault` 先取 JVM 许可和文件锁，再读取一份凭据、必要时刷新并做同目录原子替换。一次安装只连接一个注册，断开后可注册另一工作区。

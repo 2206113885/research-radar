@@ -23,6 +23,11 @@ final class PlanHttp implements AutoCloseable {
     /** 只把固定错误类别交给工作台，令牌响应或供应商错误正文从不进入诊断。 */
     static final class Failure extends IOException {
         private static final long serialVersionUID = 1L;
+        /** 推理 POST 已进入传输层时才计数，刷新与输入超限均不计入。 */
+        boolean inferenceAttempted;
+        /** 流内失败也可能有实际模型与计数，只有服务器提供的值才会随任务返回。 */
+        String terminalEvent;
+        transient LlmProvider.Output observation;
         Failure(String reason) { super(reason); }
     }
 
@@ -53,20 +58,26 @@ final class PlanHttp implements AutoCloseable {
         try {
             var call = request.timeout(Duration.ofSeconds(seconds)).build();
             var response = client.send(call,HttpResponse.BodyHandlers.ofInputStream());
-            try (var raw = response.body()) {
+            try (var raw = new BufferedInputStream(response.body())) {
                 int status = response.statusCode();
-                if (status != 200) throw new Failure(switch (status) {
-                    case 401,403 -> "授权失败"; case 429 -> "用量不足"; case 404 -> "模型或服务不可用";
-                    default -> "服务请求失败（HTTP " + status + "）";
-                });
-                if (call.headers().firstValue("Accept").orElse("").equals("text/event-stream")
-                        && !response.headers().firstValue("Content-Type").orElse("").split(";",2)[0].strip().equalsIgnoreCase("text/event-stream"))
-                    throw new Failure("推理响应不是 SSE 流");
                 long remaining = deadline-System.nanoTime();
                 if (remaining <= 0) throw new Failure("网络超时");
-                var stop = timer.schedule(() -> cancelRead(raw),
+                var stop = timer.schedule(() -> cancelRead(response.body()),
                         remaining,TimeUnit.NANOSECONDS);
                 try {
+                    String media=response.headers().firstValue("Content-Type").orElse("");
+                    boolean inference=call.headers().firstValue("Accept").orElse("").equals("text/event-stream");
+                    // 真实会员响应可能省略媒体类型。仅在 HTTP 200 且开头确有 SSE 字段时交给原解析器。
+                    // mark/reset 在同一响应中回看前缀；解析器仍须读到完整的成功事件。
+                    if (inference && (status!=200 || !(media.split(";",2)[0].strip().equalsIgnoreCase("text/event-stream")
+                            || media.isBlank() && hasEventPrefix(raw)))) {
+                        throw PlanResponseError.http(status,media,response.headers().firstValue("x-request-id").orElse(""),raw);
+                    }
+                    if (status!=200) throw new Failure(switch(status) {
+                        case 401,403 -> "授权失败";
+                        case 429 -> "请求受到限流，请稍后手动确认";
+                        default -> "服务请求失败（HTTP "+status+"）";
+                    });
                     var result = reader.read(new FilterInputStream(raw) {
                         private long used;
                         private int count(int size) throws IOException {
@@ -83,8 +94,23 @@ final class PlanHttp implements AutoCloseable {
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt(); throw new Failure("网络请求中断");
         } catch (Failure controlled) { throw controlled; }
-        catch (IOException error) { throw new Failure(System.nanoTime()>=deadline || error instanceof HttpTimeoutException ? "网络超时" : "网络或服务响应异常"); }
+        catch (com.fasterxml.jackson.core.JacksonException malformed) { throw new Failure("服务响应 JSON 格式错误"); }
+        catch (IOException error) { throw new Failure(System.nanoTime()>=deadline || error instanceof HttpTimeoutException ? "网络超时" : "网络连接中断或不可达"); }
     }
+    /** 最多探读 64 字节，跳过初始空行后检查标准字段，复位以免丢失首个事件。 */
+    private static boolean hasEventPrefix(BufferedInputStream raw) throws IOException {
+        raw.mark(64);
+        try {
+            int consumed=0,first;
+            do { first=raw.read(); consumed++; }
+            while((first=='\r' || first=='\n') && consumed<58);
+            if(first!='d' && first!='e') return false;
+            String suffix=first=='d'?"ata:":"vent:";
+            for(int i=0;i<suffix.length();i++) if(raw.read()!=suffix.charAt(i)) return false;
+            return true;
+        } finally { raw.reset(); }
+    }
+
     /** 定时器释放底层流，将超时传回持有 try-with-resources 的工作线程。 */
     private static void cancelRead(InputStream stream) {
         try { stream.close(); } catch (IOException ignored) { /* 读取线程将返回失败。 */ }
