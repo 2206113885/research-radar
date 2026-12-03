@@ -29,6 +29,8 @@ export const candidate = shape({
   doi: str,
   title: str,
   sourceCount: num,
+  channels: list(str),
+  landingPage: text,
   firstSeen: str,
   lastSeen: str,
   latestTitle: str,

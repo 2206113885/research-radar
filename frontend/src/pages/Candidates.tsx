@@ -1,52 +1,87 @@
 // 检索词在输入框内短暂停留，稳定后写入地址。数据库负责匹配、排序和分页。
-import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams, useParams } from 'react-router'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Link, useLocation, useSearchParams, useParams } from 'react-router'
 import { candidate, detail, page, type SourceEvidence, type Snapshot } from '../api/contract'
+import { rememberSearchOnExit } from '../searchReload'
 import { useRead } from '../api/queries'
-import { Badge, External, Fields, Heading, identityName, Pager, Result, time, value } from '../components/Common'
+import { Badge, External, Fields, Heading, identityName, Pager, Refresh, Result, time, value } from '../components/Common'
 
 export function Candidates() {
   const [params, setParams] = useSearchParams()
   const q = params.get('q') ?? '', channel = params.get('channel') ?? '', sort = params.get('sort') ?? 'id-asc'
   const [draft, setDraft] = useState(q)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
-  useEffect(() => {
+  const location = useLocation()
+  const [composing, setComposing] = useState(false)
+  // 浏览器导航以目标地址为准。在绘制前清除旧地址的定时器并恢复输入框。
+  useLayoutEffect(() => {
     setDraft(q)
+    setComposing(false)
     return () => clearTimeout(timer.current)
-  }, [params, q])
-  function update(changes: Record<string, string>) {
-    clearTimeout(timer.current)
+  }, [location.key, q])
+
+  // 仅在已选字的草稿尚未提交时监听文档退出；站内返回始终遵循目标 URL。
+  useEffect(() => {
+    if (draft === q || composing) return
+    const save = () => rememberSearchOnExit(draft)
+    window.addEventListener('pagehide', save)
+    return () => window.removeEventListener('pagehide', save)
+  }, [draft, q, composing])
+
+  // 词、渠道、排序或容量变化时回首页。旧结果上的翻页仅在查询条件相同时有效。
+  function nextParams(changes: Record<string, string>, term: string) {
     const next = new URLSearchParams(params)
-    next.delete('page')
-    for (const [key, v] of Object.entries(changes)) { if (v) next.set(key, v); else next.delete(key) }
-    setParams(next)
+    if (term) next.set('q', term)
+    else next.delete('q')
+    for (const [key, v] of Object.entries(changes)) {
+      if (v) next.set(key, v)
+      else next.delete(key)
+    }
+    if (term !== q || !('page' in changes)) next.delete('page')
+    return next
   }
+  function update(changes: Record<string, string>, term = draft) {
+    clearTimeout(timer.current)
+    const next = nextParams(changes, term)
+    if (next.toString() !== params.toString()) setParams(next)
+  }
+  function edit(term: string, inComposition: boolean) {
+    setDraft(term)
+    clearTimeout(timer.current)
+    if (!inComposition && term !== q) timer.current = setTimeout(() => update({}, term), 300)
+  }
+  const size = params.get('size') ?? '10'
   const query = new URLSearchParams(params)
-  query.set('size', '10')
+  query.set('size', size)
+  // 详情地址携带列表参数，复制、刷新详情或新标签页都能重建返回入口。
+  const returnQuery = draft === q || composing ? params : nextParams({}, draft)
   const results = useRead('candidates?' + query, page(candidate))
   return <>
-    <Heading title="资源检索" />
+    <Heading title="资源检索"><Refresh roots={['candidates']} /></Heading>
     <div className="toolbar">
       <label className="grow">搜索资源
-        <input type="search" placeholder="标题、描述或 DOI" value={draft} onChange={e => {
-          const next = e.target.value
-          setDraft(next)
-          clearTimeout(timer.current)
-          timer.current = setTimeout(() => update({ q: next }), 300)
-        }} />
+        <input type="search" placeholder="标题、描述或 DOI" value={draft}
+          onCompositionStart={() => { clearTimeout(timer.current); setComposing(true) }}
+          onCompositionEnd={e => { setComposing(false); edit(e.currentTarget.value, false) }}
+          onChange={e => edit(e.currentTarget.value, composing)} />
       </label>
       <label>发现渠道
-        <select value={channel} onChange={e => update({ channel: e.target.value, q: draft })}>
+        <select disabled={composing} value={channel} onChange={e => update({ channel: e.target.value })}>
           <option value="">全部渠道</option>
           <option value="ZENODO">Zenodo</option>
           <option value="DATACITE">DataCite</option>
         </select>
       </label>
       <label>排序
-        <select value={sort} onChange={e => update({ sort: e.target.value, q: draft })}>
+        <select disabled={composing} value={sort} onChange={e => update({ sort: e.target.value })}>
           <option value="id-asc">组号升序</option>
           <option value="firstSeen-desc">首次观察倒序</option>
           <option value="lastSeen-desc">最近观察倒序</option>
+        </select>
+      </label>
+      <label>每页条数
+        <select disabled={composing} value={size} onChange={e => update({ size: e.target.value })}>
+          {[10, 20, 50].map(n => <option value={n} key={n}>{n}</option>)}
         </select>
       </label>
     </div>
@@ -56,20 +91,25 @@ export function Candidates() {
         <h2>候选资源</h2>
         <Badge>{p.total} 个身份</Badge>
       </div>
-      {p.items.map(c => <article className="list-row" key={c.id}>
-        <div className="row-top">
-          <Badge>{c.latestTitleEvidence.channel}</Badge>
-          <span className="mono">组 {c.id} · {c.sourceCount} 条来源证据</span>
+      {p.items.map(c => <article className="resource-row" key={c.id}>
+        <div>
+          <h3><Link to={{ pathname: '/candidates/' + c.id, search: returnQuery.toString() }}>{c.latestTitle}</Link></h3>
+          <div className="resource-links"><span>DOI　{value(c.doi)}</span>
+            {c.landingPage && <External url={c.landingPage} label="原始资源" />}
+          </div>
+          <details className="title-evidence"><summary>标题依据</summary>
+            组 {c.id} · {c.latestTitleEvidence.channel} · {c.latestTitleEvidence.recordId} /
+            来源 {c.latestTitleEvidence.sourceIndex} / 时期 {c.latestTitleEvidence.periodIndex} / 快照 {c.latestTitleEvidence.snapshotIndex}
+            {c.title !== c.latestTitle && <p>初始标题　{c.title}</p>}
+          </details>
         </div>
-        <h3>
-          <Link to={'/candidates/' + c.id}>{c.latestTitle}</Link>
-        </h3>
-        {c.title !== c.latestTitle && <p>初始标题　{c.title}</p>}
-        <div className="meta">自身 DOI　{value(c.doi)}　·　标题依据　{c.latestTitleEvidence.recordId} / 来源 {c.latestTitleEvidence.sourceIndex} / 时期 {c.latestTitleEvidence.periodIndex} / 快照 {c.latestTitleEvidence.snapshotIndex}</div>
-        <div className="meta">首次观察　{time(c.firstSeen)}　 ·　 最近观察　{time(c.lastSeen)}</div>
+        <div className="resource-facts">
+          <div>{c.channels.map(ch => <Badge key={ch}>{ch}</Badge>)} · {c.sourceCount} 条来源</div>
+          <div>首次　{time(c.firstSeen)}</div><div>最近　{time(c.lastSeen)}</div>
+        </div>
       </article>)}
       {!p.items.length && <p className="notice">当前条件下，本页没有候选资源。</p>}
-      <Pager {...p} onPage={n => update({ page: String(n) })} />
+      <Pager disabled={composing} {...p} onPage={n => update({ page: String(n) })} />
     </section>}</Result>
   </>
 }
@@ -93,8 +133,8 @@ function Metadata({ s }: { s: Snapshot }) {
 }
 // 最近一期可以重新引用旧快照。按时期记录中的编号逐份展示，保留多引用和 A→B→A。
 function Evidence({ source, index }: { source: SourceEvidence, index: number }) {
-  const [selected, setSelected] = useState(source.periods.length - 1)
-  const period = source.periods[selected]
+  const [selected, setSelected] = useState<number | null>(null)
+  const period = source.periods[selected ?? source.periods.length - 1]
   return <section className="panel">
     <div className="section-head">
       <h2>{source.channel}</h2>
@@ -103,7 +143,8 @@ function Evidence({ source, index }: { source: SourceEvidence, index: number }) 
     <div className="padded">
       <p className="meta">平台原始 ID　{source.recordId}</p>
       <label>观察时期
-        <select value={selected} onChange={e => setSelected(Number(e.target.value))}>
+        <select value={selected ?? 'latest'} onChange={e => setSelected(e.target.value === 'latest' ? null : Number(e.target.value))}>
+          <option value="latest">跟随最近一期 · 时期 {source.periods.length - 1}</option>
           {source.periods.map((p, i) => <option key={i} value={i}>时期 {i} · {time(p.lastSeen)}</option>)}</select>
       </label>
       {period && <>
@@ -117,11 +158,12 @@ function Evidence({ source, index }: { source: SourceEvidence, index: number }) 
   </section>
 }
 export function CandidateDetail() {
+  const { search } = useLocation()
   const id = useParams().id ?? ''
   const result = useRead('candidates/' + encodeURIComponent(id), detail)
   return <>
     <Heading title="资源详情">
-      <Link to="/candidates">返回资源检索</Link>
+      <Link to={{ pathname: '/candidates', search }}>返回资源检索</Link>
     </Heading>
     <Result query={result}>{d => <>
       <div className="identity">

@@ -4,6 +4,8 @@ import { BrowserRouter } from 'react-router'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
 import './styles.css'
+import { restoreSearchOnReload } from './searchReload'
+restoreSearchOnReload()
 const client = new QueryClient({ defaultOptions: { queries: { staleTime: 5000, retry: false }, mutations: { retry: false } } })
 const root = document.getElementById('root')
 if (root) createRoot(root).render(<QueryClientProvider client={client}>

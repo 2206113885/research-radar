@@ -9,7 +9,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** 在两个目标系统运行真实 shell；测试的启动器只记录调用，避免下载或发出请求。 */
@@ -18,13 +18,13 @@ class DailyScriptTest {
     /** 每项独立创建工作目录、脚本副本、空 JAR 占位和 JDK 替身。 */
     @TempDir Path directory;
 
-    /** @param code 成功或任意程序失败码；两种结果都须释放锁，且两个输出流内容可分别核查 */
-    @ParameterizedTest @ValueSource(ints = {0, 37})
-    void launchesFromOtherDirectoryAndPreservesStatus(int code) throws Exception {
+    /** @param backend 调用方式，default 表示无参数 @param code 成功或任意程序失败码；两种结果都须释放锁，且两个输出流内容可分别核查 */
+    @ParameterizedTest @CsvSource({"default,0", "default,37", "--json,0", "--db,0", "--db,37"})
+    void launchesFromOtherDirectoryAndPreservesStatus(String backend, int code) throws Exception {
         Path project = Files.createDirectory(directory.resolve("project with spaces")).toRealPath();
         Path script = Files.createDirectory(project.resolve("scripts")).resolve("run-daily.sh");
         Files.copy(Path.of("scripts/run-daily.sh"), script);
-        Path jar = Files.createDirectories(project.resolve("target")).resolve("research-radar-0.4.0-all.jar");
+        Path jar = Files.createDirectories(project.resolve("target")).resolve("research-radar-0.4.1-all.jar");
         Files.createFile(jar);
         Path jdk = Files.createDirectory(directory.resolve("fake jdk"));
         Path java = Files.createDirectories(jdk.resolve("bin")).resolve("java");
@@ -38,6 +38,7 @@ class DailyScriptTest {
                 """);
         assertTrue(java.toFile().setExecutable(true));
         var builder = new ProcessBuilder("sh", script.toString()).directory(directory.toFile());
+        if (!backend.equals("default")) builder.command().add(backend);
         builder.environment().remove("RADAR_WORK_DIR");
         builder.environment().put("JAVA_HOME", jdk.toString());
         builder.environment().put("RADAR_TEST_EXIT", String.valueOf(code));
@@ -49,7 +50,7 @@ class DailyScriptTest {
             var runs = folders.toList();
             assertEquals(1, runs.size());
             assertEquals(List.of(project.toString(), "-Djava.net.useSystemProxies=true", "-jar", jar.toString(),
-                    "--scan-sources"), Files.readAllLines(runs.getFirst().resolve("stdout.log")));
+                    backend.equals("--db") ? "--scan-sources-db" : "--scan-sources"), Files.readAllLines(runs.getFirst().resolve("stdout.log")));
             assertEquals(List.of("诊断"), Files.readAllLines(runs.getFirst().resolve("stderr.log")));
         }
         // 模拟已经运行的另一份脚本，确保竞争者返回且不删除对方的锁。

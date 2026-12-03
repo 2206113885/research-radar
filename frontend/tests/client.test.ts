@@ -50,3 +50,26 @@ describe('同源请求契约', () => {
   it('旧事件的未提供计数与时间保持未知', () => { expect(run({ runId: 'r', published: false }).counts).toBeNull() })
   it('关键字段不符合契约时停止展示', () => { expect(() => task({ runId: 123 })).toThrow('文本') })
 })
+
+// 响应头已到但正文挂起。模拟 Fetch 在对应 signal 中止时终止正文读取。
+it.each(['超时','取消'])('正文阶段%s释放订阅，并保留不同诊断', async reason => {
+  vi.useFakeTimers()
+  try {
+    const caller = new AbortController()
+    const send = vi.fn(async (_url: string, options: RequestInit) => ({
+      ok:true, status:202, headers:new Headers({'Content-Type':'application/json'}),
+      json: () => new Promise((_resolve, reject) => {
+        options.signal!.addEventListener('abort', () => reject(options.signal!.reason), {once:true})
+      })
+    }))
+    vi.stubGlobal('fetch',send)
+    const response = request('scans',accepted,{signal:caller.signal,method:'POST',status:202})
+    const check = expect(response).rejects.toMatchObject(reason === '取消' ? {name:'AbortError'} :
+      {code:'TIMEOUT', message:expect.stringContaining('先核对现有任务及运行记录')})
+    await Promise.resolve()
+    if (reason === '取消') caller.abort()
+    await vi.advanceTimersByTimeAsync(30000)
+    await check
+    expect(send).toHaveBeenCalledTimes(1)
+  } finally { vi.useRealTimers() }
+})

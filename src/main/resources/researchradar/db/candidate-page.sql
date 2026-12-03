@@ -16,6 +16,8 @@
 )
 SELECT ranked.g, initial.metadata->>'doi' AS doi, initial.metadata#>>'{titles,0}' AS title,
        (SELECT count(*) FROM source_evidence WHERE g=ranked.g) AS source_count,
+       ARRAY(SELECT DISTINCT channel FROM source_evidence WHERE g=ranked.g ORDER BY channel) AS channels,
+       latest.metadata->>'landingPage' AS landing_page,
        ranked.first_sec, ranked.first_nano, ranked.last_sec, ranked.last_nano,
        latest.metadata#>>'{titles,0}' AS latest_title, src.channel, src.raw_id, ranked.s, ranked.p, ref.n
 FROM page ranked

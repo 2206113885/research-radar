@@ -71,6 +71,12 @@ class WebJarIT extends WebJarTestServer {
         assertEquals(3, past.path("total").intValue());
         assertTrue(past.get("items").isEmpty());
         var detail = get("candidates/0", 200);
+        // 列表从同一代表快照投影入口，组内渠道仍完整保留。
+        assertEquals(HistoryDatabase.JSON.readTree("[\"DATACITE\"]"), item.required("channels"));
+        var position = item.required("latestTitleEvidence");
+        String snapshot = "/sources/" + position.required("sourceIndex").intValue()
+                + "/snapshots/" + position.required("snapshotIndex").intValue();
+        assertEquals(detail.at(snapshot).path("landingPage").asText(""), item.path("landingPage").asText(""));
         assertEquals(before.at("/candidates/0/identity"), detail.get("identity"));
         assertEquals(before.at("/candidates/0/sources/0/snapshots"), detail.at("/sources/0/snapshots"));
         assertEquals(before.at("/candidates/0/sources/0/periods"), detail.at("/sources/0/periods"));
@@ -141,6 +147,7 @@ class WebJarIT extends WebJarTestServer {
         var defaults = assertPage("", 3, 0, 1, 2);
         assertEquals(defaults, assertPage("q=+++&sort=id-asc", 3, 0, 1, 2));
         var item = defaults.at("/items/0");
+        assertEquals(HistoryDatabase.JSON.readTree("[\"DATACITE\",\"ZENODO\"]"), item.required("channels"));
         assertEquals("建档标题", item.required("title").asText());
         assertEquals("10.2/Shared", item.required("doi").asText());
         assertEquals("最近标题", item.required("latestTitle").asText());

@@ -142,7 +142,8 @@ final class WebRepository {
                             rows.getLong("source_count"),
                             Instant.ofEpochSecond(rows.getLong("first_sec"), rows.getInt("first_nano")).toString(),
                             Instant.ofEpochSecond(rows.getLong("last_sec"), rows.getInt("last_nano")).toString(),
-                            rows.getString("latest_title"), evidence);
+                            rows.getString("latest_title"), evidence, List.of((String[]) rows.getArray("channels").getArray()),
+                            rows.getString("landing_page"));
                 });
     }
 

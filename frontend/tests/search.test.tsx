@@ -33,3 +33,64 @@ it('防抖输入保留渠道与排序，重置页号，取消慢响应', async (
   expect(screen.queryByText('99 个身份')).toBeNull()
   expect(screen.getByText('7 个身份')).toBeTruthy()
 })
+
+// 记录每一次实际发出的查询，确保一次用户操作只触发一组完整条件。
+function openList() {
+  const urls: URL[] = []
+  vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+    const url = new URL(path, 'http://127.0.0.1')
+    urls.push(url)
+    return Response.json({page:Number(url.searchParams.get('page')), size:10, total:39 + urls.length, items:[]})
+  }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter initialEntries={['/candidates?page=1']}>
+    <Candidates/></MemoryRouter></QueryClientProvider>)
+  return urls
+}
+it.each(['下一页','发现渠道','排序','每页条数'])('防抖期间操作%s，合并词并回到首页', async label => {
+  const urls = openList()
+  await screen.findByText('40 个身份')
+  fireEvent.change(screen.getByRole('searchbox'), {target:{value:'仓库'}})
+  const change: Record<string, [string,string]> = {发现渠道:['channel','DATACITE'],排序:['sort','lastSeen-desc'],每页条数:['size','50']}
+  const choice = change[label]
+  if (choice) fireEvent.change(screen.getByLabelText(label), {target:{value:choice[1]}})
+  else fireEvent.click(screen.getByText(label))
+  await waitFor(() => expect(urls).toHaveLength(2))
+  const latest = urls[1]!.searchParams
+  expect(latest.get('q')).toBe('仓库')
+  expect(latest.has('page')).toBe(false)
+  if (choice) expect(latest.get(choice[0])).toBe(choice[1])
+})
+it('拼音停留超过防抖时限也不查询，选字结束后才提交', async () => {
+  const urls = openList()
+  await screen.findByText('40 个身份')
+  const input = screen.getByRole('searchbox')
+  fireEvent.compositionStart(input)
+  fireEvent.change(input,{target:{value:'yan'}})
+  await new Promise(resolve => setTimeout(resolve,350))
+  expect(urls).toHaveLength(1)
+  fireEvent.change(input,{target:{value:'研究'}})
+  fireEvent.compositionEnd(input)
+  await waitFor(() => expect(urls[1]?.searchParams.get('q')).toBe('研究'))
+})
+it('手动刷新重新读取当前数据库页', async () => {
+  const urls = openList()
+  await screen.findByText('40 个身份')
+  fireEvent.click(screen.getByRole('button',{name:'刷新数据'}))
+  await screen.findByText('41 个身份')
+  await waitFor(() => expect(urls.map(u => u.href)).toEqual([urls[0]!.href,urls[0]!.href]))
+})
+
+// 通过真实按钮取消首个等待中的 GET，再按刷新读取已变化的数据库页。
+it('用户取消当前 GET 后仍可手动重新读取', async () => {
+  let signal:AbortSignal | undefined
+  vi.stubGlobal('fetch',vi.fn(async (_path:string, options:RequestInit) => {
+    if (signal) return Response.json({page:0,size:10,total:4,items:[]})
+    signal = options.signal!
+    return new Promise<Response>((_resolve,reject) => options.signal!.addEventListener('abort',() => reject(options.signal!.reason)))
+  }))
+  render(<QueryClientProvider client={new QueryClient()}><MemoryRouter><Candidates/></MemoryRouter></QueryClientProvider>)
+  fireEvent.click(await screen.findByRole('button',{name:'取消读取'}))
+  expect(signal?.aborted).toBe(true)
+  fireEvent.click(screen.getByRole('button',{name:'刷新数据'}))
+  await screen.findByText('4 个身份')
+})

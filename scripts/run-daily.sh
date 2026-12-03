@@ -4,8 +4,14 @@ set -eu
 umask 077
 project=$(CDPATH='' cd -P -- "$(dirname -- "$0")/.." && pwd)
 work=${RADAR_WORK_DIR:-"$project"}
-jar="$project/target/research-radar-0.4.0-all.jar"
+jar="$project/target/research-radar-0.4.1-all.jar"
 case "$work" in /*) ;; *) echo 'RADAR_WORK_DIR 需要绝对路径' >&2; exit 2 ;; esac
+# 显式参数只决定 CLI 命令。数据库连接沿用 Web 使用的 RADAR_DB_* 环境。
+case "$#:${1-}" in
+    0:|1:--json) command=--scan-sources ;;
+    1:--db) command=--scan-sources-db ;;
+    *) echo '用法：run-daily.sh [--json | --db]' >&2; exit 2 ;;
+esac
 cd -- "$work"
 # macOS 可直接定位已注册的 JDK 21；Linux 或手选 JDK 时传入绝对的 JAVA_HOME。
 jdk=${JAVA_HOME:-}
@@ -37,4 +43,4 @@ if ! "$jdk/bin/java" -version 2>&1 | grep -Eq '^(openjdk|java) version "21([.+-]
     echo "需要 Java 21，实际启动器为 $jdk/bin/java" >&2
     exit 2
 fi
-"$jdk/bin/java" -Djava.net.useSystemProxies=true -jar "$jar" --scan-sources
+"$jdk/bin/java" -Djava.net.useSystemProxies=true -jar "$jar" "$command"

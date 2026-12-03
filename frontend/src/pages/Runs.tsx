@@ -1,12 +1,13 @@
-// 运行事件与文件发布分开查询。Markdown 在 pre 中原样显示，复制和下载均使用这份文本。
+// 运行事件与文件发布分开查询。阅读模式只生成允许的文本元素，复制和下载始终使用库内正文。
 import { useEffect, useRef, useState } from 'react'
+import Markdown from 'react-markdown'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { page, run, runDetail, recovered, type Event } from '../api/contract'
 import { str } from '../api/decode'
 import { request } from '../api/client'
 import { useConfig, useRead } from '../api/queries'
-import { Badge, Fields, Heading, identityName, Pager, Problem, Result, time } from '../components/Common'
+import { Badge, Fields, Heading, httpLink, identityName, Pager, Problem, Refresh, Result, time } from '../components/Common'
 import { Metrics, Sources } from '../components/Monitoring'
 
 export function Discoveries({ event, onlyNew = false }: { event: Event, onlyNew?: boolean }) {
@@ -39,7 +40,7 @@ export function Runs() {
   const query = new URLSearchParams({ page: params.get('page') ?? '0', size: '10', sort: 'startedAt-desc' })
   const results = useRead('runs?' + query, page(run))
   return <>
-    <Heading title="运行历史" />
+    <Heading title="运行历史"><Refresh roots={['runs']} /></Heading>
     <p className="hint">按实际启动时间从新到旧排列，时间相同按 Run ID 升序。</p>
     <Result query={results}>{p => <section className="panel">
       <div className="section-head">
@@ -67,9 +68,22 @@ export function Runs() {
     </section>}</Result>
   </>
 }
+/** 将 Markdown 解释为 React 文本节点。图片只呈现替代文字，链接复用平台 URL 校验。 */
+export function BriefReading({ body }: { body: string }) {
+  return <article className="reading"><Markdown skipHtml
+    urlTransform={url => httpLink(url)}
+    components={{
+      img: ({ alt }) => <span>{alt}</span>,
+      a: ({ href, children }) => href ? <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> : <span>{children}</span>,
+      h1: ({ children }) => <h3>{children}</h3>,
+      h2: ({ children }) => <h4>{children}</h4>,
+      h3: ({ children }) => <h5>{children}</h5>
+    }}>{body}</Markdown></article>
+}
 function Report({ id }: { id: string }) {
   const path = 'runs/' + encodeURIComponent(id)
   const report = useRead(path + '/report', str, true, true), config = useConfig(), client = useQueryClient()
+  const [raw, setRaw] = useState(false)
   const [feedback, setFeedback] = useState('')
   const restore = useMutation({
     mutationFn: () => request(path + '/recover-report', recovered, { method: 'POST' }),
@@ -100,6 +114,8 @@ function Report({ id }: { id: string }) {
     <h2>科研简报</h2>
     <Result query={report}>{body => <>
       <div className="actions">
+        <button aria-pressed={!raw} onClick={() => setRaw(false)}>阅读模式</button>
+        <button aria-pressed={raw} onClick={() => setRaw(true)}>原文模式</button>
         <button onClick={() => void copy(body)}>复制原文</button>
         <button onClick={() => download(body)}>下载 Markdown</button>
         <button disabled={!config.data?.scanEnabled || config.isError || restore.isPending} onClick={() => { if (window.confirm('核验固定报告目录并恢复本次简报？')) restore.mutate() }}>恢复发布</button>
@@ -109,7 +125,7 @@ function Report({ id }: { id: string }) {
       {feedback && <p role="status">{feedback}</p>}
       {restore.error && <Problem error={restore.error} />}
       {restore.isSuccess && <p role="status">文件已核验，数据库已确认发布。</p>}
-      <pre className="brief">{body}</pre>
+      {raw ? <pre className="brief">{body}</pre> : <BriefReading body={body} />}
     </>}</Result>
   </section>
 }

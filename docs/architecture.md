@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.1 · 从查阅意图到数据库快照
+
+`Candidates` 保存正在编辑的词，URL 保存已提交查询。分页、渠道、排序和容量共用一次参数合并。新词使旧结果的页号失效。列表详情链接携带查询串，返回链接固定指向候选路由。整页重载经同一标签页的一次性暂存恢复已确认文字。观察时期状态由来源组件持有，以空值表示跟随，以零基编号表示固定。来源重新取数后，读者的选择仍然有效。[页面](../frontend/src/pages/Candidates.tsx) · [重载入口](../frontend/src/searchReload.ts)
+
+候选 SQL 先按整组时间排序、分页，再从页内组取全部渠道、来源总数和代表快照的 landingPage。建档 DOI、最近标题及其定位保持原有语义。JDBC 映射数组与可空地址，经 WebDto 和运行时解码进入列表。展开标题依据即可与详情复核。整个列表请求沿用同一个只读事务。[分页 SQL](../src/main/resources/researchradar/db/candidate-page.sql) · [JDBC 投影](../src/main/java/researchradar/WebRepository.java)
+
+查询失效刷新活动订阅，非活动键标记为陈旧。时限与订阅取消信号共同控制 Fetch，从取响应头到读完正文使用同一个预算。写操作超时后可以从现有任务和已提交事件核对。简报正文由同一查询供阅读、复制和下载，渲染层没有写库能力。每日脚本的后端参数只影响传给 Main 的命令，沿用已有存储接口及事务。[查询与请求](../frontend/src/api/client.ts) · [简报](../frontend/src/pages/Runs.tsx) · [每日入口](../scripts/run-daily.sh)
+
 ## V0.4.0 · 从地址栏到历史证据
 
 ```mermaid

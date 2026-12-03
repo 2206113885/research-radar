@@ -45,6 +45,9 @@ export function StartScan() {
     {config.error && <Problem error={config.error} />}
     {start.isError && <Problem error={start.error} />}
     {start.error instanceof ApiError && start.error.code === 'SCAN_ACTIVE' && <p>请查看正在执行的任务。</p>}
+    {start.error instanceof ApiError && start.error.status === 0 && <div className="actions">
+      <Link to="/scans">核对现有任务</Link><Link to="/runs">核对运行记录</Link>
+    </div>}
     {start.isSuccess && <p role="status">任务已接纳 ·
       <Link to={'/scans?task=' + encodeURIComponent(start.data.runId)}>查看任务</Link>
     </p>}

@@ -3,7 +3,7 @@ import { ApiError } from '../api/client'
 import { Link } from 'react-router'
 import { candidate, health, page, run, runDetail } from '../api/contract'
 import { useConfig, useRead } from '../api/queries'
-import { Badge, Heading, Result, time } from '../components/Common'
+import { Badge, Heading, Refresh, Result, time } from '../components/Common'
 import { Metrics, StartScan, TaskView, useRegistry } from '../components/Monitoring'
 import { Discoveries } from './Runs'
 export function Overview() {
@@ -15,7 +15,7 @@ export function Overview() {
   const event = useRead('runs/' + encodeURIComponent(id ?? ''), runDetail, !!id)
   return <>
     <Heading title="科研监控总览">
-      <StartScan />
+      <div className="actions"><Refresh roots={['candidates','runs','health','config','scans']} /><StartScan /></div>
     </Heading>
     <section className="summary-band">
       <div className="total">

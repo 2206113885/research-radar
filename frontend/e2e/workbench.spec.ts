@@ -2,7 +2,7 @@
 import { test, expect, type Page } from '@playwright/test'
 import { writeFile, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
-const output = resolve('../docs/reports/V0.4.0-images')
+const output = resolve('../docs/reports/V0.4.1-images')
 async function capture(page: Page, name: string) {
   if (process.env.RADAR_CAPTURE !== '1') return
   await mkdir(output, { recursive: true })
@@ -67,7 +67,7 @@ test('工作台跨页采集、历史与证据', async ({ page, request, context 
   await expect(page.getByText(/<strong>观察原文<\/strong>/)).toBeVisible()
   await page.goto('/candidates/0')
   const period = page.getByLabel('观察时期').first()
-  await expect(period).toHaveValue('3')
+  await expect(period).toHaveValue('latest')
   await expect(page.locator('.snapshot').filter({ hasText: '快照 1' })).toBeVisible()
   await period.selectOption('2')
   await expect(page.locator('.snapshot').filter({ hasText: '快照 1' })).toHaveCount(0)
@@ -83,6 +83,18 @@ test('工作台跨页采集、历史与证据', async ({ page, request, context 
   await expect(page.getByText(/第 1 页/)).toBeVisible()
   await page.goForward()
   await expect(page.getByText(/第 2 页/)).toBeVisible()
+  // 从第二页进入详情，重载后通过显式链接恢复原查询及页号。
+  const secondPage = page.url()
+  await page.locator('.resource-row h3 a').first().click()
+  await page.reload()
+  await page.getByRole('link', {name:'返回资源检索'}).click()
+  await expect(page).toHaveURL(secondPage)
+  await expect(page.getByText(/第 2 页/)).toBeVisible()
+  // 在 300 毫秒内重载整页，恢复已经确认输入的新词并回到首页。
+  await page.getByRole('searchbox').fill('修复')
+  await page.reload()
+  await expect(page.getByText('1 个身份')).toBeVisible()
+  await expect(page.getByRole('searchbox')).toHaveValue('修复')
   // 旧条件先抵达真实服务器，延迟交付；在新条件显示后才放行旧结果。
   let unblock!: () => void
   let oldDelivered!: () => void
@@ -114,9 +126,16 @@ test('工作台跨页采集、历史与证据', async ({ page, request, context 
   await capture(page, 'runs')
   await page.locator('.list-row h3 a').click()
   const raw = await (await request.get('/api/v1/runs/' + id + '/report')).text()
+  await expect(page.locator('.reading h3').first()).toBeVisible()
+  await page.getByRole('button', {name: '原文模式'}).click()
   expect(await page.locator('pre.brief').textContent()).toBe(raw)
+  await page.getByRole('button', {name: '阅读模式'}).click()
   await page.locator('#report').evaluate(el => el.scrollIntoView({ block: 'start' }))
   await capture(page, 'brief')
+  await context.grantPermissions(['clipboard-read','clipboard-write'])
+  await page.getByRole('button', {name:'复制原文'}).click()
+  await expect(page.getByText('已复制简报')).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(raw)
   expect(raw).toContain('&lt;script&gt;')
   expect(await page.locator('pre.brief script').count()).toBe(0)
   const download = page.waitForEvent('download')
@@ -135,6 +154,7 @@ test('工作台跨页采集、历史与证据', async ({ page, request, context 
   for (const path of ['/settings', '/', '/scans', '/runs', '/runs/' + id, '/candidates', '/candidates/0']) {
     await page.goto(path)
     await expect(page.locator('main h2').first()).toBeVisible()
+    if (path === '/candidates') await capture(page, 'narrow-list')
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
   }
   await capture(page, 'narrow')
@@ -154,6 +174,7 @@ test('工作台处理简报部分成功', async ({ page, request }) => {
   await expect(page.getByRole('heading', { name: /PARTIAL/ })).toBeVisible({ timeout: 15000 })
   await page.getByRole('link', { name: '查阅运行事件' }).click()
   const original = await (await request.get('/api/v1/runs/' + id + '/report')).text()
+  await page.getByRole('button', {name: '原文模式'}).click()
   await expect(page.locator('pre.brief')).toBeVisible()
   expect(await page.locator('pre.brief').textContent()).toBe(original)
   await expect(page.getByText('待确认发布', { exact: true })).toBeVisible()
@@ -170,6 +191,8 @@ test('工作台处理简报部分成功', async ({ page, request }) => {
 test('提交核对保留原 Run ID', async ({ page }) => {
   // 库内存量简报可含原生标记。逐字读出并断言 DOM 内没有对应元素。
   await page.goto('/runs/fixture-raw')
+  await expect(page.locator('.reading script')).toHaveCount(0)
+  await page.getByRole('button', {name: '原文模式'}).click()
   await expect(page.locator('pre.brief')).toHaveText('<script>/* synthetic */</script>')
   expect(await page.locator('pre.brief script').count()).toBe(0)
   await page.goto('/scans')

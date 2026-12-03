@@ -18,9 +18,10 @@ final class WebDto {
     /** @param id 本 schema 追加式组序号 @param doi 首来源首快照的原文，可为空串
      * @param title 同一快照首标题 @param sourceCount 渠道及平台 ID 证据条数
      * @param firstSeen 最早观察时刻 @param lastSeen 最近观察时刻，两者均为 UTC ISO 字符串
-     * @param latestTitle 最近观察的代表快照首标题 @param latestTitleEvidence 可在详情中定位该标题的依据 */
+     * @param latestTitle 最近观察的代表快照首标题 @param latestTitleEvidence 可在详情中定位该标题的依据
+     * @param channels 组内全部发现渠道 @param landingPage 最近标题对应快照的原始资源地址，可缺失 */
     record Candidate(int id, String doi, String title, long sourceCount, String firstSeen, String lastSeen,
-                     String latestTitle, TitleEvidence latestTitleEvidence) {}
+                     String latestTitle, TitleEvidence latestTitleEvidence, List<String> channels, String landingPage) {}
     /** @param channel 渠道名 @param recordId 平台原始 ID @param sourceIndex 组内来源号
      * @param periodIndex 来源内观察时期号 @param snapshotIndex 该时期引用的来源内快照号（均零基） */
     record TitleEvidence(String channel, String recordId, int sourceIndex, int periodIndex, int snapshotIndex) {}
