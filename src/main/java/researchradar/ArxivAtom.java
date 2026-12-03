@@ -22,7 +22,7 @@ final class ArxivAtom {
     private static final String SEARCH = "http://a9.com/-/spec/opensearch/1.1/";
     /** 编号同时支持新式年月编号和旧式学科/编号。错误 feed 使用的 api/errors 不会被接受。 */
     private static final Pattern ID = Pattern.compile(
-            "https?://arxiv\\.org/abs/([0-9]{4}\\.[0-9]{4,5}|[A-Za-z.-]+/[0-9]{7})(?:v([1-9][0-9]*))?");
+            "https?://arxiv\\.org/abs/(" + ArxivPaper.BASE_PATTERN + ")(?:v([1-9][0-9]*))?");
 
     /** 页偏移和总数来自 OpenSearch，条数来自实际 entry。 */
     record Page(int start, int total, List<ArxivPaper> papers) {}

@@ -46,6 +46,34 @@ class PaperStoreIT extends PostgresTestSchema {
         assertEquals(previous,database.read());
     }
 
+    /** 先发现 v3，再补 v1，随后确认 v1 并补入 DOI。入库、列表和存档保留各自比较语义。 */
+    @Test void backfillsOlderVersionAndDistinguishesMetadataCorrection() throws Exception {
+        var store = new PaperStore(env);
+        String xml = ArxivScanTest.xml();
+        var v3 = ArxivAtom.parse(xml.replace("v1","v3")).papers();
+        var v1 = ArxivAtom.parse(xml).papers();
+        store.save(v3,event(),clock);
+        var lower = event();
+        store.save(v1,lower,clock);
+        assertEquals(1,lower.changed);
+        assertEquals("补录较低历史版本",lower.versionObservations.getFirst().kind());
+        var same = event();
+        store.save(v1,same,clock);
+        assertEquals("同版本重复确认",same.versionObservations.getFirst().kind());
+        var corrected = event();
+        store.save(ArxivAtom.parse(xml.replace("</entry>","<ax:doi>10.1000/fixed</ax:doi></entry>")).papers(), corrected,clock);
+        assertEquals(1,corrected.known);
+        assertEquals("同版本元数据更新",corrected.versionObservations.getFirst().kind());
+        var rows = store.list("","",false,0,10);
+        assertEquals(1,rows.total());
+        assertEquals(List.of(1,3),rows.items().getFirst().versions());
+        assertEquals(3,rows.items().getFirst().paper().version());
+        var higher = event();
+        store.save(ArxivAtom.parse(xml.replace("v1","v4")).papers(),higher,clock);
+        assertEquals("新发现更高版本",higher.versionObservations.getFirst().kind());
+        assertEquals(5,store.recent().size());
+    }
+
     /** 让首次提交顺序与修订顺序相反，第二页必须仍按所选时间排序，越界页保留总数。 */
     @Test void sortsAndPagesLatestVersions() throws Exception {
         var store = new PaperStore(env);

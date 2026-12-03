@@ -10,9 +10,13 @@ import { External, Fields, Heading, Pager, Problem, Result, time, value } from '
 /** 校验网络字段后再显示。每一行代表一个基础编号，版本数组来自库中实际观测。 */
 const paper = shape({baseId:str, version:num, title:str, summary:str, authors:list(str), primaryCategory:str,
   categories:list(str), published:str, updated:str, doi:nullable(str), journal:nullable(str), abstractUrl:str, pdfUrl:nullable(str)})
-const paperPage = shape({total:num, items:list(shape({paper, versions:list(num), firstSeen:str, lastSeen:str}))})
+const paperPage = shape({total:num, items:list(shape({paper, verifiedPdfUrl:nullable(str), versions:list(num), firstSeen:str, lastSeen:str}))})
 const run = shape({id:str, startedAt:str, windowStart:str, outcome:str, reason:str, fresh:num, changed:num, known:num,
   discoveries:list(shape({baseId:str,kind:str,versions:list(num)})), retryLog:str,
+  // V0.4.2 的存量事件只提供 pages、valid、matched。缺少的不同身份数应显示未知。
+  visitedPositions:nullable(num), distinctVersions:nullable(num), selectedVersions:nullable(num),
+  remainingPositions:nullable(num), coverageComplete:nullable(bool), paginationDrift:nullable(bool),
+  versionObservations:nullable(list(shape({baseId:str,version:num,kind:str}))),
   valid:num, matched:num, requests:list(str), pages:list(shape({start:num,total:num,received:num}))})
 const status = shape({scanEnabled:bool,active:nullable(str), failure:str, runs:list(run)})
 
@@ -47,13 +51,19 @@ export function Papers() {
     <Result query={scans}>{s => <section className="panel">
       <h2>扫描记录</h2>{s.active && <p role="status">正在采集 arXiv…</p>}{s.failure && <p role="alert">{s.failure}</p>}
       {!s.runs.length && <p>尚无论文扫描记录。</p>}
-      {s.runs.map(r => <details key={r.id}><summary>{time(r.startedAt)} · {r.outcome} · 新发现 {r.fresh} / 已知 {r.known} / 版本变化 {r.changed}</summary>
+      {s.runs.map(r => <details key={r.id}><summary>{time(r.startedAt)} · {r.outcome} · 新发现 {r.fresh} / 已知 {r.known} / 既有论文出现未见版本 {r.changed}</summary>
         <p>{r.reason}</p><p>{time(r.windowStart)} 至 {time(r.startedAt)} · 有效 {r.valid} 条 · 入选 {r.matched} 条 · 请求 {r.requests.length} 次</p>
-        {r.pages.map(p => <p key={p.start}>偏移 {p.start} · 收到 {p.received} 条 · 平台总数 {p.total}</p>)}
+        {r.coverageComplete !== null && <p>覆盖{r.coverageComplete ? '完成' : '未完成'} · 已核对位置 {r.visitedPositions}
+          {' · 不同版本 '}{r.distinctVersions} · 入选不同版本 {r.selectedVersions}
+          {' · 剩余位置 '}{r.remainingPositions ?? '未知'}{r.paginationDrift && ' · 分页证据不一致'}</p>}
+        {r.pages.map((p,i) => <p key={i}>偏移 {p.start} · 收到 {p.received} 条 · 平台总数 {p.total}</p>)}
         {r.retryLog && <p>{r.retryLog}</p>}
         {r.discoveries.length > 0 && <ul>{r.discoveries.map(d => <li key={d.baseId}>
           {d.kind} · <Link to={'/papers?' + new URLSearchParams({q:d.baseId})}>{d.baseId}</Link> · {d.versions.map(v=>'v'+v).join('、')}
         </li>)}</ul>}
+        {r.versionObservations && r.versionObservations.length > 0 && <details><summary>逐版本比较</summary>
+          <ul>{r.versionObservations.map(v => <li key={v.baseId + 'v' + v.version}>{v.baseId}v{v.version} · {v.kind}</li>)}</ul>
+        </details>}
         <p>运行编号 {r.id}</p>
       </details>)}</section>}</Result>
     <section className="panel"><h2>论文检索</h2>
@@ -66,13 +76,13 @@ export function Papers() {
           <option value="published">首次提交最近</option><option value="updated">修订时间最近</option></select></label>
       </form>
       <Result query={papers}>{data => <>
-        {data.items.map(({paper:p, versions,firstSeen,lastSeen}) => <article className="paper-entry" key={p.baseId}>
+        {data.items.map(({paper:p, versions,firstSeen,lastSeen,verifiedPdfUrl}) => <article className="paper-entry" key={p.baseId}>
           <small>arXiv:{p.baseId}v{p.version} · {p.primaryCategory} · 预印本</small><h3>{p.title}</h3>
           <p>{p.authors.join('、')}</p><details><summary>摘要与版本</summary><p className="paper-summary">{p.summary}</p>
           <Fields rows={[[ '已观察版本',versions.map(v=>'v'+v).join('、')],['收录类别',p.categories.join('、')],
             ['首次提交',time(p.published)],['最近修订',time(p.updated)],['首次发现',time(firstSeen)],['最近发现',time(lastSeen)],
-            ['DOI',value(p.doi)],['出版信息',value(p.journal)]]}/></details>
-          <External url={p.abstractUrl} label="arXiv 摘要页"/> {p.pdfUrl && <External url={p.pdfUrl} label="PDF 原址"/>}
+            ['DOI',value(p.doi)],['出版信息',value(p.journal)],['平台 PDF 地址原文',value(p.pdfUrl)]]}/></details>
+          <External url={p.abstractUrl} label="arXiv 摘要页"/> {verifiedPdfUrl ? <External url={verifiedPdfUrl} label="已核验版本 PDF"/> : <span>无已核验的版本 PDF 地址</span>}
         </article>)}
         {!data.items.length && <p>当前条件下没有论文。</p>}
         <Pager page={page} size={10} total={data.total} onPage={n=>change('page',String(n))}/>

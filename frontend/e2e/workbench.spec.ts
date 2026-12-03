@@ -230,6 +230,8 @@ test('论文雷达采集与检索', async ({page}) => {
   await expect(page.getByText('A. Chen、B. Li')).toBeVisible()
   await expect(page.getByText('v1',{exact:true})).toBeVisible()
   await expect(page.getByRole('link',{name:'arXiv 摘要页'})).toHaveAttribute('href','https://arxiv.org/abs/2612.01234v1')
+  // 只核对 href，不导航至全文；该地址来自服务端对当前版本的校验。
+  await expect(page.getByRole('link',{name:'已核验版本 PDF'})).toHaveAttribute('href','https://arxiv.org/pdf/2612.01234v1')
   await page.getByLabel('学科类别').selectOption('cs.SE')
   await expect(page.getByText('当前条件下没有论文。')).toBeVisible()
 })

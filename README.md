@@ -1,6 +1,6 @@
 # Research Radar 科研雷达
 
-Research Radar 在本机工作台发现科研数据集与 arXiv 预印本。数据集沿用 Zenodo、DataCite 双源扫描、跨轮历史及科研简报。论文雷达按 arXiv 基础编号归档，保存每个已观察版本的元数据，可检索、阅读摘要和核对一次扫描带来的新论文与新版本。[V0.4.2 开发与验收报告](docs/reports/V0.4.2.md)
+Research Radar 在本机工作台发现科研数据集与 arXiv 预印本。数据集沿用 Zenodo、DataCite 双源扫描、跨轮历史及科研简报。论文雷达按 arXiv 基础编号归档，保存每个已观察版本的元数据，可检索、阅读摘要和核对一次扫描带来的新论文与新版本。[V0.4.2.1 可靠性修复与验收报告](docs/reports/V0.4.2.1.md)
 
 ## 第一次运行
 
@@ -11,7 +11,7 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.4.2-web.jar
+java -jar target/research-radar-0.4.2.1-web.jar
 ~~~
 
 打开 [本机科研工作台](http://127.0.0.1:8080/)。配置页可直接查看；科研统计和历史需要已初始化并导入数据的项目库。首次准备时可使用仓库内的公开合成历史，步骤见下文“在本机迁移一份历史”。
@@ -19,8 +19,8 @@ java -jar target/research-radar-0.4.2-web.jar
 如要使用既有 JSON 扫描，在单独的终端执行以下命令。这会访问真实科研平台。
 
 ~~~sh
-java -jar target/research-radar-0.4.2-all.jar --scan-sources
-java -jar target/research-radar-0.4.2-all.jar --list-candidates
+java -jar target/research-radar-0.4.2.1-all.jar --scan-sources
+java -jar target/research-radar-0.4.2.1-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -30,12 +30,16 @@ java -jar target/research-radar-0.4.2-all.jar --list-candidates
 准备好模型 3 后，在设置了该库 `RADAR_DB_*` 的终端启动。工作目录决定本地词表路径。在这个目录外启动时将 JAR 路径写为绝对路径。
 
 ~~~sh
-java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.2-web.jar --radar.web.scan-enabled=true
+java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.2.1-web.jar --radar.web.scan-enabled=true
 ~~~
 
 打开「论文雷达」，点击「扫描 arXiv」。展开扫描记录可查看窗口、页数、实收、筛选和身份变化，再按标题、摘要或基础编号检索。学科筛选包含交叉收录；排序使用首次提交或最近修订时间。展开一篇论文即可阅读原始摘要并查看作者、已观察版本、出版信息和 arXiv 链接。[本机论文页](http://127.0.0.1:8080/papers)
 
-也可以用 `java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.2-all.jar --scan-arxiv` 扫描同一数据库。CLI 返回本轮 JSON 证据。首次建空库后即可单独扫描论文；数据集工作台另需显式导入数据集历史。默认窗口为最近 168 小时 UTC 的首次提交时间。cs.SE（含交叉收录）直接入选，cs.AI、cs.CL、cs.LG、cs.HC 还须题名或摘要命中短语。要调整交叉类别主题，把内置词表复制到工作目录的 `config/paper-keywords.txt` 后编辑，每行一个短语。保留历史时可比较窗口内再次出现的版本；窗口外旧论文可能已修订。论文库记录预印本及作者提供的出版说明，同行评审状态需要独立证据。[默认论文词表](src/main/resources/researchradar/paper-keywords.txt)
+也可以用 `java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.2.1-all.jar --scan-arxiv` 扫描同一数据库。CLI 返回本轮 JSON 证据。首次建空库后即可单独扫描论文；数据集工作台另需显式导入数据集历史。默认窗口为最近 168 小时 UTC 的首次提交时间。cs.SE（含交叉收录）直接入选，cs.AI、cs.CL、cs.LG、cs.HC 还须题名或摘要命中短语。要调整交叉类别主题，把内置词表复制到工作目录的 `config/paper-keywords.txt` 后编辑，每行一个短语。保留历史时可比较窗口内再次出现的版本；窗口外旧论文可能已修订。论文库记录预印本及作者提供的出版说明，同行评审状态需要独立证据。[默认论文词表](src/main/resources/researchradar/paper-keywords.txt)
+
+每轮最多取 **12 页 × 25 条**。运行详情分别给出每页平台总数、已核对的访问位置、不同版本身份、入选次数、入选不同版本和首次入库的基础编号数。300 个位置可能含重复版本。总数变化、位置重叠或异常页会留下证据，此时剩余数显示未知。到达预算时只提交已完成的有效页；网络或结构错误时只提交失败事件。页数和 180 秒总时限独立生效。
+
+“既有论文出现未见版本”包括首次观察到更高版本和补录较低版本。展开新版运行的“逐版本比较”可看到分类，同版本重复确认、同版字段更新也单列。平台给的 PDF 地址作为文本保留；仅对官方域名、基础编号和具体版本都匹配的链接显示“已核验版本 PDF”。缺少链接、缺少版本或核对不符时仍可阅读论文元数据。
 
 | 本机论文 API | 用途 |
 | --- | --- |
@@ -48,7 +52,7 @@ java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.2-web.jar -
 先完成构建，在已设置项目数据库环境变量的终端启动服务。连接参数为 `RADAR_DB_NAME`、`RADAR_DB_USER`、可选的 `RADAR_DB_PASSWORD`、`RADAR_DB_PORT`（默认 5432）及 `RADAR_DB_SCHEMA`（默认 research_radar）。就绪条件为已显式初始化、已导入的关系模型 2 或 3，有效空历史也可就绪。初次准备见下节。密码只通过本机进程环境提供。
 
 ~~~sh
-java -jar target/research-radar-0.4.2-web.jar
+java -jar target/research-radar-0.4.2.1-web.jar
 ~~~
 
 保持 Java 进程运行，在浏览器打开 [本机科研工作台](http://127.0.0.1:8080/)。Web JAR 自带生产页面。也可以从另一个终端查询，完成后按 Ctrl-C 结束服务。端口占用时可在命令末尾加 `--server.port=8081`。服务供本机使用，无用户认证。
@@ -127,7 +131,7 @@ curl -sG 'http://127.0.0.1:8080/api/v1/candidates' \
 先按下节准备好已导入历史的模型 2 或 3 数据库。在准备保存日志和简报的工作目录中启动 Web JAR。下面的示例从项目根目录运行。默认启动只开放查询，显式追加启动参数才能提交任务。
 
 ~~~sh
-java -jar target/research-radar-0.4.2-web.jar --radar.web.scan-enabled=true
+java -jar target/research-radar-0.4.2.1-web.jar --radar.web.scan-enabled=true
 ~~~
 
 在另一个终端执行一次 POST。这会使用本机词表、原有 168 小时窗口及双源请求预算进行正式扫描，成功时写入 PostgreSQL。请求须使用空正文、无查询串和固定控制头。
@@ -190,7 +194,7 @@ export RADAR_TEST_DB_NAME=radar_v020_it
 
 ~~~sh
 ./mvnw clean package
-jar="$PWD/target/research-radar-0.4.2-all.jar"
+jar="$PWD/target/research-radar-0.4.2.1-all.jar"
 export RADAR_DB_SCHEMA=research_radar_example
 rr_copy=$(mktemp -d)
 mkdir "$rr_copy/data"
@@ -240,6 +244,70 @@ pg_dump --schema="$rr_schema" --format=custom --file="$rr_backup/history.dump" &
 ~~~
 
 V0.4.2 的新 schema 由 `--db-init` 建立为模型 3。模型 2 可继续运行数据集工作台。模型 1 或 2 在备份恢复演练成功、用户明确确认目标后，可用 `java -jar "$jar" --db-upgrade` 显式升到 3。命令在同一个事务内追加缺少的表并回读历史；已经是模型 3 时重复执行返回当前状态。正式升级前停写并保存旧制品与备份。回退时将备份恢复到独立空库，核对后再确认切换。
+
+### 模型 1 正式启用操作单（等待确认）
+
+以下命令针对本机模型 1。先停止会写入该 schema 的 CLI、Web 或批处理，进入项目根目录，在同一终端加载既有正式连接环境。核对当前库名及 schema；复审用的测试库不作为正式目标。第一段只读取数据库，将备份和对照文件写入新建的私有目录。本轮已完成过隔离恢复演练。[此前演练记录](docs/reports/V0.4.2.md)
+
+~~~sh
+set -eu
+rr_root="$PWD"
+rr_cli="$rr_root/target/research-radar-0.4.2.1-all.jar"
+rr_web="$rr_root/target/research-radar-0.4.2.1-web.jar"
+export RADAR_DB_SCHEMA="${RADAR_DB_SCHEMA:-research_radar}"
+export PGHOST=127.0.0.1 PGPORT="${RADAR_DB_PORT:-5432}"
+export PGDATABASE="${RADAR_DB_NAME:?请先加载正式连接环境}" PGUSER="${RADAR_DB_USER:?}"
+if [ -n "${RADAR_DB_PASSWORD:-}" ]; then export PGPASSWORD="$RADAR_DB_PASSWORD"; fi
+test -r "$rr_cli" && test -r "$rr_web"
+test "$PGDATABASE" != "${RADAR_TEST_DB_NAME:-}"
+rr_state() {
+  psql -XAt -v ON_ERROR_STOP=1 -v s="$RADAR_DB_SCHEMA" <<'SQL'
+SELECT current_database(), :'s', format_version, imported,
+       (SELECT count(*) FROM :"s".candidate_group)
+FROM :"s".migration_state WHERE singleton;
+SQL
+}
+rr_state
+umask 077
+mkdir -p "$HOME/Research Radar Backups"
+rr_backup=$(mktemp -d "$HOME/Research Radar Backups/model1-XXXXXX")
+pg_dump -Fc -n "$RADAR_DB_SCHEMA" -f "$rr_backup/schema.dump"
+pg_restore --list "$rr_backup/schema.dump" > "$rr_backup/contents.txt"
+cp -p data/datasets.properties "$rr_backup/datasets.properties"
+~~~
+
+升级前后用同一函数逐表比较原模型的八张历史表。每行内容含显式位置，排序后计算表摘要，便于发现记录、内容或位置变化。状态行已经由 `rr_state` 单独读取，版本号应从 1 变为 3。
+
+~~~sh
+rr_history_digest() {
+  psql -XqAt -v ON_ERROR_STOP=1 -v s="$RADAR_DB_SCHEMA" <<'SQL'
+BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
+SELECT format($q$SELECT %L,count(*),md5(coalesce(string_agg(h,'' ORDER BY h COLLATE "C"),''))
+ FROM (SELECT md5(row_to_json(t)::text) h FROM %I.%I t) rows$q$, n, :'s', n)
+FROM unnest(ARRAY['candidate_group','source_evidence','metadata_snapshot','observation_period',
+                  'period_snapshot','source_claim','claim_identity','legacy_record']) n ORDER BY n
+\gexec
+COMMIT;
+SQL
+}
+rr_history_digest > "$rr_backup/before.txt"
+cat "$rr_backup/before.txt"
+~~~
+
+**在这里等待用户确认正式库名、schema 和备份位置。** 确认后才执行下一段。模型 1 已完成导入时直接升级，使用已有 imported 标记。若任一步检查失败，停止启动服务并保留现场；回退可用 `pg_restore --single-transaction --exit-on-error -d "$rr_empty_db" "$rr_backup/schema.dump"` 在另行准备的独立空库恢复，核对后再确认切换。
+
+~~~sh
+java -jar "$rr_cli" --db-upgrade
+rr_state
+rr_history_digest > "$rr_backup/after.txt"
+cmp "$rr_backup/before.txt" "$rr_backup/after.txt"
+cmp data/datasets.properties "$rr_backup/datasets.properties"
+java -jar "$rr_cli" --db-list > "$rr_backup/candidates-after.txt"
+java -jar "$rr_cli" --db-list-runs
+java -Djava.net.useSystemProxies=true -jar "$rr_web"
+~~~
+
+先在只读工作台核对候选与运行，打开 [本机论文页](http://127.0.0.1:8080/papers)；新建的论文表应为空。准备正式采集时从同一运行目录和连接环境重新启动 Web JAR，并追加 `--radar.web.scan-enabled=true`。
 
 从**原扫描的工作目录**执行以下命令。将 `run_id` 设为扫描启动时打印或列表显示的完整标识。
 
@@ -298,7 +366,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.4.2-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.4.2.1-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -390,7 +458,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.4.2-all.jar"
+jar_path="$PWD/target/research-radar-0.4.2.1-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -411,7 +479,7 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.4.2.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.4.2-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.4.2.1.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.4.2.1-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
 开发工作台时，`frontend/src/pages` 对应导航里的页面，`frontend/src/api` 对应 HTTP 数据契约。修改 TSX 后重新打包并重启 Web JAR，即可使用真实同源 API 联调。需要快速调整样式时，在前端目录执行 `npm run dev`。Vite 端口只提供开发资源，业务请求需要打包后的同源服务。
 
@@ -432,7 +500,7 @@ cd ..
 ./mvnw -Ppostgres -Dradar.browser=true verify
 ~~~
 
-[测试结果与已知限制](docs/reports/V0.4.2.md) · [从一次检索学习前端工程](docs/learning-notes.md)
+[测试结果与已知限制](docs/reports/V0.4.2.1.md) · [从一次检索学习前端工程](docs/learning-notes.md)
 
 ## 代码与教学材料
 

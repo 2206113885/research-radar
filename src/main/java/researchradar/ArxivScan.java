@@ -6,12 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.io.PrintStream;
 import java.net.URI;
-import java.nio.channels.FileChannel;
-import java.nio.channels.OverlappingFileLockException;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
@@ -30,7 +25,7 @@ final class ArxivScan {
     /** 跨类发现需同时满足题名或摘要关键词。 */
     static final List<String> CROSS = List.of("cs.AI", "cs.CL", "cs.LG", "cs.HC");
     /** 单页容量及逻辑页预算，总时限和重试另由 RequestBudget 控制。 */
-    static final int SIZE = 25, PAGES = 4;
+    static final int SIZE = 25, PAGES = 12;
     /** API 接受分钟精度，返回后会用原始秒数再次核验 UTC 窗口。 */
     private static final DateTimeFormatter MINUTE = DateTimeFormatter.ofPattern("uuuuMMddHHmm").withZone(ZoneOffset.UTC);
     /** 只有构造器决定请求地址，页面返回的链接不参与翻页。 */
@@ -57,6 +52,8 @@ final class ArxivScan {
     record PageCount(int start, int total, int received) {}
     /** 同一基础编号在本轮只出现一次，列出本轮返回并入选的版本号。 */
     record Discovery(String baseId, String kind, List<Integer> versions) {}
+    /** 本轮实际入选的每个版本，与事务开始时该基础身份已有的版本集合比较。 */
+    record VersionObservation(String baseId, int version, String kind) {}
     /** 本轮可持久化证据。请求列表含重试；成功、失败都能记录已完成的页。 */
     static final class Evidence {
         /** 唯一事件标识及本轮 UTC 窗口。 */
@@ -66,10 +63,17 @@ final class ArxivScan {
         public final List<String> requests = new ArrayList<>();
         /** 完整解析的页、数据库比较得到的身份及有界重试的原因。 */
         public final List<Discovery> discoveries = new ArrayList<>();
+        public final List<VersionObservation> versionObservations = new ArrayList<>();
         public String retryLog = "";
         public final List<PageCount> pages = new ArrayList<>();
         /** 前两项按 entry 计数；后三项按基础编号互斥计数。 */
         public int valid, matched, fresh, known, changed;
+        /** 经核对页偏移后的访问位置数、不同版本数和不同入选版本数。重复 entry 仍计入 matched。 */
+        public int visitedPositions, distinctVersions, selectedVersions;
+        /** 最近一页报告的总数。无可信分母时，剩余位置保持未知。 */
+        public Integer platformTotal, remainingPositions;
+        /** 即使最后因超时或页数预算结束，也保留此前观察到的索引变化。 */
+        public boolean paginationDrift, coverageComplete;
         public String outcome = "采集中";
         public String reason = "";
         /** 从同一时钟读数推导检索起止点，ID 用于提交后核对。 */
@@ -96,57 +100,76 @@ final class ArxivScan {
                 + "&sortBy=submittedDate&sortOrder=descending&max_results=" + SIZE;
         if (base.length() > 7800) throw new IOException("论文词表编码后超过查询长度预算");
         var retries = new ByteArrayOutputStream();
-        try (var channel = FileChannel.open(lock, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-                LinkOption.NOFOLLOW_LINKS); var permit = channel.tryLock();
-             var quiet = new PrintStream(retries, true, StandardCharsets.UTF_8)) {
-            if (permit == null) throw new IOException("同用户的另一论文扫描正在进行");
-            var budget = new RequestBudget(quiet);
-            var http = new MetadataHttpClient("arXiv", MetadataHttpClient.REQUEST_TIMEOUT);
-            var papers = new LinkedHashMap<String, ArxivPaper>();
-            var seen = new HashSet<String>();
-            int start = 0;
-            boolean drift = false;
-            for (int n = 0; n < PAGES; n++) {
-                var uri = URI.create(base + "&start=" + start);
-                var response = budget.get(http, uri, "application/atom+xml", () -> {
-                    // 第一页也等待，保证上一进程刚释放锁时仍满足间隔。重试走同一入口。
-                    if (budget.remaining().compareTo(Duration.ofSeconds(3)) <= 0) throw new IOException("限速等待超过总时限");
-                    try { Thread.sleep(Duration.ofSeconds(3)); }
-                    catch (InterruptedException stop) {
-                        Thread.currentThread().interrupt();
-                        throw new IOException("论文采集等待中断", stop);
+        try (var log = new PrintStream(retries, true, StandardCharsets.UTF_8)) {
+            return ArxivAccess.locked(lock, () -> {
+                var budget = new RequestBudget(log);
+                var http = new MetadataHttpClient("arXiv", MetadataHttpClient.REQUEST_TIMEOUT);
+                return collectPages(window, words, evidence, start -> {
+                    var uri = URI.create(base + "&start=" + start);
+                    int before = budget.attempts();
+                    try {
+                        var response = budget.get(http, uri, "application/atom+xml", () -> ArxivAccess.awaitInterval(budget));
+                        var page = ArxivAtom.parse(response.body());
+                        budget.remaining();
+                        return page;
+                    } finally {
+                        // 以真正进入传输层的次数记 URI，等待超时的尝试不会生成虚假的请求记录。
+                        for (int n = before; n < budget.attempts(); n++) evidence.requests.add(uri.toString());
                     }
-                    evidence.requests.add(uri.toString());
                 });
-                var page = ArxivAtom.parse(response.body());
-                int count = page.papers().size();
-                evidence.pages.add(new PageCount(page.start(), page.total(), count));
-                if (page.start() != start || count > SIZE) throw new IOException("arXiv 分页偏移或容量异常");
-                int distinctBefore = seen.size();
-                for (var paper : page.papers()) {
-                    evidence.valid++;
-                    String key = paper.baseId() + "v" + paper.version();
-                    if (!seen.add(key)) drift = true;
-                    if (window.contains(Instant.parse(paper.published())) && matches(paper, words)) {
-                        evidence.matched++;
-                        papers.putIfAbsent(key, paper);
-                    }
-                }
-                if (count > 0 && seen.size() == distinctBefore) throw new IOException("arXiv 整页重放");
-                start += count;
-                drift |= page.total() != evidence.pages.getFirst().total() || start > page.total();
-                if (start >= page.total() || count == 0) {
-                    evidence.reason = drift || start != page.total() ? "有限覆盖：分页与平台总数不一致" : "达到本次查询返回的总数";
-                    break;
-                }
-                evidence.reason = "有限覆盖：达到页数预算";
-            }
-            return List.copyOf(papers.values());
-        } catch (OverlappingFileLockException busy) {
-            throw new IOException("本机已有论文采集占用连接", busy);
+            });
         } finally {
             evidence.retryLog = retries.toString(StandardCharsets.UTF_8);
         }
+    }
+
+    /** 从本机计算的零基偏移获取一页。固定样本可独立验证长序列的覆盖统计。 */
+    interface PageReader {
+        ArxivAtom.Page read(int start) throws IOException;
+    }
+
+    /** 对完整解析的页逐页核对位置，保留本地比较证据。失败时调用方仅提交运行证据。 */
+    static List<ArxivPaper> collectPages(ScanWindow window, List<String> words, Evidence evidence,
+                                         PageReader reader) throws IOException {
+        var papers = new LinkedHashMap<String, ArxivPaper>();
+        var seen = new HashSet<String>();
+        for (int n = 0; n < PAGES; n++) {
+            int start = evidence.visitedPositions;
+            var page = reader.read(start);
+            int count = page.papers().size();
+            evidence.pages.add(new PageCount(page.start(), page.total(), count));
+            evidence.paginationDrift |= evidence.platformTotal != null && evidence.platformTotal != page.total();
+            evidence.platformTotal = page.total();
+            if (page.start() != start || count > SIZE) {
+                evidence.paginationDrift = true;
+                evidence.remainingPositions = null;
+                throw new IOException("arXiv 分页偏移或容量异常");
+            }
+            int distinctBefore = seen.size();
+            for (var paper : page.papers()) {
+                evidence.valid++;
+                String key = paper.baseId() + "v" + paper.version();
+                if (!seen.add(key)) evidence.paginationDrift = true;
+                if (window.contains(Instant.parse(paper.published())) && matches(paper, words)) {
+                    evidence.matched++;
+                    papers.putIfAbsent(key, paper);
+                }
+            }
+            evidence.visitedPositions += count;
+            evidence.distinctVersions = seen.size();
+            evidence.selectedVersions = papers.size();
+            int left = page.total() - evidence.visitedPositions;
+            evidence.paginationDrift |= left < 0 || count == 0 && left > 0;
+            evidence.remainingPositions = evidence.paginationDrift ? null : left;
+            if (count > 0 && seen.size() == distinctBefore) throw new IOException("arXiv 整页重放");
+            if (left <= 0 || count == 0) {
+                evidence.coverageComplete = !evidence.paginationDrift;
+                evidence.reason = evidence.coverageComplete ? "达到本次查询返回的总数" : "有限覆盖：分页漂移或总数冲突";
+                break;
+            }
+            evidence.reason = evidence.paginationDrift ? "有限覆盖：达到页数预算且存在分页漂移" : "有限覆盖：达到页数预算";
+        }
+        return List.copyOf(papers.values());
     }
 
     /** cs.SE（含交叉收录）直接入选，其他监控类别同时检查题名及摘要的连续短语。 */

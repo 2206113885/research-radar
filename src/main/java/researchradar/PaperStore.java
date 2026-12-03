@@ -50,7 +50,7 @@ final class PaperStore {
             papers = source.collect(window, evidence);
         } catch (IOException failure) {
             evidence.outcome = "采集失败";
-            evidence.reason = failure.getMessage();
+            evidence.reason = "覆盖未完成：" + failure.getMessage();
             papers = List.of();
         }
         save(papers, evidence, clock);
@@ -69,13 +69,23 @@ final class PaperStore {
             var now = Timestamp.from(clock.instant());
             try (var insert = c.prepareStatement("INSERT INTO paper VALUES (?,?,?) ON CONFLICT DO NOTHING");
                  var touch = c.prepareStatement("UPDATE paper SET last_seen=greatest(last_seen,?) WHERE base_id=?");
+                 var highest = c.prepareStatement("SELECT coalesce(max(version),0) FROM paper_version WHERE base_id=?");
                  var version = c.prepareStatement("INSERT INTO paper_version VALUES (?,?,?::jsonb) ON CONFLICT DO NOTHING");
-                 var refresh = c.prepareStatement("UPDATE paper_version SET metadata=?::jsonb WHERE base_id=? AND version=?")) {
+                 var refresh = c.prepareStatement("UPDATE paper_version SET metadata=?::jsonb WHERE base_id=? AND version=? AND metadata IS DISTINCT FROM ?::jsonb")) {
                 // 一轮中同一基础编号只分类一次；若同时见到旧版和未见版本，归入版本变化。
                 var fresh = new HashSet<String>();
                 var changed = new HashSet<String>();
                 var observed = new LinkedHashMap<String,List<Integer>>();
+                // 记录写入本轮任何版本前的最高号，分类不受同批 v2/v3 到达顺序影响。
+                var baseline = new LinkedHashMap<String,Integer>();
                 for (var p : papers) {
+                    if (!baseline.containsKey(p.baseId())) {
+                        highest.setString(1, p.baseId());
+                        try (var row = highest.executeQuery()) {
+                            row.next();
+                            baseline.put(p.baseId(), row.getInt(1));
+                        }
+                    }
                     observed.computeIfAbsent(p.baseId(), key -> new ArrayList<>()).add(p.version());
                     insert.setString(1, p.baseId());
                     insert.setTimestamp(2, now);
@@ -90,15 +100,22 @@ final class PaperStore {
                     version.setString(1, p.baseId());
                     version.setInt(2, p.version());
                     version.setString(3, json);
+                    String observation;
                     if (version.executeUpdate() == 1) {
-                        if (!fresh.contains(p.baseId())) changed.add(p.baseId());
+                        if (fresh.contains(p.baseId())) observation = "首次发现";
+                        else {
+                            changed.add(p.baseId());
+                            observation = p.version() > baseline.get(p.baseId()) ? "新发现更高版本" : "补录较低历史版本";
+                        }
                     } else {
                         // 同版本也可能后补 DOI 或出版信息，保留其最新返回值。
                         refresh.setString(1, json);
                         refresh.setString(2, p.baseId());
                         refresh.setInt(3, p.version());
-                        refresh.executeUpdate();
+                        refresh.setString(4, json);
+                        observation = refresh.executeUpdate() == 0 ? "同版本重复确认" : "同版本元数据更新";
                     }
+                    evidence.versionObservations.add(new ArxivScan.VersionObservation(p.baseId(), p.version(), observation));
                 }
                 evidence.fresh = fresh.size();
                 evidence.changed = changed.size();
@@ -122,7 +139,7 @@ final class PaperStore {
     }
 
     /** 一篇论文最高已观察版本的元数据、版本号清单与本机发现时间。 */
-    record Item(ArxivPaper paper, List<Integer> versions, String firstSeen, String lastSeen) {}
+    record Item(ArxivPaper paper, List<Integer> versions, String firstSeen, String lastSeen, String verifiedPdfUrl) {}
     /** 对同一筛选条件的完整计数与当前页。 */
     record Page(long total, List<Item> items) {}
 
@@ -152,9 +169,12 @@ final class PaperStore {
                 try (var r = count.executeQuery()) { r.next(); total = r.getLong(1); }
                 var items = new ArrayList<Item>();
                 try (var r = rows.executeQuery()) {
-                    while (r.next()) items.add(new Item(HistoryDatabase.JSON.readValue(r.getString(1), ArxivPaper.class),
-                            List.of((Integer[]) r.getArray(4).getArray()), r.getTimestamp(2).toInstant().toString(),
-                            r.getTimestamp(3).toInstant().toString()));
+                    while (r.next()) {
+                        var paper = HistoryDatabase.JSON.readValue(r.getString(1), ArxivPaper.class);
+                        items.add(new Item(paper, List.of((Integer[]) r.getArray(4).getArray()),
+                                r.getTimestamp(2).toInstant().toString(), r.getTimestamp(3).toInstant().toString(),
+                                paper.verifiedPdfUrl()));
+                    }
                 }
                 return new Page(total, List.copyOf(items));
             }
