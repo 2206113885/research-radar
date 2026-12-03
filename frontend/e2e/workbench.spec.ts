@@ -213,3 +213,23 @@ test('数据库断开时的诊断和失败任务', async ({ page }) => {
   await expect(page.getByRole('heading', { name: /FAILED/ })).toBeVisible({timeout:15000})
   await expect(page.getByText('数据库前置检查', { exact: true })).toBeVisible()
 })
+
+// 通过最终 Web JAR 发起采集，跨刷新查询数据库里的作者、分类、版本与实际链接。
+test('论文雷达采集与检索', async ({page}) => {
+  await page.goto('/')
+  await page.getByRole('link',{name:'论文雷达'}).click()
+  await page.getByRole('button',{name:'扫描 arXiv'}).click()
+  await expect(page.getByText(/新发现 1/)).toBeVisible({timeout:20000})
+  await page.getByLabel('学科类别').selectOption('cs.HC')
+  await page.getByLabel('时间排序').selectOption('updated')
+  await page.getByLabel('检索词').fill('code review')
+  await page.getByRole('button',{name:'检索',exact:true}).click()
+  await page.reload()
+  await expect(page.getByRole('heading',{name:'Test generation & code review'})).toBeVisible()
+  await page.getByText('摘要与版本').click()
+  await expect(page.getByText('A. Chen、B. Li')).toBeVisible()
+  await expect(page.getByText('v1',{exact:true})).toBeVisible()
+  await expect(page.getByRole('link',{name:'arXiv 摘要页'})).toHaveAttribute('href','https://arxiv.org/abs/2612.01234v1')
+  await page.getByLabel('学科类别').selectOption('cs.SE')
+  await expect(page.getByText('当前条件下没有论文。')).toBeVisible()
+})

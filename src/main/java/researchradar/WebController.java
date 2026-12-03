@@ -55,7 +55,7 @@ final class WebController {
 
     /** @param parameters 原始多值参数 @param name 期望的键 @param fallback 缺键时的默认值
      * @return 单个原值；重复键存在歧义，空串交给该参数自己的规则处理 */
-    private static String parameter(MultiValueMap<String, String> parameters, String name, String fallback) {
+    static String parameter(MultiValueMap<String, String> parameters, String name, String fallback) {
         var values = parameters.get(name);
         if (values == null) return fallback;
         if (values.size() != 1) throw new WebCandidateQuery.InvalidParameter("同一查询参数只能出现一次：" + name);

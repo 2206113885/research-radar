@@ -15,6 +15,10 @@ public final class LoopbackScanInitializer implements ApplicationContextInitiali
         var command = new SourcesScanCommand(new ZenodoSource(new ZenodoClient(URI.create(base + "/records"), timeout)),
                 new DataCiteSource(new DataCiteClient(URI.create(base + "/dois"), timeout)), Path.of("config/keywords.txt"));
         // 等配置类解析出 Bean 定义后再提供实例，避免定义登记时清除过早放入的单例。
-        context.addBeanFactoryPostProcessor(factory -> factory.registerSingleton("scanCommand", command));
+        context.addBeanFactoryPostProcessor(factory -> {
+            factory.registerSingleton("scanCommand", command);
+            factory.registerSingleton("paperClock", java.time.Clock.fixed(java.time.Instant.parse("2026-12-02T00:00:00.123Z"),java.time.ZoneOffset.UTC));
+            factory.registerSingleton("paperSource", new ArxivScan(URI.create(base + "/atom"),Path.of("arxiv.lock"),Path.of("paper-words")));
+        });
     }
 }

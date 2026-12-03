@@ -17,7 +17,7 @@ import org.springframework.context.annotation.Import;
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 @Import({WebController.class, WebService.class, WebErrors.class, WebScanController.class,
-        WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
+        WebPaperController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
     static final Path DATA = Path.of("data");
@@ -32,6 +32,13 @@ public class WebApplication {
     WebRepository repository() {
         return new WebRepository(System.getenv());
     }
+
+    /** 论文与数据集分别持有来源和仓库，仅共用数据库连接配置。 */
+    @Bean PaperStore paperStore() { return new PaperStore(System.getenv()); }
+
+    /** 论文端点和真实 UTC 时钟在测试装配时可独立替换。 */
+    @Bean ArxivScan paperSource() { return new ArxivScan(); }
+    @Bean Clock paperClock() { return Clock.systemUTC(); }
 
     /** @return 与 CLI 相同的两个正式客户端、词表和分页业务，调用时才发出网络请求 */
     @Bean

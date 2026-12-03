@@ -32,15 +32,20 @@ record KeywordConfig(String source, boolean bundled, DatasetFilter filter) {
      * @throws IOException 无法读取所选文件、UTF-8 无效或没有有效关键词
      */
     static KeywordConfig load(Path override) throws IOException {
+        return load(override, RESOURCE);
+    }
+
+    /** 按业务选择内置词表，文件优先级和严格 UTF-8 校验保持一致。 */
+    static KeywordConfig load(Path override, String resource) throws IOException {
         // NOFOLLOW_LINKS 将悬空的最终链接视为已配置。权限不足、无法确认存在性时也尝试用户路径。
         boolean bundled = Files.notExists(override, LinkOption.NOFOLLOW_LINKS);
-        String source = bundled ? "内置资源 classpath:" + RESOURCE : "自定义文件 " + override;
+        String source = bundled ? "内置资源 classpath:" + resource : "自定义文件 " + override;
         try {
             if (!bundled && !Files.isRegularFile(override)) {
                 throw new IOException("需要可读取的普通文件");
             }
             // ClassLoader 直接打开类路径中的条目，可以从已打包的 JAR 读取，无需解压文件。
-            try (InputStream input = bundled ? KeywordConfig.class.getClassLoader().getResourceAsStream(RESOURCE)
+            try (InputStream input = bundled ? KeywordConfig.class.getClassLoader().getResourceAsStream(resource)
                     : Files.newInputStream(override)) {
                 if (input == null) {
                     throw new IOException("类路径中缺少默认词表");

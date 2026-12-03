@@ -12,6 +12,7 @@
 .env.*
 /config/local/
 /config/keywords.txt
+/config/paper-keywords.txt
 /private/
 # 默认历史、相邻的锁文件和写入中的临时文件
 /data/

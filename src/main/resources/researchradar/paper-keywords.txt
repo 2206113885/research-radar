@@ -1,0 +1,17 @@
+# 交叉类别的题名或摘要须命中。cs.SE 收录整个类别。
+software engineering
+mining software repositories
+coding agent
+agentic software engineering
+software testing
+test generation
+program repair
+software maintenance
+software evolution
+code review
+continuous integration
+continuous delivery
+CI/CD
+requirements engineering
+technical debt
+code generation

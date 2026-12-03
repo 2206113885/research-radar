@@ -664,3 +664,11 @@ summary {
 @media(max-width:760px) {
   .resource-row { grid-template-columns: minmax(0,1fr); padding: 12px 16px; }
 }
+
+/* 论文题名和摘要可包含长公式；控件在窄屏换行，原始段落保留硬换行。 */
+.paper-filters { display:flex; align-items:end; flex-wrap:wrap; gap:1rem }
+.paper-filters label { display:grid; gap:.35rem }
+.paper-entry { border-top:1px solid #d5ded9; padding:1rem 0; overflow-wrap:anywhere }
+.paper-entry h3 { margin:.25rem 0 }
+.paper-entry details { margin:.6rem 0 }
+.paper-summary { white-space:pre-wrap }

@@ -1,5 +1,15 @@
 # Research Radar 学习笔记
 
+## V0.4.2 · 从一条 Atom entry 追踪到论文列表
+
+打开合成样本，先找 `feed` 和它的子节点 `entry`。Atom 是用 XML 表达订阅条目的约定，整页是一个 feed，论文是其中的 entry。XML 同时使用元素文本、属性以及重复出现的子元素。比如作者名在 `author/name` 的文本里，类别在 `category` 的 `term` 属性里。JSON 通常用对象属性和数组表达这些关系。把 XML 文本直接当成 JSON 键值对，会丢掉署名次序或属性。[合成 Atom](../src/test/resources/arxiv/page.xml)
+
+根元素的默认命名空间属于 Atom，`ax:primary_category` 属于 arXiv 扩展，`o:totalResults` 属于 OpenSearch。前缀由响应作者选定。Java 按命名空间 URI 和局部名称读取直接子元素，因此把 `ax` 改名也能通过测试。XML 解析器还可能根据文档声明读取实体。本项目从内存中的完整正文解析，关闭 DTD、外部实体、外部 schema 和 XInclude，并在网络接收阶段限制单页正文大小。[解析器](../src/main/java/researchradar/ArxivAtom.java)
+
+跟踪样本 `2612.01234v1`。基础编号标识论文，末尾整数标识这一次版本。再次看见 v1 时，重复观察归到已有行；观察到 v2 时，在同一论文下追加一行。首次提交时间、版本更新时间由平台给出；首次发现和最近发现由本机观察时钟记录。这四个时刻回答不同的问题。一次按首次提交时间检索的扫描，只对窗口内实际返回的修订提供证据。
+
+可以先运行 `./mvnw -Dtest=ArxivScanTest test`。回环服务器第一次返回 503，再返回第一页和第二页，它记录三次到达时刻。若只在翻页处等待，首次重试会过快。把等待放进每次实际 GET 的入口，再用文件锁在本机同一用户的多个进程之间互斥，重试和翻页便遵守同一约束。机器之外的其他客户端仍需由使用者统筹限速。[arXiv API 手册](https://info.arxiv.org/help/api/user-manual.html) · [服务条款](https://info.arxiv.org/help/api/tou.html)
+
 ## V0.4.1 · 输入、观察和提交分别在何时生效
 
 **试一次快速翻页。** 在第二页输入“复现”并立即点下一页。受控输入用 `draft` 立刻显示文字，300 毫秒的定时器负责延后查询。此时翻页按钮对应旧结果，处理器会同时取出草稿、清掉旧页号，向 URL 提交新词，再让数据库返回新结果第一页。中文输入法从 compositionstart 到 compositionend 期间，键入拼音可能出现较长停顿，页面等待选字，再开始防抖计时。

@@ -73,8 +73,13 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             ZenodoClientTest.reply(exchange, 200, DataCiteFixtures.single(DataCiteFixtures.first()));
         });
         server.createContext("/records", exchange -> ZenodoClientTest.reply(exchange, 200, records.toString()));
+        server.createContext("/atom", exchange -> ZenodoClientTest.reply(exchange, 200, ArxivScanTest.xml()));
         try {
             start(server.getAddress().getPort());
+            // 故意使数据集词表无效，验证论文页面的写开关、配置与查询均可独立使用。
+            var datasetWords = Files.createDirectories(directory.resolve("config")).resolve("keywords.txt");
+            Files.writeString(datasetWords, "# 无有效数据集词\n");
+            try { browser("论文雷达"); } finally { Files.delete(datasetWords); }
             browser("工作台");
             try (var ddl = connection.createStatement()) {
                 ddl.execute("INSERT INTO scan_run(run_id,event,markdown) VALUES "

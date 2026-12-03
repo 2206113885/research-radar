@@ -75,8 +75,20 @@ final class RequestBudget {
      * @return 首次或重试成功取得的响应
      * @throws IOException 永久错误、预算耗尽、第二次暂时故障或中断 */
     HttpResponse<String> get(MetadataHttpClient http, URI uri, String accept) throws IOException {
+        return get(http, uri, accept, () -> {});
+    }
+
+    /** 每次实际 GET（包含重试）之前执行来源专用限速，再重新核对剩余预算。 */
+    interface BeforeAttempt {
+        void await() throws IOException;
+    }
+
+    /** 与普通分页共享截止时间、Retry-After 与重试计数。 */
+    HttpResponse<String> get(MetadataHttpClient http, URI uri, String accept, BeforeAttempt pace) throws IOException {
         for (int retry = 0; ; retry++) {
             // 首次 GET 与重试都先核实时限，仅在即将发送时消耗额度。
+            remaining();
+            pace.await();
             var left = remaining();
             if (retry > 0) retries++;
             attempts++;

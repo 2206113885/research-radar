@@ -1,0 +1,14 @@
+<feed xmlns="http://www.w3.org/2005/Atom" xmlns:ax="http://arxiv.org/schemas/atom" xmlns:o="http://a9.com/-/spec/opensearch/1.1/">
+  <o:totalResults>1</o:totalResults><o:startIndex>0</o:startIndex><o:itemsPerPage>25</o:itemsPerPage>
+  <entry>
+    <id>http://arxiv.org/abs/2612.01234v1</id>
+    <title>Test generation &amp; code review</title>
+    <summary>Synthetic study of
+code review.</summary>
+    <author><name>A. Chen</name></author><author><name>B. Li</name></author>
+    <category term="cs.AI"/><category term="cs.HC"/><ax:primary_category term="cs.AI"/>
+    <published>2026-12-01T01:00:00Z</published><updated>2026-12-01T02:00:00Z</updated>
+    <link rel="alternate" type="text/html" href="https://arxiv.org/abs/2612.01234v1"/>
+    <link rel="related" type="application/pdf" href="https://arxiv.org/pdf/2612.01234v1"/>
+  </entry>
+</feed>

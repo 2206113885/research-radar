@@ -30,8 +30,10 @@ final class WebErrors {
         if (failure instanceof SQLException sql) {
             // JDBC 用 SQLSTATE 表达类别。格式前提与网络故障可分别处理，其他 SQL 缺陷走 500。
             String state = sql.getSQLState();
+            if ("P0042".equals(state))
+                return error(503, "PAPER_SCHEMA_NOT_READY", "论文雷达需要关系模型 3，请在备份后显式升级");
             if ("55000".equals(state) || "42P01".equals(state) || "42703".equals(state) || "3F000".equals(state))
-                return error(503, "SCHEMA_NOT_READY", "需要已显式初始化并导入历史的关系模型 2");
+                return error(503, "SCHEMA_NOT_READY", "需要已显式初始化并导入历史的关系模型 2 或 3");
             if (state == null || state.startsWith("08") || state.startsWith("28") || state.startsWith("53")
                     || state.startsWith("57") || state.startsWith("58") || state.equals("3D000")
                     || state.equals("42501") || state.equals("55P03"))

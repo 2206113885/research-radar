@@ -48,7 +48,7 @@ final class WebConfigController {
             return ResponseEntity.ok(new Config(keywords, keywords.size(), config.bundled() ? "BUILTIN" : "LOCAL",
                     ScanWindow.LENGTH.toHours(), List.of(new Source(command.first()), new Source(command.second())),
                     MetadataHttpClient.REQUEST_TIMEOUT.toSeconds(), RequestBudget.SOURCE_LIMIT.toSeconds(),
-                    RequestBudget.EXTRA_ATTEMPTS, RequestBudget.RETRIES_PER_PAGE, enabled, HistoryDatabase.MODEL_VERSION));
+                    RequestBudget.EXTRA_ATTEMPTS, RequestBudget.RETRIES_PER_PAGE, enabled, HistoryDatabase.DATASET_MIN_VERSION));
         } catch (IOException invalid) {
             return ResponseEntity.status(503).body(new WebDto.Error("KEYWORDS_UNAVAILABLE", "有效词表无法读取或没有有效关键词"));
         }

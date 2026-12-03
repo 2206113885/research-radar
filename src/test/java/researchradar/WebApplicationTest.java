@@ -69,7 +69,7 @@ class WebApplicationTest {
             "candidates?q=a&q=b", "candidates?channel=ZENODO&channel=ZENODO",
             "candidates?sort=id-asc&sort=lastSeen-desc", "candidates?page=0&page=0", "candidates?size=1&size=1",
             "candidates?channel=zenodo", "candidates?channel=", "candidates?sort=", "candidates?sort=id",
-            "candidates?q=%00", "candidates?page=x", "candidates/abc", "candidates/-1"})
+            "papers?q=%00", "papers?sort=oops", "papers?size=0", "papers?page=1&page=2", "candidates?q=%00", "candidates?page=x", "candidates/abc", "candidates/-1"})
     void rejectsInvalidInput(String path) throws Exception {
         var response = get(path);
         assertEquals(400, response.statusCode());

@@ -8,9 +8,11 @@ import { Candidates, CandidateDetail } from './pages/Candidates'
 import { Runs, RunDetail } from './pages/Runs'
 import { Scans } from './pages/Scans'
 import { Settings } from './pages/Settings'
+import { Papers } from './pages/Papers'
 const nav = [
   ['/', '监控总览', '◉'],
   ['/candidates', '资源检索', '⌕'],
+  ['/papers', '论文雷达', '▤'],
   ['/scans', '扫描任务', '◎'],
   ['/runs', '运行历史', '≡'],
   ['/settings', '监控配置', '⚙']
@@ -43,7 +45,7 @@ function Layout() {
       </NavLink>)}</nav>
       <div className="side-foot">
         <span className="dot" /> 本机工作台
-        <small>V0.4.1</small>
+        <small>V0.4.2</small>
       </div>
     </aside>
     <div className="workspace">
@@ -66,6 +68,7 @@ export default function App() {
       <Route index element={<Overview />} />
       <Route path="candidates" element={<Candidates />} />
       <Route path="candidates/:id" element={<CandidateDetail />} />
+      <Route path="papers" element={<Papers />} />
       <Route path="scans" element={<Scans />} />
       <Route path="runs" element={<Runs />} />
       <Route path="runs/:runId" element={<RunDetail />} />
