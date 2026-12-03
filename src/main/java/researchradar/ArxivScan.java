@@ -37,7 +37,7 @@ final class ArxivScan {
 
     /** 正式依赖：词表随运行目录变化，限速锁在用户目录保持固定。 */
     ArxivScan() {
-        this(ENDPOINT, Path.of(System.getProperty("user.home"), ".research-radar-arxiv.lock"),
+        this(ENDPOINT, ArxivAccess.DEFAULT_LOCK,
                 Path.of("config", "paper-keywords.txt"));
     }
 

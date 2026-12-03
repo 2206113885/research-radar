@@ -1,10 +1,10 @@
 -- JDBC 在新建的项目 schema 中一次执行全部 DDL。格式号属于关系模型，和文件的版本号独立。
 CREATE TABLE migration_state (
     singleton boolean PRIMARY KEY CHECK (singleton),
-    format_version integer NOT NULL CHECK (format_version = 3),
+    format_version integer NOT NULL CHECK (format_version = 4),
     imported boolean NOT NULL
 );
-INSERT INTO migration_state VALUES (true, 3, false);
+INSERT INTO migration_state VALUES (true, 4, false);
 
 -- g、s、n、p 分别是候选、组内来源、来源内快照与时期的零基位置。
 -- identity 存储带 kind 的小对象，DOI 键由 Java 领域层按 ASCII 规则计算。

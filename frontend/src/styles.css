@@ -672,3 +672,7 @@ summary {
 .paper-entry h3 { margin:.25rem 0 }
 .paper-entry details { margin:.6rem 0 }
 .paper-summary { white-space:pre-wrap }
+
+/* 逐页文本保留换行，长公式和版本链接在窄窗口内换行。 */
+.page-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
+.version-link { display: inline-block; padding: .25rem .5rem; }

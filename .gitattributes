@@ -1,3 +1,5 @@
 # 两个官方启动脚本按各自平台的行尾约定检出。
 mvnw text eol=lf
 mvnw.cmd text eol=crlf
+# 合成 PDF 的交叉引用偏移依赖精确字节，所有平台均按二进制检出。
+*.pdf binary

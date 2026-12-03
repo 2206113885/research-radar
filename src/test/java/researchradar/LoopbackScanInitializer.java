@@ -18,6 +18,8 @@ public final class LoopbackScanInitializer implements ApplicationContextInitiali
         context.addBeanFactoryPostProcessor(factory -> {
             factory.registerSingleton("scanCommand", command);
             factory.registerSingleton("paperClock", java.time.Clock.fixed(java.time.Instant.parse("2026-12-02T00:00:00.123Z"),java.time.ZoneOffset.UTC));
+            factory.registerSingleton("pdfCache",new PdfCache(Path.of("data/papers"),URI.create(base + "/pdf/"),
+                    Path.of("arxiv.lock"),java.time.Duration.ofSeconds(15),PdfCache.MAX_BYTES));
             factory.registerSingleton("paperSource", new ArxivScan(URI.create(base + "/atom"),Path.of("arxiv.lock"),Path.of("paper-words")));
         });
     }

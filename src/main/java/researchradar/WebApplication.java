@@ -17,7 +17,7 @@ import org.springframework.context.annotation.Import;
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 @Import({WebController.class, WebService.class, WebErrors.class, WebScanController.class,
-        WebPaperController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
+        WebPaperController.class, WebFullTextController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
     static final Path DATA = Path.of("data");
@@ -35,6 +35,10 @@ public class WebApplication {
 
     /** 论文与数据集分别持有来源和仓库，仅共用数据库连接配置。 */
     @Bean PaperStore paperStore() { return new PaperStore(System.getenv()); }
+
+    /** 全文与元数据共用连接配置和 arXiv 锁，缓存目录由服务确定。 */
+    @Bean PdfCache pdfCache() { return new PdfCache(); }
+    @Bean FullTextStore fullTextStore(PdfCache cache) { return new FullTextStore(System.getenv(),cache); }
 
     /** 论文端点和真实 UTC 时钟在测试装配时可独立替换。 */
     @Bean ArxivScan paperSource() { return new ArxivScan(); }

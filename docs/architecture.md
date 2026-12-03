@@ -1,5 +1,15 @@
 # Research Radar 架构
 
+## V0.4.3 · 版本、文件和页证据
+
+`WebFullTextController` 从路径获取基础编号与版本，公共过滤器检查本机写权限。控制器读取 `paper_version` 指定行，由 `ArxivPaper` 校验平台原始 PDF 链接。通过校验后才接纳到单线程执行器中。GET 能在模型 3 读取旧版本摘要，模型 4 增加缓存证据和页正文。
+
+`FullTextStore.fetch` 打开该版本的 PostgreSQL 事务咨询锁。相同 schema 的两个进程不能同时发布同一版本。已有登记先核对本地文件名、大小和 SHA-256。首次获取时 `PdfCache` 使用共享 arXiv 锁访问 `export.arxiv.org`，拒绝重定向，流式写同目录临时文件。获取完成后先计算哈希，再交给解析子进程，返回时复核哈希。
+
+`PdfExtraction` 使用 PDFBox 的严格 PDFParser 和 PDFTextStripper，通过文件传给父进程按物理页排序的列表。父进程用硬链接将临时文件发布到固定目录，目标已存在会报冲突。事务保存摘要和全部页后才提交。进程崩溃可能留下未登记 PDF 或临时文件。再次运行会识别最终位置的孤立文件，停止处理，保留证据。临时文件名以 `.processing-` 开头，正常异常返回均清理，强制终止后应停写并核对后清理。
+
+`paper_fulltext(base_id,version)` 引用 `paper_version`。页表的外键同时引用基础编号、版本、sha256。Java 调用 `FullTextStore.page(id,version,n)` 会核对文件并返回页码、哈希、解析器及原始文字，后续分析可以凭这些字段引用证据。[关系表定义](../src/main/resources/researchradar/db/fulltext.sql) · [全文仓库](../src/main/java/researchradar/FullTextStore.java)
+
 ## V0.4.2.1 · 覆盖、互斥和可信版本地址
 
 `ArxivScan.collectPages` 根据已核对的偏移读取下一页；正式读取器将每次 GET（含重试）交给同一个 RequestBudget。公开的每页总数是观察值。完整覆盖要求已核对位置达到平台总数、身份无重叠、分页信号一致。若第三页出错，前两页的计数仍会进入失败事件，论文事务只在完整采集或正常限额停止后保存版本。单轮预算为 25 × 12，保留三分钟的来源时限。

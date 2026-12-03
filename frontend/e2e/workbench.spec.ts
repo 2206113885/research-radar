@@ -232,6 +232,32 @@ test('论文雷达采集与检索', async ({page}) => {
   await expect(page.getByRole('link',{name:'arXiv 摘要页'})).toHaveAttribute('href','https://arxiv.org/abs/2612.01234v1')
   // 只核对 href，不导航至全文；该地址来自服务端对当前版本的校验。
   await expect(page.getByRole('link',{name:'已核验版本 PDF'})).toHaveAttribute('href','https://arxiv.org/pdf/2612.01234v1')
+  // 打开精确版本后显式获取，刷新并切页仍能读回相同证据。
+  await page.getByRole('link',{name:'查看 v1'}).click()
+  await expect(page.getByText('尚未获取',{exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'获取全文'}).click()
+  await expect(page.getByText('Synthetic first page',{exact:true})).toBeVisible({timeout:25000})
+  await page.getByLabel('物理页码').selectOption('2')
+  await page.reload()
+  await expect(page.getByText('Evidence on second page',{exact:true})).toBeVisible()
+  await page.getByLabel('物理页码').selectOption('3')
+  await expect(page.getByText('本页无可提取文字')).toBeVisible()
+  await page.getByRole('link',{name:'返回该论文的版本列表'}).click()
   await page.getByLabel('学科类别').selectOption('cs.SE')
   await expect(page.getByText('当前条件下没有论文。')).toBeVisible()
+})
+
+// 数据库同时保存 v1 与 v2。只有旧版已获取，刷新后页码及版本仍对应同一文件。
+test('切换指定论文版本', async ({page}) => {
+  await page.goto('/papers?q=2612.01234')
+  await expect(page.getByRole('heading',{name:'Version two metadata'})).toBeVisible()
+  await page.getByRole('link',{name:'查看 v1'}).click()
+  await expect(page.getByRole('heading',{name:'Test generation & code review'})).toBeVisible()
+  await page.getByLabel('物理页码').selectOption('2')
+  await page.reload()
+  await expect(page.getByText('Evidence on second page',{exact:true})).toBeVisible()
+  await page.getByRole('link',{name:'返回该论文的版本列表'}).click()
+  await page.getByRole('link',{name:'查看 v2'}).click()
+  await expect(page.getByRole('heading',{name:'Version two metadata'})).toBeVisible()
+  await expect(page.getByText('尚未获取',{exact:true})).toBeVisible()
 })

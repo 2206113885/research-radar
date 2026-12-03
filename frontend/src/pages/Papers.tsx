@@ -82,6 +82,8 @@ export function Papers() {
           <Fields rows={[[ '已观察版本',versions.map(v=>'v'+v).join('、')],['收录类别',p.categories.join('、')],
             ['首次提交',time(p.published)],['最近修订',time(p.updated)],['首次发现',time(firstSeen)],['最近发现',time(lastSeen)],
             ['DOI',value(p.doi)],['出版信息',value(p.journal)],['平台 PDF 地址原文',value(p.pdfUrl)]]}/></details>
+          <p>版本详情与全文 {versions.map(v => <Link key={v} className="version-link"
+            to={'/papers/' + p.baseId.replace('/','~') + '/' + v}>查看 v{v}</Link>)}</p>
           <External url={p.abstractUrl} label="arXiv 摘要页"/> {verifiedPdfUrl ? <External url={verifiedPdfUrl} label="已核验版本 PDF"/> : <span>无已核验的版本 PDF 地址</span>}
         </article>)}
         {!data.items.length && <p>当前条件下没有论文。</p>}

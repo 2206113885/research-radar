@@ -57,6 +57,7 @@ class WebScanJarIT extends WebJarTestServer {
     @Test void writeDisabledByDefault() throws Exception {
         start();
         assertEquals(403, post("scans", "", "X-Radar-Scan", "1").get().statusCode());
+        assertEquals(403, post("paper-versions/2612.01234/1", "", "X-Radar-Scan", "1").get().statusCode());
         get("scans/absent", 404);
         assertFalse(Files.exists(directory.resolve("data")));
     }
@@ -91,6 +92,12 @@ class WebScanJarIT extends WebJarTestServer {
             assertEquals(403, post("scans", "", "Accept", "application/json").get().statusCode());
             assertEquals(400, post("scans?backend=json", "", "X-Radar-Scan", "1").get().statusCode());
             assertEquals(400, post("scans", "{}", "X-Radar-Scan", "1").get().statusCode());
+            // 指定版本也必须通过同一个本机写入边界，额外 URL 参数和正文在控制器前被拒绝。
+            String full = "paper-versions/2612.01234/1";
+            assertEquals(403, post(full, "", "Origin", "https://other.invalid", "X-Radar-Scan", "1").get().statusCode());
+            assertEquals(400, post(full+"?url=other", "", "X-Radar-Scan", "1").get().statusCode());
+            assertEquals(400, post(full, "{}", "X-Radar-Scan", "1").get().statusCode());
+            assertEquals(404, post(full, "", "X-Radar-Scan", "1").get().statusCode());
             var authority = URI.create(base);
             try (var socket = new java.net.Socket("127.0.0.1", authority.getPort())) {
                 socket.setSoTimeout(3000);

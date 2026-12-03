@@ -17,6 +17,21 @@ final class ArxivAccess {
     /** 首页、翻页与重试均从上一响应结束后至少等三秒。 */
     private static final Duration INTERVAL = Duration.ofSeconds(3);
 
+    /** 元数据与全文下载在不同工作目录中也锁住同一文件。 */
+    static final Path DEFAULT_LOCK = Path.of(System.getProperty("user.home"), ".research-radar-arxiv.lock");
+
+    /** 将服务器要求的下一次允许时间保存在锁文件旁，跨进程和重启生效。调用者持有锁。 */
+    static void defer(Path path, String header) throws IOException {
+        var now = java.time.Instant.now();
+        var delay = RequestBudget.retryDelay(header, now);
+        if (delay.isPositive()) {
+            long until = now.getEpochSecond() + Math.min(delay.getSeconds(), Long.MAX_VALUE - now.getEpochSecond());
+            // POSIX 文件锁要求持锁期间不能另开并关闭同文件通道，冷却证据使用独立邻文件。
+            java.nio.file.Files.writeString(path.resolveSibling(path.getFileName() + ".until"), Long.toString(until),
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS);
+        }
+    }
+
     private ArxivAccess() {}
 
     /** 当前一轮的网络工作；返回前必须已收齐或取消最后一个响应。 */
@@ -31,6 +46,11 @@ final class ArxivAccess {
         try (var channel = FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
                 LinkOption.NOFOLLOW_LINKS); var lock = channel.tryLock()) {
             if (lock == null) throw new IOException("另一进程的论文扫描正在进行");
+            var cooldown = path.resolveSibling(path.getFileName() + ".until");
+            if (java.nio.file.Files.exists(cooldown)) {
+                long until = Long.parseLong(java.nio.file.Files.readString(cooldown));
+                if (until >= java.time.Instant.now().getEpochSecond()) throw new IOException("arXiv 要求等待 Retry-After");
+            }
             return work.run();
         } catch (OverlappingFileLockException busy) {
             throw new IOException("本 JVM 的论文锁已被占用", busy);

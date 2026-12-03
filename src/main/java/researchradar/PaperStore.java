@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 只操作关系模型 3 的论文表，连接按操作取得并关闭。 */
+/** 操作关系模型 3、4 的论文表，连接按操作取得并关闭。 */
 final class PaperStore {
     /** 来自进程的固定数据库环境，绝不接受浏览器指定目标。 */
     private final Map<String, String> env;
@@ -21,7 +21,7 @@ final class PaperStore {
     PaperStore(Map<String, String> env) { this.env = Map.copyOf(env); }
 
     /** 配置项目命名空间和事务时限，模型 1/2 需要显式升级才能使用论文模块。 */
-    private void prepare(Connection c, boolean readOnly) throws SQLException {
+    void prepare(Connection c, boolean readOnly) throws SQLException {
         c.setReadOnly(readOnly);
         if (readOnly) c.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
         c.setAutoCommit(false);
@@ -29,7 +29,7 @@ final class PaperStore {
         try (var s = c.createStatement()) {
             s.execute("SET LOCAL lock_timeout='3s'");
             s.execute("SET LOCAL statement_timeout='30s'");
-            try (var r = s.executeQuery("SELECT 1 FROM migration_state WHERE singleton AND format_version=3")) {
+            try (var r = s.executeQuery("SELECT 1 FROM migration_state WHERE singleton AND format_version BETWEEN 3 AND 4")) {
                 if (!r.next()) throw new SQLException("论文雷达需要关系模型 3，请先备份并显式升级", "P0042");
             }
         }

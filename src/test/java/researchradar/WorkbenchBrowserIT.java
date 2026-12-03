@@ -73,6 +73,7 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             ZenodoClientTest.reply(exchange, 200, DataCiteFixtures.single(DataCiteFixtures.first()));
         });
         server.createContext("/records", exchange -> ZenodoClientTest.reply(exchange, 200, records.toString()));
+        server.createContext("/pdf/2612.01234v1",PdfPipelineTest::pdf);
         server.createContext("/atom", exchange -> ZenodoClientTest.reply(exchange, 200, ArxivScanTest.xml()));
         try {
             start(server.getAddress().getPort());
@@ -80,6 +81,12 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             var datasetWords = Files.createDirectories(directory.resolve("config")).resolve("keywords.txt");
             Files.writeString(datasetWords, "# 无有效数据集词\n");
             try { browser("论文雷达"); } finally { Files.delete(datasetWords); }
+            // 新版标题可区分两版；浏览器必须能从最新记录返回已缓存的旧版。
+            var newer = ArxivAtom.parse(ArxivScanTest.xml().replace("v1","v2")
+                    .replace("Test generation &amp; code review","Version two metadata")).papers();
+            new PaperStore(env).save(newer,new ArxivScan.Evidence(java.util.UUID.randomUUID(),DataCiteFixtures.WINDOW),
+                    java.time.Clock.systemUTC());
+            browser("切换指定论文版本");
             browser("工作台");
             try (var ddl = connection.createStatement()) {
                 ddl.execute("INSERT INTO scan_run(run_id,event,markdown) VALUES "

@@ -1,0 +1,63 @@
+// 指定版本页面从 URL 恢复身份和页码。全文证据与本机写入分开请求，查阅和刷新只发送 GET。
+import { Link, useParams, useSearchParams } from 'react-router'
+import { useQuery, useMutation } from '@tanstack/react-query'
+import { request } from '../api/client'
+import { shape, str, num, list, bool, nullable } from '../api/decode'
+import { useRead } from '../api/queries'
+import { External, Fields, Heading, Problem, Result, time } from '../components/Common'
+
+/** 只接收服务端已解码的当前版本字段，空证据代表尚未成功登记。 */
+const task = shape({stage:str,active:bool})
+const evidence = shape({state:str,downloadState:str,url:str,fetchedAt:nullable(str),sha256:nullable(str),bytes:num,parser:nullable(str),
+  parsedAt:nullable(str),pages:nullable(num),extracted:num,blank:num,characters:num,license:str})
+const view = shape({enabled:bool, task:nullable(task), detail:shape({supported:bool,integrity:str,
+  verifiedPdfUrl:nullable(str), evidence:nullable(evidence), paper:shape({baseId:str,version:num,title:str,
+    summary:str,authors:list(str),abstractUrl:str,pdfUrl:nullable(str)})})})
+const pageText = shape({page:num,text:str,characters:num,blank:bool,sha256:str})
+
+/** 仅轮询当前任务。用户选页时使用带页码的独立缓存键，避免展示其它页的结果。 */
+export function PaperDetail() {
+  const {id,version} = useParams()
+  const path = 'paper-versions/' + encodeURIComponent(id ?? '') + '/' + encodeURIComponent(version ?? '')
+  const [params,setParams] = useSearchParams()
+  const current = Number(params.get('page') ?? 1)
+  const detail = useQuery({queryKey:[path], queryFn:({signal}) => request(path,view,{signal}),
+    refetchInterval:q => q.state.data?.task?.active ? 900 : false})
+  const fetchPdf = useMutation({mutationFn:() => request(path,task,{method:'POST',status:202}),retry:false,
+    onSettled:() => detail.refetch()})
+  const e = detail.data?.detail.evidence
+  const readable = detail.isSuccess && !!e && !detail.data?.detail.integrity && current >= 1 && current <= e.extracted
+  const page = useRead(path + '/pages/' + current,pageText,readable)
+  return <>
+    <Link to={'/papers?' + new URLSearchParams({q:(id ?? '').replace('~','/')})}>返回该论文的版本列表</Link>
+    <Result query={detail}>{({detail:d,task:t,enabled}) => <>
+      <Heading title={d.paper.title}/>
+      <p>arXiv:{d.paper.baseId}v{d.paper.version} · {d.paper.authors.join('、')}</p>
+      <section className="panel"><h2>摘要</h2><p className="paper-summary">{d.paper.summary}</p>
+        <External url={d.paper.abstractUrl} label="arXiv 摘要页"/> {d.verifiedPdfUrl && <External url={d.verifiedPdfUrl} label="核对该版本官方 PDF"/>}
+      </section>
+      <section className="panel"><h2>全文证据</h2>
+        <p role="status">{d.integrity ? '缓存完整性异常 · ' + d.integrity : t?.stage || e?.state || '尚未获取'}</p>
+        {!d.supported && <p>全文需要显式升级至关系模型 4。</p>}
+        {!d.verifiedPdfUrl && <p>该版本缺少可信 PDF 地址。</p>}
+        {!enabled && <p>本机写入开关已关闭。</p>}
+        <button disabled={!enabled || !d.supported || !d.verifiedPdfUrl || !!d.integrity || t?.active || fetchPdf.isPending}
+          onClick={()=>fetchPdf.mutate()}>{e?.sha256 ? '核验缓存' : '获取全文'}</button>
+        {fetchPdf.isError && <Problem error={fetchPdf.error}/>}
+        <Fields rows={[[ '平台 PDF 链接原文', d.paper.pdfUrl ?? '未提供' ]]}/>
+        {e && <Fields rows={[[ '实际请求地址',e.url ],['获取时间',e.fetchedAt ? time(e.fetchedAt) : '未完成'],
+          ['下载状态',e.downloadState],['文件字节数',String(e.bytes)],['SHA-256',e.sha256 ?? '未登记'],['解析器',e.parser ?? '未完成'],
+          ['解析时间',e.parsedAt ? time(e.parsedAt) : '未完成'],['物理页 / 提取页 / 空白页',(e.pages ?? '未知')+' / '+e.extracted+' / '+e.blank],
+          ['提取字符',String(e.characters)],['许可证',e.license]]}/>}
+      </section>
+      {!!e?.extracted && !d.integrity && <section className="panel"><h2>逐页正文</h2>
+        <p>保留 PDF 文本流顺序。双栏、公式和图表可打开官方 PDF 对照。</p>
+        <label>物理页码 <select value={current} onChange={ev=>setParams({page:ev.target.value})}>
+          {Array.from({length:e.extracted},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>
+        {readable && <Result query={page}>{p=>page.isError ? null : p.sha256 !== e.sha256 || p.page !== current
+          ? <p role="alert">本页与当前文件证据不一致。</p> : <><p>第 {p.page} 页 · {p.characters} 字符</p>
+          {p.blank ? <p>本页无可提取文字</p> : <pre className="page-text">{p.text}</pre>}</>}</Result>}
+      </section>}
+    </>}</Result>
+  </>
+}

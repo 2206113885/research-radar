@@ -4,7 +4,7 @@ set -eu
 umask 077
 project=$(CDPATH='' cd -P -- "$(dirname -- "$0")/.." && pwd)
 work=${RADAR_WORK_DIR:-"$project"}
-jar="$project/target/research-radar-0.4.2.1-all.jar"
+jar="$project/target/research-radar-0.4.3-all.jar"
 case "$work" in /*) ;; *) echo 'RADAR_WORK_DIR 需要绝对路径' >&2; exit 2 ;; esac
 # 显式参数只决定 CLI 命令。数据库连接沿用 Web 使用的 RADAR_DB_* 环境。
 case "$#:${1-}" in
