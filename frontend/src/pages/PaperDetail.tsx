@@ -7,6 +7,7 @@ import { useRead } from '../api/queries'
 import { External, Fields, Heading, Problem, Result, time } from '../components/Common'
 
 /** 只接收服务端已解码的当前版本字段，空证据代表尚未成功登记。 */
+import { PaperAnalysisPanel } from './PaperAnalysisPanel'
 const task = shape({stage:str,active:bool})
 const evidence = shape({state:str,downloadState:str,url:str,fetchedAt:nullable(str),sha256:nullable(str),bytes:num,parser:nullable(str),
   parsedAt:nullable(str),pages:nullable(num),extracted:num,blank:num,characters:num,license:str})
@@ -50,7 +51,9 @@ export function PaperDetail() {
           ['解析时间',e.parsedAt ? time(e.parsedAt) : '未完成'],['物理页 / 提取页 / 空白页',(e.pages ?? '未知')+' / '+e.extracted+' / '+e.blank],
           ['提取字符',String(e.characters)],['许可证',e.license]]}/>}
       </section>
-      {!!e?.extracted && !d.integrity && <section className="panel"><h2>逐页正文</h2>
+      <PaperAnalysisPanel key={path} path={path} base={d.paper.baseId} version={d.paper.version}
+        pages={d.integrity ? 0 : e?.extracted ?? 0} onPage={n=>{setParams({page:String(n)}); document.getElementById('page-evidence')?.scrollIntoView()}}/>
+      {!!e?.extracted && !d.integrity && <section id="page-evidence" className="panel"><h2>逐页正文</h2>
         <p>保留 PDF 文本流顺序。双栏、公式和图表可打开官方 PDF 对照。</p>
         <label>物理页码 <select value={current} onChange={ev=>setParams({page:ev.target.value})}>
           {Array.from({length:e.extracted},(_,i)=><option key={i} value={i+1}>{i+1}</option>)}</select></label>

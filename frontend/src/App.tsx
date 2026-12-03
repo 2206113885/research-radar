@@ -10,12 +10,14 @@ import { Scans } from './pages/Scans'
 import { Settings } from './pages/Settings'
 import { Papers } from './pages/Papers'
 import { PaperDetail } from './pages/PaperDetail'
+import { AiSettings } from './pages/AiSettings'
 const nav = [
   ['/', '监控总览', '◉'],
   ['/candidates', '资源检索', '⌕'],
   ['/papers', '论文雷达', '▤'],
   ['/scans', '扫描任务', '◎'],
   ['/runs', '运行历史', '≡'],
+  ['/ai', 'AI 模型', '◇'],
   ['/settings', '监控配置', '⚙']
 ] as const
 function Layout() {
@@ -46,7 +48,7 @@ function Layout() {
       </NavLink>)}</nav>
       <div className="side-foot">
         <span className="dot" /> 本机工作台
-        <small>V0.4.3</small>
+        <small>V0.4.4</small>
       </div>
     </aside>
     <div className="workspace">
@@ -74,6 +76,7 @@ export default function App() {
       <Route path="scans" element={<Scans />} />
       <Route path="runs" element={<Runs />} />
       <Route path="runs/:runId" element={<RunDetail />} />
+      <Route path="ai" element={<AiSettings />} />
       <Route path="settings" element={<Settings />} />
     </Route>
   </Routes>

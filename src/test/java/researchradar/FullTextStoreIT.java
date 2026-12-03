@@ -49,11 +49,17 @@ class FullTextStoreIT extends PostgresTestSchema {
             }
             var path=cache.file(PdfPipelineTest.paper());
             var bytes=Files.readAllBytes(path);
+            var source=store.analysisInput(id,1,"full",0,0);
+            assertEquals(4,source.snapshot().pages().size());
+            assertEquals(Map.of(2,store.page(id,1,2).text()),store.analysisInput(id,1,"full",2,2).snapshot().pages());
+            assertThrows(IOException.class,()->store.analysisInput(id,1,"full",3,4));
+            assertThrows(IOException.class,()->store.analysisInput(id,2,"full",0,0));
             bytes[10]^=1;
             Files.write(path,bytes);
             assertFalse(store.detail(id,1).integrity().isBlank());
             assertThrows(IOException.class,()->store.page(id,1,1));
             assertThrows(IOException.class,()->store.fetch(id,1,s -> fail()));
+            assertThrows(IOException.class,()->store.analysisInput(id,1,"full",1,2));
             Files.delete(path);
             assertTrue(store.detail(id,1).integrity().contains("缺失"));
             assertEquals(1,calls.get());
@@ -99,7 +105,7 @@ class FullTextStoreIT extends PostgresTestSchema {
         String id=PdfPipelineTest.paper().baseId();
         var old=full.detail(id,1).paper();
         try (var sql=connection.createStatement()) {
-            sql.execute("DROP TABLE paper_text_page,paper_fulltext");
+            sql.execute("DROP TABLE paper_analysis,paper_text_page,paper_fulltext");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=3");
             sql.execute("ALTER TABLE migration_state ADD CHECK(format_version=3)");
@@ -111,5 +117,60 @@ class FullTextStoreIT extends PostgresTestSchema {
             assertEquals(history,database.read());
             assertEquals(runs,papers.recent());
         }
+    }
+    /** 往已填充的模型 4 升级，比较版本、PDF、每页正文、候选和事件，并制造真实提交失败。 */
+    @Test void upgradesFourAndPreservesAnalysisEvidence() throws Exception {
+        seed();
+        database.importHistory(new CandidateHistoryStore(file).load());
+        var server=DataCiteFixtures.serve(x->{});
+        server.createContext("/pdf/",PdfPipelineTest::pdf);
+        String id=PdfPipelineTest.paper().baseId();
+        try(var ddl=connection.createStatement()) {
+            var store=new FullTextStore(env,new PdfCache(directory.resolve("cache"),URI.create("http://127.0.0.1:"
+                    +server.getAddress().getPort()+"/pdf/"),directory.resolve("lock"),Duration.ofSeconds(3),10000));
+            store.fetch(id,1,stage->{});
+            ddl.execute("DROP TABLE paper_analysis");
+            ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
+            ddl.execute("UPDATE migration_state SET format_version=4");
+            ddl.execute("ALTER TABLE migration_state ADD CHECK(format_version=4)");
+            var history=new AnalysisHistory(env);
+            assertThrows(SQLException.class,()->history.list(id,1,0));
+            var before=store.analysisInput(id,1,"full",0,0);
+            var other=store.detail(id,2);
+            var datasets=database.read();
+            var runs=new PaperStore(env).recent();
+            assertTrue(database.upgrade());
+            assertEquals(before,store.analysisInput(id,1,"full",0,0));assertEquals(other,store.detail(id,2));
+            assertEquals(runs,new PaperStore(env).recent());assertEquals(datasets,database.read());
+            LlmProvider provider=new LlmProvider() {
+                public List<Model> models(String registration){return List.of(new Model("fixture","合成"));}
+                public Choice selected(){return new Choice("fixture","fixture");}
+                public Output infer(Choice choice,String instructions,String input) throws IOException {
+                    var snapshot=PlanHttp.JSON.readValue(input,PaperAnalysis.Snapshot.class);
+                    return new Output("fixture",PaperAnalysisTest.result(PaperAnalysis.source(snapshot)).toString(),Map.of());
+                }
+            };
+            try(var jobs=new AnalysisJobs(provider,store,history)) {
+                for(int i=0;i<2;i++) {
+                    var t=jobs.start(id,1,"abstract",0,0,false,provider.selected().fingerprint()); awaitJob(jobs);
+                    var report=history.report(t.id());
+                    assertEquals("分析成功",report.entry().state());assertEquals("未报告",report.claims().getFirst().verification());
+                    assertEquals(store.analysisInput(id,1,"abstract",0,0).input(),report.input());
+                }
+                assertTrue(history.list(id,2,0).isEmpty());assertEquals(2,history.list(id,1,0).size());
+                ddl.execute("ALTER TABLE paper_analysis ADD CHECK(mode!='full' OR ended IS NULL)");
+                var t=jobs.start(id,1,"full",1,2,false,provider.selected().fingerprint()); awaitJob(jobs);
+                assertEquals("分析结果保存待确认",jobs.task().state());assertNull(history.report(t.id()).entry().ended());
+                assertEquals(before.snapshot().pdf(),history.report(t.id()).pdf());
+                ddl.execute("UPDATE paper_analysis SET input_hash=repeat('1',64) WHERE mode='full'");
+                assertThrows(IOException.class,()->history.report(t.id()));
+            }
+        } finally {server.stop(0);}
+    }
+    /** 测试等待有明确截止时间，终态由任务自身发布。 */
+    private static void awaitJob(AnalysisJobs jobs) throws Exception {
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        while(jobs.task().active() && System.nanoTime()<deadline) Thread.sleep(10);
+        assertFalse(jobs.task().active());
     }
 }

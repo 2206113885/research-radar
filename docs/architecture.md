@@ -1,5 +1,17 @@
 # Research Radar 架构
 
+## V0.4.4 · 账户、推理与科研证据
+
+`PlanSession` 在 Java 后端创建单次回环监听器，启动系统浏览器，以签发的客户端 ID 换取凭据。`OidcIdentity` 校验 OpenAI JWKS 签名、账户声明和本轮 nonce。`PlanVault` 先取 JVM 许可和文件锁，再读取一份凭据、必要时刷新并做同目录原子替换。一次安装只连接一个注册，断开后可注册另一工作区。
+
+`LlmProvider.Choice` 将模型与选中时的账户注册绑定。`ChatGptProvider` 使用受权目录中的 slug，消费 SSE 文本事件。每次推理至多发送一个 Responses 请求，序列化请求上限 400,000 字节，响应流上限 2,000,000 字节，推理传输时限 120 秒。实际模型与用量从完成事件读取。
+
+`WebAnalysisController` 通过现有回环过滤器接收空正文 POST。目录索引绑定到一次目录快照，页范围是受检的整数路径。控制器登记任务后返回 HTTP 202。`AnalysisJobs` 在自己的单线程执行器中准备输入、调用提供商和校验。HTTP 与数据库提交分期完成，正常关闭会中断工作线程。
+
+`FullTextStore.analysisInput` 在一次只读事务中读取精确版本、核对 PDF 并查询范围内全部物理页。`PaperAnalysis` 将同一输入字符串用于 SHA-256 和模型调用。模型回传任务输入身份，各个栏目须齐全。没有匹配原文的引述保留「引文未核实」。历史快照可还原当时的摘要或各页文字。
+
+`AnalysisHistory` 在三个短事务中分别登记任务、输入和终态。网络期间无需占用数据库连接。进程被终止可能留下待确认记录，调用者可按 ID 查看输入与当前状态。后续提供商实现目录、选择和推理接口，注册及账户管理由其独立适配器处理。[分析表](../src/main/resources/researchradar/db/analysis.sql) · [控制器](../src/main/java/researchradar/WebAnalysisController.java)
+
 ## V0.4.3 · 版本、文件和页证据
 
 `WebFullTextController` 从路径获取基础编号与版本，公共过滤器检查本机写权限。控制器读取 `paper_version` 指定行，由 `ArxivPaper` 校验平台原始 PDF 链接。通过校验后才接纳到单线程执行器中。GET 能在模型 3 读取旧版本摘要，模型 4 增加缓存证据和页正文。

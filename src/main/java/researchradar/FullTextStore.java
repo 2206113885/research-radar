@@ -57,7 +57,7 @@ final class FullTextStore {
     private static boolean supported(Connection c) throws SQLException {
         try (var s = c.createStatement(); var r = s.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
             r.next();
-            return r.getInt(1) == 4;
+            return r.getInt(1) >= 4;
         }
     }
 
@@ -118,6 +118,33 @@ final class FullTextStore {
                     return new Page(id,v,e.sha256(),e.parser(),n,text,text.codePointCount(0,text.length()),text.isBlank());
                 }
             }
+        }
+    }
+
+    /** 在同一个可重复读快照中核对一次缓存，按物理页顺序取得分析输入。
+     * 两端均为零表示完整正文。任何缺页、越界或缓存冲突均在调用模型之前中止。 */
+    PaperAnalysis.Source analysisInput(String id,int v,String mode,int first,int last) throws SQLException,IOException {
+        try (var c=open(true)) {
+            var p=version(c,id,v);
+            if(mode.equals("abstract") && first==0 && last==0)
+                return PaperAnalysis.source(new PaperAnalysis.Snapshot(p,mode,null,null,0,Map.of()));
+            if(!mode.equals("full") || !supported(c)) throw new PlanHttp.Failure("分析范围无效");
+            var e=evidence(c,p);
+            if(e==null || e.sha256()==null || e.extracted()<1 || e.pages()==null || e.pages()!=e.extracted())
+                throw new PlanHttp.Failure("请先获取可读全文");
+            if(!integrity(p,e).isEmpty()) throw new PlanHttp.Failure("缓存完整性异常");
+            if(first==0 && last==0) { first=1; last=e.extracted(); }
+            if(first<1 || last<first || last>e.extracted()) throw new PlanHttp.Failure("分析页码越界");
+            var pages=new LinkedHashMap<Integer,String>();
+            try (var q=c.prepareStatement("SELECT page,body FROM paper_text_page WHERE base_id=? AND version=? AND sha256=? AND page BETWEEN ? AND ? ORDER BY page")) {
+                q.setString(1,id); q.setInt(2,v); q.setString(3,e.sha256()); q.setInt(4,first); q.setInt(5,last);
+                try(var rows=q.executeQuery()) {
+                    while(rows.next()) pages.put(rows.getInt(1),rows.getString(2));
+                }
+            }
+            if(pages.size()!=last-first+1 || pages.values().stream().allMatch(String::isBlank))
+                throw new PlanHttp.Failure("范围内正文缺失或全为空白");
+            return PaperAnalysis.source(new PaperAnalysis.Snapshot(p,mode,e.sha256(),e.parser(),e.pages(),pages));
         }
     }
 

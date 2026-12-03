@@ -32,7 +32,7 @@ final class WebFullTextController implements AutoCloseable {
     }
 
     /** 旧式编号的唯一分隔符用 ~ 表示，以免浏览器或 Servlet 重写编码斜线。 */
-    private static String identity(String key, int version) {
+    static String identity(String key, int version) {
         String id = key.replace('~','/');
         if (!id.matches(ArxivPaper.BASE_PATTERN) || version < 1)
             throw new WebCandidateQuery.InvalidParameter("需要已保存的 arXiv 编号及正整数版本");

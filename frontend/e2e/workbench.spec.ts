@@ -14,6 +14,9 @@ test('只读服务与数据库未就绪', async ({ page }) => {
   await expect(page.getByText(/SCHEMA_NOT_READY/).first()).toBeVisible()
   await expect(page.getByText(/启动 Web JAR 时加入/)).toBeVisible()
   await expect(page.locator('.total strong')).toHaveCount(0)
+  await page.goto('/ai')
+  await expect(page.getByRole('button',{name:'Continue with ChatGPT'})).toBeDisabled()
+  await expect(page.getByRole('button',{name:'测试连接'})).toBeDisabled()
 })
 test('工作台跨页采集、历史与证据', async ({ page, request, context }) => {
   const errors: string[] = []
@@ -260,4 +263,57 @@ test('切换指定论文版本', async ({page}) => {
   await page.getByRole('link',{name:'查看 v2'}).click()
   await expect(page.getByRole('heading',{name:'Version two metadata'})).toBeVisible()
   await expect(page.getByText('尚未获取',{exact:true})).toBeVisible()
+})
+
+// OAuth、模型目录、推理流、事务和报告均走真实 Web JAR；服务端签发者与论文内容为回环合成样本。
+test('会员模型与科研分析', async ({page})=>{
+  const screenshots=resolve('../docs/reports/V0.4.4-images')
+  await page.goto('/ai')
+  await page.getByRole('button',{name:'Continue with ChatGPT'}).click()
+  await page.getByRole('button',{name:'知道了'}).click()
+  const catalog=page.waitForResponse(r=>r.url().endsWith('/ai/catalog'))
+  await page.getByRole('button',{name:'获取账户模型目录'}).click()
+  const catalogResponse=await catalog
+  expect(catalogResponse.status()).toBe(200)
+  expect((await catalogResponse.json()).models[0].slug).toBe('fixture-model')
+  await page.getByLabel('模型',{exact:true}).selectOption('0')
+  const probe=page.getByRole('button',{name:'测试连接'})
+  await expect(probe).toBeEnabled()
+  page.once('dialog',d=>d.accept())
+  await probe.click()
+  await expect(page.getByText('连接测试成功',{exact:true})).toBeVisible()
+  if(process.env.RADAR_CAPTURE_AI==='1') {
+    await mkdir(screenshots,{recursive:true})
+    await page.screenshot({path:resolve(screenshots,'model-settings.png')})
+  }
+  await page.goto('/papers/2612.01234/1')
+  page.once('dialog',d=>d.dismiss())
+  await page.getByRole('button',{name:'分析摘要'}).click()
+  await expect(page.getByText('该版本暂无分析记录。')).toBeVisible()
+  page.once('dialog',d=>d.accept())
+  await page.getByRole('button',{name:'分析摘要'}).click()
+  await expect(page.getByRole('button',{name:/摘要 · 分析成功/})).toBeVisible()
+  await page.getByLabel('选择部分正文').check()
+  await page.getByLabel('起始页').fill('2')
+  await page.getByLabel('结束页').fill('2')
+  page.once('dialog',d=>d.accept())
+  await page.getByRole('button',{name:'分析全文'}).click()
+  await page.getByRole('button',{name:/正文 · 分析成功/}).click()
+  await expect(page.getByRole('heading',{name:/部分正文 · 物理页 2–2/})).toBeVisible()
+  if(process.env.RADAR_CAPTURE_AI==='1') {
+    await page.locator('article').scrollIntoViewIfNeeded()
+    await page.screenshot({path:resolve(screenshots,'paper-report.png')})
+  }
+  await page.getByRole('button',{name:'查看第 2 页原文'}).first().click()
+  await expect(page.locator('#page-evidence pre')).toHaveText('Evidence on second page')
+  const exported=page.waitForEvent('download')
+  await page.getByRole('button',{name:'导出 Markdown'}).click()
+  const download=await exported
+  expect(download.suggestedFilename()).toMatch(/\.md$/)
+  const stream=await download.createReadStream()
+  const chunks:Buffer[]=[]
+  for await(const chunk of stream!) chunks.push(chunk)
+  expect(Buffer.concat(chunks).toString()).toContain('Evidence on second page')
+  await page.reload()
+  await expect(page.getByRole('button',{name:/正文 · 分析成功/})).toBeVisible()
 })

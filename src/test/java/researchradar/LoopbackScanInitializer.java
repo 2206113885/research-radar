@@ -16,6 +16,17 @@ public final class LoopbackScanInitializer implements ApplicationContextInitiali
                 new DataCiteSource(new DataCiteClient(URI.create(base + "/dois"), timeout)), Path.of("config/keywords.txt"));
         // 等配置类解析出 Bean 定义后再提供实例，避免定义登记时清除过早放入的单例。
         context.addBeanFactoryPostProcessor(factory -> {
+            // 仅测试启动器用 HTTP 客户端代替系统浏览器，与合成签发者完成一次真实回环跳转。
+            var http=new PlanHttp();
+            var session=new PlanSession(new PlanVault(Path.of("fixture-vault")),http,URI.create(base),uri ->
+                    Thread.startVirtualThread(()->{
+                        try(var browser=java.net.http.HttpClient.newBuilder().followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build()) {
+                            browser.send(java.net.http.HttpRequest.newBuilder(uri).build(),java.net.http.HttpResponse.BodyHandlers.discarding());
+                        } catch(Exception failure) { throw new IllegalStateException("模拟浏览器无法完成授权"); }
+                    }));
+            factory.registerSingleton("planHttp",http);
+            factory.registerSingleton("planSession",session);
+            factory.registerSingleton("planProvider",new ChatGptProvider(session,http,URI.create(base+"/v1/")));
             factory.registerSingleton("scanCommand", command);
             factory.registerSingleton("paperClock", java.time.Clock.fixed(java.time.Instant.parse("2026-12-02T00:00:00.123Z"),java.time.ZoneOffset.UTC));
             factory.registerSingleton("pdfCache",new PdfCache(Path.of("data/papers"),URI.create(base + "/pdf/"),

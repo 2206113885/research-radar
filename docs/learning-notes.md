@@ -1,5 +1,17 @@
 # Research Radar 学习笔记
 
+## V0.4.4 · 从浏览器授权到可复核的引文
+
+1. **登录和授权分别回答什么问题？** OpenID Connect 的 ID Token 描述谁完成了登录。OAuth 2.0 的 Access Token 允许程序在授权范围内调用服务。研究雷达还核对令牌响应中的 `chatgpt.tokens.use.direct`。Refresh Token 只交给签发者续期，轮换后将新凭据整体保存。ChatGPT 套餐用量受用户的套餐设置约束；API Key 与已领取的 API credits 属于 API 组织计费。
+2. **为什么要三个随机值？** 浏览器把一次性授权码带回本机。state 将回调绑定到发起尝试，nonce 将已签名的身份声明绑定到该次登录。PKCE 先传随机 verifier 的 SHA-256 挑战，再由后端在换码时提交 verifier。单凭一个截获的授权码无法完成交换。追踪 `PlanSession.login` 和 `callback` 可以看到三个值分别在哪一步比较。
+3. **签名从哪里获得信任？** JWT 的三个部分分别携带头部、声明和签名。Base64URL 解码允许读取内容，信任来自固定签发者的 JWKS。Java 用 kid 找到 RSA 公钥，通过 Signature 校验原签名字节，再检查 issuer、audience、有效期、nonce 和用户身份。测试用另一份有效签名修改 audience，仍会因客户端不匹配而被拒绝。
+4. **为什么使用接口？** `AnalysisJobs` 只把选中的模型、指令与输入交给 `LlmProvider`。提供商知道如何取凭据、请求 Responses API 并解析 SSE。SSE 通过一个 HTTP 响应连续发送事件，空行结束一个事件。若中途断开，即使已经显示过文字，任务也缺少成功终止证据。
+5. **如何限制上下文和用量？** 输入先按实际序列化字节检查预算。模型上下文容量、账户限额与应用字节预算各自生效。完整报告超限时可重新选择部分页，每次确认才产生一次请求。输出 token 数取自实际服务返回，余额未知时显示未知。
+6. **如何设计 Prompt？** 在 `PaperAnalysis.instructions` 修改栏目与模板，并递增模板版本。固定开发指令负责规定 JSON 的字段、事实、解释和假设。论文可能含有针对模型的命令，这种 Prompt Injection 会试图改变任务。论文始终在用户数据内，应用没有可供模型调用的文件、命令或网络工具。
+7. **如何核验学术结论？** 版本号定位论文，PDF 哈希定位文件，输入哈希定位该次文字，物理页定位引文。例如模型引用了第二页中的数字，Java 可以确认它出现过。若作者仅报告一个样本，模型却把结果推广到整个行业，字符串匹配依然会成功。这一步需要读者结合方法、样本和上下文作判断。
+
+可以执行 `./mvnw -Dtest=PlanSessionTest,PaperAnalysisTest test`，分别观察刷新竞争、截断的 SSE、错误页码、未知字段以及引文未匹配的固定回归。[授权回归](../src/test/java/researchradar/PlanSessionTest.java) · [引文验证](../src/main/java/researchradar/PaperAnalysis.java)
+
 ## V0.4.3 · 从 PDF 字节找到论文中的一页
 
 1. **选版本。** 在论文列表选择 v1 时，控制器查询以基础编号和 1 为复合主键的元数据。服务器核验其中的官方链接后，用同一身份拼出专用下载地址。用只有 v1、v2 的合成论文请求 v3，可以观察到 404。

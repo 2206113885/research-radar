@@ -13,7 +13,7 @@ import java.time.Clock;
 /** 关系历史会话。调用者拥有连接；初始化、导入和扫描分别提交事务。 */
 final class HistoryDatabase {
     /** 论文模块和新建数据库使用的当前模型。 */
-    static final int MODEL_VERSION = 4;
+    static final int MODEL_VERSION = 5;
     /** 数据集读写从模型 2 起兼容，配置页报告此下界。 */
     static final int DATASET_MIN_VERSION = 2;
     /** 与 JSON 历史使用相同的严格映射规则，特别是 Instant 和带类型的身份键。 */
@@ -127,13 +127,14 @@ final class HistoryDatabase {
                 ddl.execute(sql("runs.sql"));
                 ddl.execute(sql("papers.sql"));
                 ddl.execute(sql("fulltext.sql"));
+                ddl.execute(sql("analysis.sql"));
             }
             return true;
         });
     }
 
     /** 显式升级关系模型。先取表级排他锁，串行化多个升级者和仍持有状态行的旧写者。
-     * @return 本次是否完成了从旧版本到 4 的转换
+     * @return 本次是否完成了从旧版本到 5 的转换
      * @throws SQLException 格式未知或任一 DDL 未成功
      * @throws IOException SQL 资源或历史回读失败 */
     boolean upgrade() throws SQLException, IOException {
@@ -146,14 +147,15 @@ final class HistoryDatabase {
                     version = rows.getInt(1);
                 }
                 if (version == MODEL_VERSION) return false;
-                if (version < 1 || version > 3) throw new SQLException("无法升级未知关系模型版本 " + version);
+                if (version < 1 || version > 4) throw new SQLException("无法升级未知关系模型版本 " + version);
                 // 旧库只追加缺少的模块，保持导入标记、历史位置、事件及简报原文。
                 if (version == 1) ddl.execute(sql("runs.sql"));
                 if (version < 3) ddl.execute(sql("papers.sql"));
-                ddl.execute(sql("fulltext.sql"));
+                if (version < 4) ddl.execute(sql("fulltext.sql"));
+                ddl.execute(sql("analysis.sql"));
                 ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
-                ddl.execute("UPDATE migration_state SET format_version=4 WHERE singleton");
-                ddl.execute("ALTER TABLE migration_state ADD CHECK (format_version=4)");
+                ddl.execute("UPDATE migration_state SET format_version=5 WHERE singleton");
+                ddl.execute("ALTER TABLE migration_state ADD CHECK (format_version=5)");
                 read();
                 return true;
             }
@@ -174,7 +176,7 @@ final class HistoryDatabase {
                 + DATASET_MIN_VERSION + " AND " + MODEL_VERSION;
         try (var statement = connection.prepareStatement(lock ? query + " FOR UPDATE" : query);
              var rows = statement.executeQuery()) {
-            if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配，数据集需要关系模型 2 至 4；版本 1 请先执行 --db-upgrade", "55000");
+            if (!rows.next()) throw new SQLException("项目迁移状态缺失或版本不匹配，数据集需要关系模型 2 至 5；版本 1 请先执行 --db-upgrade", "55000");
             return rows.getBoolean(1);
         }
     }

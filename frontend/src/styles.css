@@ -676,3 +676,15 @@ summary {
 /* 逐页文本保留换行，长公式和版本链接在窄窗口内换行。 */
 .page-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; }
 .version-link { display: inline-block; padding: .25rem .5rem; }
+
+/* 模型设置沿用工作台的面板和间距。引述保留换行，长指纹在窄屏上也能完整核对。 */
+.ai-panel { overflow-wrap: anywhere; }
+.ai-panel p, .ai-panel details { margin: 0.55rem 0; }
+.ai-panel button + button, .ai-panel select { margin-inline-start: 0.5rem; }
+.plan-login { display: inline-flex; align-items: center; gap: .5rem; background: #111; color: white; border-color: #111; }
+.plan-login:hover:not(:disabled) { background: #333; }
+.analysis-report { margin-top: 1.25rem; border-top: 1px solid var(--line); padding-top: 1rem; }
+.analysis-claim { margin: 1.25rem 0; max-width: 80ch; }
+.analysis-claim h4 { font-weight: 700; }
+.analysis-claim small { margin-inline-start: .5rem; color: var(--muted); font-weight: 400; }
+.analysis-claim blockquote { white-space: pre-wrap; border-left: 3px solid var(--teal); padding: .5rem 1rem; background: #eff4ef; }

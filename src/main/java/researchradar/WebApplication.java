@@ -17,14 +17,16 @@ import org.springframework.context.annotation.Import;
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
 @Import({WebController.class, WebService.class, WebErrors.class, WebScanController.class,
-        WebPaperController.class, WebFullTextController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
+        WebPaperController.class, WebFullTextController.class, WebAnalysisController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
     static final Path DATA = Path.of("data");
 
     /** @param args Spring 启动参数，例如 --server.port=8081 */
     public static void main(String[] args) {
-        SpringApplication.run(WebApplication.class, args);
+        var app = new SpringApplication(WebApplication.class);
+        app.setHeadless(false);
+        app.run(args);
     }
 
     /** @return 读取既有 RADAR_DB 环境变量的仓库；首次请求才打开 JDBC 连接 */
@@ -39,6 +41,23 @@ public class WebApplication {
     /** 全文与元数据共用连接配置和 arXiv 锁，缓存目录由服务确定。 */
     @Bean PdfCache pdfCache() { return new PdfCache(); }
     @Bean FullTextStore fullTextStore(PdfCache cache) { return new FullTextStore(System.getenv(),cache); }
+
+    /** 会员服务只与固定官方端点通信；凭据位于当前系统用户的私有目录。 */
+    @Bean PlanHttp planHttp() { return new PlanHttp(); }
+    @Bean PlanSession planSession(PlanHttp http) {
+        var vault=new PlanVault(Path.of(System.getProperty("user.home"),".research-radar-chatgpt"));
+        return new PlanSession(vault,http,java.net.URI.create("https://auth.openai.com"),uri -> {
+            if (!java.awt.Desktop.isDesktopSupported()) throw new IOException("需要桌面浏览器");
+            java.awt.Desktop.getDesktop().browse(uri);
+        });
+    }
+    @Bean ChatGptProvider planProvider(PlanSession sessions,PlanHttp http) {
+        return new ChatGptProvider(sessions,http,java.net.URI.create("https://api.openai.com/v1/"));
+    }
+    @Bean AnalysisHistory analysisHistory() { return new AnalysisHistory(System.getenv()); }
+    @Bean AnalysisJobs analysisJobs(ChatGptProvider provider,FullTextStore full,AnalysisHistory history) {
+        return new AnalysisJobs(provider,full,history);
+    }
 
     /** 论文端点和真实 UTC 时钟在测试装配时可独立替换。 */
     @Bean ArxivScan paperSource() { return new ArxivScan(); }
