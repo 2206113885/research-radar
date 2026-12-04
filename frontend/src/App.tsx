@@ -7,6 +7,7 @@ import { Overview } from './pages/Overview'
 import { Candidates, CandidateDetail } from './pages/Candidates'
 import { Runs, RunDetail } from './pages/Runs'
 import { Scans } from './pages/Scans'
+import { ScanConsole } from './pages/ScanConsole'
 import { Settings } from './pages/Settings'
 import { Papers } from './pages/Papers'
 import { PaperDetail } from './pages/PaperDetail'
@@ -21,6 +22,7 @@ const nav = [
   ['/research', '科研机会', '↗'],
   ['/literature', '相关文献', '⌗'],
   ['/papers', '论文雷达', '▤'],
+  ['/scan-console', '自主扫描', '▷'],
   ['/scans', '扫描任务', '◎'],
   ['/runs', '运行历史', '≡'],
   ['/ai', 'AI 模型', '◇'],
@@ -54,7 +56,7 @@ function Layout() {
       </NavLink>)}</nav>
       <div className="side-foot">
         <span className="dot" /> 本机工作台
-        <small>V0.4.8</small>
+        <small>V0.4.9</small>
       </div>
     </aside>
     <div className="workspace">
@@ -83,6 +85,7 @@ export default function App() {
       <Route path="literature" element={<Literature />} />
       <Route path="papers" element={<Papers />} />
       <Route path="papers/:id/:version" element={<PaperDetail />} />
+      <Route path="scan-console" element={<ScanConsole />} />
       <Route path="scans" element={<Scans />} />
       <Route path="runs" element={<Runs />} />
       <Route path="runs/:runId" element={<RunDetail />} />

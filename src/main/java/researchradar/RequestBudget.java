@@ -35,6 +35,16 @@ final class RequestBudget {
         void sleep(Duration delay) throws InterruptedException;
     }
 
+    /** 只公布可稳定分类的诊断，避免平台正文、路径和驱动细节泄漏。 */
+    static String publicFailure(String message) {
+        var state = java.util.regex.Pattern.compile("返回 HTTP ([1-5][0-9][0-9])，查询失败").matcher(message);
+        if (state.find()) return "平台返回 HTTP " + state.group(1);
+        if (message.contains("超时") || message.contains("时限")) return "采集等待超时或总时限已耗尽";
+        if (message.contains("中断")) return "采集已中断";
+        if (message.contains("重放") || message.contains("重复页面")) return "分页证据重复";
+        return "来源采集失败";
+    }
+
     /** 已发起的应用层 GET 尝试，含第一次及重试。 */
     private int attempts;
     /** 已经实际发起的额外尝试。 */
@@ -48,10 +58,18 @@ final class RequestBudget {
     private final Sleeper sleeper;
     /** 输出每次退避的原因、页号和毫秒数。 */
     private final PrintStream out;
+    /** 仅统一账本使用的请求参数记录，未启用时保持为空。 */
+    private java.util.List<String> consoleRequests;
 
     /** @param out 本次来源报告的输出流 */
     RequestBudget(PrintStream out) {
         this(SOURCE_LIMIT, System::nanoTime, Clock.systemUTC(), Thread::sleep, out);
+    }
+
+    /** 带统一账本审计的预算；构造和限速规则与原入口相同。 */
+    RequestBudget(PrintStream out, java.util.List<String> requests) {
+        this(out);
+        consoleRequests = requests;
     }
 
     /** @param limit 来源总时限
@@ -92,6 +110,7 @@ final class RequestBudget {
             var left = remaining();
             if (retry > 0) retries++;
             attempts++;
+            if (consoleRequests != null) consoleRequests.add(uri.getRawQuery());
             try {
                 return http.get(uri, accept, left);
             } catch (TransientGetFailure failure) {

@@ -50,6 +50,9 @@ public final class Main {
      * @param clock 正式入口使用系统 UTC 时钟，固定响应测试可以沿用同一组历史边界
      * @return 成功或打印用法为 0，联网、配置或存储失败为 1 */
     static int run(String[] args, ZenodoClient zenodo, DataCiteClient dataCite, Clock clock) {
+        if (args.length > 0 && args[0].equals("--scan-console"))
+            return ScanConsoleCli.run(args, new SourcesScanCommand(new ZenodoSource(zenodo), new DataCiteSource(dataCite),
+                    KEYWORD_FILE), System.getenv(), CANDIDATES.getParent(), clock);
         // 先分派需要 Run ID 的命令，参数错误不能意外进入关键词筛选。
         if (args.length > 0 && DatabaseCommand.BY_ID.contains(args[0])) {
             if (args.length != 2 || args[1].isBlank()) {
@@ -59,7 +62,7 @@ public final class Main {
             return DatabaseCommand.run(args[0], args[1], CANDIDATES, System.getenv(), System.out, System.err);
         }
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.4.8-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --scan-sources-db | --scan-arxiv | --scan-github | --scan-huggingface | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list | --db-upgrade | --db-list-runs | --db-run <run-id> | --db-recover-report <run-id>]");
+            System.out.println("用法：java -jar target/research-radar-0.4.9-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --scan-sources-db | --scan-arxiv | --scan-github | --scan-huggingface | --scan-console | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list | --db-upgrade | --db-list-runs | --db-run <run-id> | --db-recover-report <run-id>]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
@@ -157,7 +160,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.4.8 | 模拟数据");
+        System.out.println("Research Radar V0.4.9 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -215,7 +218,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.4.8 | 已保存的记录");
+        System.out.println("Research Radar V0.4.9 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

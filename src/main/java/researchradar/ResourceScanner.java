@@ -48,7 +48,7 @@ final class ResourceScanner {
         /** 同一运行号贯穿任务、事件和每个入库身份的观察外键。 */
         public final UUID id;
         public final ResourceSource source;
-        public final Instant started, windowStart;
+        public final Instant started, windowStart, windowEnd;
         /** 两个列表按请求发生次序排列，未收到响应的末次尝试只有请求参数。 */
         public final List<String> requests = new ArrayList<>(), statuses = new ArrayList<>();
         public final List<Page> pages = new ArrayList<>();
@@ -58,22 +58,50 @@ final class ResourceScanner {
         public int visited, excluded, invalid, matched, distinctMatched, distinctPublic, fresh, changed, known;
         public long elapsedMillis;
         @JsonIgnore final Map<String,Hit> hits = new LinkedHashMap<>();
+        /** 统一控制台的本轮身份清单，独立于旧事件投影。 */
+        @JsonIgnore final List<ScanConsole.Item> items = new ArrayList<>();
         @JsonIgnore final Set<String> publicIds = new HashSet<>();
         /** 窗口取自同一个时钟读数，翻页和事务都不移动边界。 */
         Run(UUID id, ResourceSource source, ScanWindow window) {
+            this(id, source, window, window.end());
+        }
+
+        /** 控制台的扫描起点由执行时钟决定，窗口独立保存。 */
+        Run(UUID id, ResourceSource source, ScanWindow window, Instant started) {
             this.id = id;
             this.source = source;
-            started = window.end();
+            this.started = started;
             windowStart = window.start();
+            windowEnd = window.end();
         }
     }
 
-    /** 每轮只加载一次词表。失败时保留计数，舍弃所有待写入快照。 */
+    /** @return 与旧命令共用的来源配置快照 */
+    KeywordConfig configuration() throws IOException {
+        return KeywordConfig.load(words, "researchradar/" + source.slug + "-keywords.txt");
+    }
+
+    /** 原有入口在工作开始时读取词表，配置错误仍写失败事件。 */
     Run collect(UUID id, ScanWindow window) {
-        var run = new Run(id, source, window);
+        return collect(id, window, window.end());
+    }
+
+    /** 兼容入口仍自主读取配置，观察时刻与检索窗口分开。 */
+    Run collect(UUID id, ScanWindow window, Instant started) {
+        var run = new Run(id, source, window, started);
+        try {
+            return collect(run, window, configuration().filter().keywords());
+        } catch (IOException failure) {
+            run.outcome = "失败";
+            run.reason = failure.getMessage();
+            return run;
+        }
+    }
+
+    /** 使用接纳时已固定的词表。失败时保留计数，舍弃待写入快照。 */
+    Run collect(Run run, ScanWindow window, List<String> terms) {
         long start = System.nanoTime();
         try (var http = new ResourceHttp(source, endpoint, token, interval)) {
-            var terms = KeywordConfig.load(words, "researchradar/" + source.slug + "-keywords.txt").filter().keywords();
             for (var query : source.queries(terms, window)) scanQuery(http, query, window, run);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();

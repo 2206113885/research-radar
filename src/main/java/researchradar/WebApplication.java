@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Import;
 /** 自动配置提供 MVC、Tomcat 和 Jackson 3。显式导入查询和受控扫描业务类，便于核对服务能执行哪些操作。 */
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({WebResearchController.class, WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class,
+@Import({WebResearchController.class, WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class, WebScanConsoleController.class,
         WebPaperController.class, WebFullTextController.class, WebAnalysisController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
@@ -116,12 +116,22 @@ public class WebApplication {
     @Bean
     PostgresHistoryStore historyStore() { return new PostgresHistoryStore(databaseEnvironment()); }
 
+    /** 统一与现有三个手动入口共享一个后台采集位置。 */
+    @Bean ScanAdmission scanAdmission() { return new ScanAdmission(); }
+
+    /** 只装配依赖。统一账本和各来源都在显式操作时才访问。 */
+    @Bean ScanConsole scanConsole(SourcesScanCommand datasets, PostgresHistoryStore history, ArxivScan arxiv,
+                                  PaperStore papers, WebResourceController.ResourceSources sources, ResourceStore resources,
+                                  Clock clock) {
+        return new ScanConsole(databaseEnvironment(), datasets, history, arxiv, papers, sources.sources(), resources, DATA, clock);
+    }
+
     /** @param command 共用的双源业务 @param repository 前置条件只读探针 @param store 正式数据库后端
      * @return 容器关闭时调用 close 的本进程唯一任务服务 */
     @Bean(destroyMethod = "close")
-    ScanTaskService scanTasks(SourcesScanCommand command, WebRepository repository, PostgresHistoryStore store) {
+    ScanTaskService scanTasks(SourcesScanCommand command, WebRepository repository, PostgresHistoryStore store, ScanAdmission admission) {
         var clock = Clock.systemUTC();
-        return new ScanTaskService(DATA, clock, 100, run -> {
+        return new ScanTaskService(DATA, clock, 100, admission, run -> {
             // Web 不把 CLI 的异常原文送到容器日志；状态来自记录器而非文本解析。
             try (var quiet = new PrintStream(OutputStream.nullOutputStream())) {
                 run.step(ScanStatus.Stage.PRECONDITION);

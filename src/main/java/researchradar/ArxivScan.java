@@ -58,7 +58,7 @@ final class ArxivScan {
     static final class Evidence {
         /** 唯一事件标识及本轮 UTC 窗口。 */
         public final UUID id;
-        public final Instant startedAt, windowStart;
+        public final Instant startedAt, windowStart, windowEnd;
         /** 请求原址按实际尝试顺序保存，同一逻辑页重试时重复出现。 */
         public final List<String> requests = new ArrayList<>();
         /** 完整解析的页、数据库比较得到的身份及有界重试的原因。 */
@@ -78,15 +78,25 @@ final class ArxivScan {
         public String reason = "";
         /** 从同一时钟读数推导检索起止点，ID 用于提交后核对。 */
         Evidence(UUID id, ScanWindow window) {
+            this(id, window, window.end());
+        }
+
+        /** 控制台保留真实扫描开始和任意历史查询边界。 */
+        Evidence(UUID id, ScanWindow window, Instant startedAt) {
             this.id = id;
-            startedAt = window.end();
+            this.startedAt = startedAt;
             windowStart = window.start();
+            windowEnd = window.end();
         }
     }
 
-    /** @return 可交付数据库的去重版本；出现错误时 evidence 保留诊断，调用方只提交失败事件。 */
-    List<ArxivPaper> collect(ScanWindow window, Evidence evidence) throws IOException {
-        var words = KeywordConfig.load(keywords, "researchradar/paper-keywords.txt").filter().keywords();
+    /** 读取并固定本轮的本地论文词表。 */
+    KeywordConfig configuration() throws IOException {
+        return KeywordConfig.load(keywords, "researchradar/paper-keywords.txt");
+    }
+
+    /** 平台按分钟筛选首次提交，精确毫秒边界在读取论文时复核。 */
+    static String query(ScanWindow window, List<String> words) throws IOException {
         for (var word : words) {
             if (!word.matches("[\\p{L}\\p{N} ./+#_-]{1,100}"))
                 throw new IOException("论文关键词含不支持的查询字符或超过 100 字符");
@@ -94,11 +104,29 @@ final class ArxivScan {
         String fields = words.stream().map(w -> "(ti:\"" + w + "\" OR abs:\"" + w + "\")")
                 .collect(Collectors.joining(" OR "));
         String cats = CROSS.stream().map(c -> "cat:" + c).collect(Collectors.joining(" OR "));
-        String query = "(cat:cs.SE OR ((" + cats + ") AND (" + fields + "))) AND submittedDate:["
-                + MINUTE.format(window.start()) + " TO " + MINUTE.format(window.end()) + "]";
-        String base = endpoint + "?search_query=" + MetadataHttpClient.encodeParameter(query)
+        var upperMinute = window.end().truncatedTo(java.time.temporal.ChronoUnit.MINUTES);
+        if (!upperMinute.equals(window.end())) upperMinute = upperMinute.plusSeconds(60);
+        return "(cat:cs.SE OR ((" + cats + ") AND (" + fields + "))) AND submittedDate:["
+                + MINUTE.format(window.start()) + " TO " + MINUTE.format(upperMinute) + "]";
+    }
+
+    /** 查询和预览共用编码及长度预算。 */
+    String parameters(ScanWindow window, List<String> words) throws IOException {
+        String params = "search_query=" + MetadataHttpClient.encodeParameter(query(window, words))
                 + "&sortBy=submittedDate&sortOrder=descending&max_results=" + SIZE;
-        if (base.length() > 7800) throw new IOException("论文词表编码后超过查询长度预算");
+        if (endpoint.toString().length() + 1 + params.length() > 7800)
+            throw new IOException("论文词表编码后超过查询长度预算");
+        return params;
+    }
+
+    /** 原有论文命令在采集开始时读取一次词表。 */
+    List<ArxivPaper> collect(ScanWindow window, Evidence evidence) throws IOException {
+        return collect(window, evidence, configuration().filter().keywords());
+    }
+
+    /** 使用已固定的词表和窗口，仅成功批次可交付数据库。 */
+    List<ArxivPaper> collect(ScanWindow window, Evidence evidence, List<String> words) throws IOException {
+        String base = endpoint + "?" + parameters(window, words);
         var retries = new ByteArrayOutputStream();
         try (var log = new PrintStream(retries, true, StandardCharsets.UTF_8)) {
             return ArxivAccess.locked(lock, () -> {

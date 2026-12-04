@@ -18,6 +18,8 @@ final class WebResourceController implements AutoCloseable {
     private final ResourceStore store;
     private final Map<ResourceSource,ResourceScanner> sources;
     private final Clock clock;
+    /** 旧入口与统一控制台竞争同一进程位置。 */
+    private final ScanAdmission admission;
     private final boolean enabled;
     /** 只在取得 active 位置后提交工作，线程池没有业务排队。 */
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -27,12 +29,13 @@ final class WebResourceController implements AutoCloseable {
 
     /** @param store 读写同一项目 schema 的仓库 @param scanners 两项固定来源
      * @param clock 查询与观察时钟 @param enabled 与本机写入过滤器一致的开关 */
-    WebResourceController(ResourceStore store, ResourceSources scanners, Clock clock,
+    WebResourceController(ResourceStore store, ResourceSources scanners, Clock clock, ScanAdmission admission,
                           @Value("${radar.web.scan-enabled:false}") boolean enabled) {
         this.store = store;
         this.sources = scanners.sources();
         this.clock = clock;
         this.enabled = enabled;
+        this.admission = admission;
     }
 
     /** 注入按枚举绑定的固定来源集合，浏览器只能选择平台。 */
@@ -69,7 +72,9 @@ final class WebResourceController implements AutoCloseable {
     synchronized ResponseEntity<?> submit(@PathVariable("slug") String slug) throws SQLException {
         var source = Arrays.stream(ResourceSource.values()).filter(s -> s.slug.equals(slug)).findFirst().orElseThrow();
         if (active != null) return ResponseEntity.status(409).body(new WebDto.Error("SCAN_ACTIVE","已有资源扫描"));
-        store.ready();
+        if (!admission.tryAcquire()) return ResponseEntity.status(409).body(new WebDto.Error("SCAN_ACTIVE", "已有活跃扫描"));
+        try { store.ready(); }
+        catch (SQLException | RuntimeException problem) { admission.release(); throw problem; }
         var id = UUID.randomUUID();
         active = id;
         failure = "";
@@ -82,7 +87,7 @@ final class WebResourceController implements AutoCloseable {
         String issue = "";
         try { store.scan(sources.get(source),clock,id); }
         catch (Exception problem) { issue = "运行 " + id + " 未获得数据库提交确认"; }
-        finally { synchronized (this) { active = null; failure = issue; } }
+        finally { synchronized (this) { active = null; failure = issue; admission.release(); } }
     }
 
     /** 容器停止时中断限速等待及在途请求。 */

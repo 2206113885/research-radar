@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 操作关系模型 3 至 9 的论文表，连接按操作取得并关闭。 */
+/** 操作关系模型 3 至 10 的论文表，连接按操作取得并关闭。 */
 final class PaperStore {
     /** 来自进程的固定数据库环境，绝不接受浏览器指定目标。 */
     private final Map<String, String> env;
@@ -44,11 +44,18 @@ final class PaperStore {
     /** 组织完整运行。失败事件在独立事务中写入，已收部分论文不会进入历史。 */
     ArxivScan.Evidence scan(ArxivScan source, Clock clock, UUID id) throws SQLException, IOException {
         ready();
-        var window = new ScanWindow(clock.instant());
-        var evidence = new ArxivScan.Evidence(id, window);
+        var started = clock.instant();
+        var window = new ScanWindow(started);
+        var evidence = new ArxivScan.Evidence(id, window, started);
+        return scan(source, clock, window, evidence, null);
+    }
+
+    /** 统一入口使用固定词表；旧入口仍在同一个失败事件边界内加载配置。 */
+    ArxivScan.Evidence scan(ArxivScan source, Clock clock, ScanWindow window, ArxivScan.Evidence evidence,
+                            List<String> words) throws SQLException, IOException {
         List<ArxivPaper> papers;
         try {
-            papers = source.collect(window, evidence);
+            papers = words == null ? source.collect(window, evidence) : source.collect(window, evidence, words);
         } catch (IOException failure) {
             evidence.outcome = "采集失败";
             evidence.reason = "覆盖未完成：" + failure.getMessage();
@@ -61,6 +68,7 @@ final class PaperStore {
     /** @param papers 已完整复核的版本 @param evidence 本轮独有的统计 @param clock 本机观察时钟
      * 论文身份、版本与运行证据共用一次提交；异常时关闭连接回滚。 */
     void save(List<ArxivPaper> papers, ArxivScan.Evidence evidence, Clock clock) throws SQLException, IOException {
+        boolean committed = false;
         try (var c = DatabaseCommand.connect(env)) {
             prepare(c, false);
             try (var s = c.createStatement()) {
@@ -135,7 +143,11 @@ final class PaperStore {
             }
             if (Thread.currentThread().isInterrupted() && !papers.isEmpty())
                 throw new IOException("线程已中断，取消论文保存");
-            c.commit();
+            ScanCommit.confirm(c);
+            committed = true;
+        } catch (SQLException failure) {
+            // 关闭连接时的异常无法推翻 PostgreSQL 已返回的提交确认。
+            if (!committed) throw failure;
         }
     }
 

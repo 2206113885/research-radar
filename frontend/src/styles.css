@@ -699,3 +699,37 @@ summary {
 .research-opportunity dt { font-weight: 600; }
 .research-opportunity dd { margin: 0 0 .5rem; }
 .research-opportunity details { margin-block: .5rem; }
+
+/* 采集范围表单和证据卡以同一阅读顺序适配窄屏。 */
+.scan-form fieldset {
+  margin-bottom: 1rem;
+}
+
+.scan-form legend {
+  font-weight: 650;
+  margin-bottom: .5rem;
+}
+
+.scan-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem 1.25rem;
+}
+
+.scan-options label {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+  max-width: 100%;
+}
+
+.scan-strategy {
+  border-top: 1px solid var(--line);
+  padding: .75rem 0;
+  overflow-wrap: anywhere;
+}
+
+.scan-queries {
+  padding-left: 1.5rem;
+  overflow-wrap: anywhere;
+}

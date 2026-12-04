@@ -24,7 +24,7 @@ final class ResearchOpportunityStore {
                 s.execute("SET LOCAL lock_timeout='3s'");
                 s.execute("SET LOCAL statement_timeout='30s'");
                 try (var r=s.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
-                    if (!r.next() || r.getInt(1)!=9) throw new SQLException("科研机会需要模型 9","P0048");
+                    if (!r.next() || r.getInt(1)<9 || r.getInt(1)>HistoryDatabase.MODEL_VERSION) throw new SQLException("科研机会需要模型 9","P0048");
                 }
             }
             return c;

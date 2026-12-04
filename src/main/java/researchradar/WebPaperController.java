@@ -23,6 +23,8 @@ final class WebPaperController implements AutoCloseable {
     private final PaperStore store;
     private final ArxivScan source;
     private final Clock clock;
+    /** 旧入口与统一控制台竞争同一进程位置。 */
+    private final ScanAdmission admission;
     /** 与本机写入过滤器使用同一启动开关，论文页面不依赖数据集词表是否可读。 */
     private final boolean enabled;
     /** 锁内接纳和发布终态，防止两次点击重复排队。 */
@@ -31,12 +33,13 @@ final class WebPaperController implements AutoCloseable {
     private String failure = "";
 
     /** 注入时钟和来源供最终制品回环验收使用。 */
-    WebPaperController(PaperStore store, ArxivScan source, Clock paperClock,
+    WebPaperController(PaperStore store, ArxivScan source, Clock paperClock, ScanAdmission admission,
                       @Value("${radar.web.scan-enabled:false}") boolean enabled) {
         this.store = store;
         this.source = source;
         this.clock = paperClock;
         this.enabled = enabled;
+        this.admission = admission;
     }
 
     /** @return 最高版本参与筛选和分页的论文列表，页号从零开始。 */
@@ -66,7 +69,9 @@ final class WebPaperController implements AutoCloseable {
     @PostMapping("/api/v1/paper-scans")
     synchronized ResponseEntity<?> submit() throws SQLException {
         if (active != null) return ResponseEntity.status(409).body(new WebDto.Error("SCAN_ACTIVE","已有论文扫描"));
-        store.ready();
+        if (!admission.tryAcquire()) return ResponseEntity.status(409).body(new WebDto.Error("SCAN_ACTIVE", "已有活跃扫描"));
+        try { store.ready(); }
+        catch (SQLException | RuntimeException problem) { admission.release(); throw problem; }
         var id = UUID.randomUUID();
         active = id;
         failure = "";
@@ -80,7 +85,7 @@ final class WebPaperController implements AutoCloseable {
         try { store.scan(source, clock, id); }
         catch (Exception error) { problem = "论文运行 " + id + " 未获得提交确认，请核对运行记录"; }
         finally {
-            synchronized (this) { failure = problem; active = null; }
+            synchronized (this) { failure = problem; active = null; admission.release(); }
         }
     }
 

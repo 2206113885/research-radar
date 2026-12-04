@@ -45,13 +45,15 @@ final class ResourceStore {
     /** CLI 与异步任务共享此入口。每轮只固定一次窗口并保存一次事件。 */
     ResourceScanner.Run scan(ResourceScanner scanner, Clock clock, UUID id) throws SQLException, IOException {
         ready();
-        var run = scanner.collect(id, new ScanWindow(clock.instant()));
+        var started = clock.instant();
+        var run = scanner.collect(id, new ScanWindow(started), started);
         save(run, clock);
         return run;
     }
 
     /** 同来源的比较在事务锁内依提交次序进行。JDBC 连接关闭会回滚任何未提交工作。 */
     void save(ResourceScanner.Run run, Clock clock) throws SQLException, IOException {
+        boolean committed = false;
         try (var c = open(false)) {
             try (var lock = c.prepareStatement("SELECT pg_advisory_xact_lock(hashtext(current_schema()),hashtext(?))")) {
                 lock.setString(1,run.source.name());
@@ -70,7 +72,11 @@ final class ResourceStore {
                 finish.setObject(2,run.id);
                 finish.executeUpdate();
             }
-            c.commit();
+            ScanCommit.confirm(c);
+            committed = true;
+        } catch (SQLException failure) {
+            // 已明确收到提交确认时，连接清理失败不改变业务结果。
+            if (!committed) throw failure;
         }
     }
 
@@ -104,6 +110,8 @@ final class ResourceStore {
             upsert.setString(5,snapshot);
             try (var rows = upsert.executeQuery()) { rows.next(); id = rows.getLong(1); }
         }
+        run.items.add(new ScanConsole.Item(record.stableId(), record.path(),
+                old == null ? "新增" : changes.contains("历史重复") ? "重复" : "变化", "/resources/" + id));
         try (var insert = c.prepareStatement("""
                 INSERT INTO resource_observation(resource_id,run_id,seen,snapshot,matches,changes)
                 VALUES (?,?,?,?::jsonb,?::jsonb,?::jsonb)

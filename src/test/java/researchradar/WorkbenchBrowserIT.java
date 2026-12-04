@@ -50,6 +50,29 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         }
     }
 
+    /** 在最终 Web 制品上预览日期、确认单源扫描、回填同一范围并检查重叠去重。 */
+    @Test void manualScanConsole() throws Exception {
+        database.importHistory(CandidateHistory.empty());
+        var requests = new java.util.concurrent.atomic.AtomicInteger();
+        var response = ZenodoFixtures.numberedPage(7001, 1, 1, null);
+        ((ObjectNode) response.at("/hits/hits/0")).put("created", "2026-12-01T08:00:00Z");
+        var server = DataCiteFixtures.serve(exchange -> {
+            requests.addAndGet(100);
+            ZenodoClientTest.reply(exchange, 500, "{}");
+        });
+        server.createContext("/records", exchange -> {
+            requests.incrementAndGet();
+            ZenodoClientTest.reply(exchange, 200, response.toString());
+        });
+        try {
+            start(server.getAddress().getPort());
+            assertEquals(0, requests.get(), "启动服务不触发来源请求");
+            browser("自主扫描控制台历史补采");
+            assertEquals(2, requests.get(), "两次明确确认各发出一个来源请求");
+            assertEquals(1, database.read().candidates().size());
+        } finally { server.stop(0); }
+    }
+
     /** 未导入的独立 schema 触发真实 503，并同时验证默认关闭的写开关。 */
     @Test void unavailableReadOnly() throws Exception {
         start();

@@ -72,7 +72,22 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
             err.println("多源扫描配置失败：" + failure.getMessage());
             return 1;
         }
-        out.println("Research Radar V0.4.8 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        return scanConfigured(window, out, err, store, clock, run, List.of(first, second), config);
+    }
+
+    /** 统一控制台复用同一比较、提交和简报流程，只把实际选择的单来源交给本次事件。 */
+    ScanStatus scanOne(DatasetSource source, KeywordConfig config, ScanWindow window, Clock clock,
+                       HistoryRepository store, ScanRun run, PrintStream quiet) {
+        run.sources.keySet().retainAll(List.of(source.channel().label));
+        int code = scanConfigured(window, quiet, quiet, store, clock, run, List.of(source), config);
+        run.finish(window, code, quiet, quiet);
+        return run.status();
+    }
+
+    /** 配置由入口固定，逐页采集与事务处理不再读取词表。 */
+    private static int scanConfigured(ScanWindow window, PrintStream out, PrintStream err, HistoryRepository store,
+                                      Clock clock, ScanRun run, List<DatasetSource> selected, KeywordConfig config) {
+        out.println("Research Radar V0.4.9 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();
@@ -80,23 +95,24 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
         out.println("启用关键词：" + String.join("、", keywords));
         var groups = new CandidateGroups();
         int successes = 0;
-        for (var source : List.of(first, second)) {
+        for (var source : selected) {
             if (Thread.currentThread().isInterrupted()) {
                 err.println("线程已中断，停止后续来源采集");
                 break;
             }
             if (run != null) run.collecting(source.channel().label);
-            var outcome = collect(source, config.filter(), keywords, window, groups, out, err);
+            var requests = run != null && selected.size() == 1 ? run.consoleRequests : null;
+            var outcome = collect(source, config.filter(), keywords, window, groups, out, err, requests);
             if (run != null) run.collected(source.channel().label, outcome);
             if (outcome.succeeded()) {
                 successes++;
             }
         }
-        out.printf("%n成功来源 %d/2%s。以下分组仅使用成功批次，尚未比较历史。%n",
-                successes, successes == 2 ? "" : "，预览不完整");
+        out.printf("%n成功来源 %d/%d%s。以下分组仅使用成功批次，尚未比较历史。%n",
+                successes, selected.size(), successes == selected.size() ? "" : "，预览不完整");
         var result = groups.result();
         CandidateGroups.print(result, out);
-        if (successes != 2 || Thread.currentThread().isInterrupted()) {
+        if (successes != selected.size() || Thread.currentThread().isInterrupted()) {
             if (run != null) {
                 run.failed(Stage.COLLECTION, "采集未完成，本次未提交多源历史");
                 err.println("仅展示只读结果，本次未提交多源历史");
@@ -143,9 +159,10 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
      * @param err 失败页的错误原因
      * @return 来源状态、已核验的页级证据及请求开销 */
     private static ScanRun.Source collect(DatasetSource source, DatasetFilter filter, List<String> keywords,
-                                          ScanWindow window, CandidateGroups groups, PrintStream out, PrintStream err) {
+                                          ScanWindow window, CandidateGroups groups, PrintStream out, PrintStream err,
+                                          List<String> requestLog) {
         var pagination = new Pagination(source.maxPages());
-        var budget = new RequestBudget(out);
+        var budget = new RequestBudget(out, requestLog);
         var batch = new ArrayList<CandidateGroups.Observation>();
         int raw = 0;
         int requests = 0;

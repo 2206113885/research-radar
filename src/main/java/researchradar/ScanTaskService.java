@@ -21,6 +21,8 @@ final class ScanTaskService implements AutoCloseable {
     private final Path directory;
     private final Clock clock;
     private final Consumer<ScanRun> scan;
+    /** 工作台共用的唯一采集许可。 */
+    private final ScanAdmission admission;
     /** 唯一工作线程。固定容量队列只用于线程交接，业务资格须先在对象锁内取得。 */
     private final ThreadPoolExecutor worker = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(1), Thread.ofPlatform().daemon().name("radar-db-scan").factory());
@@ -32,11 +34,17 @@ final class ScanTaskService implements AutoCloseable {
     /** @param directory 日志与简报根目录 @param clock 运行时钟 @param retention 最近终态的保留数
      * @param scan 接收预建运行并负责填写真实结果的业务 */
     ScanTaskService(Path directory, Clock clock, int retention, Consumer<ScanRun> scan) {
+        this(directory, clock, retention, new ScanAdmission(), scan);
+    }
+
+    /** 工作台装配额外共享许可，原有状态机独立运行。 */
+    ScanTaskService(Path directory, Clock clock, int retention, ScanAdmission admission, Consumer<ScanRun> scan) {
         if (retention < 1) throw new IllegalArgumentException("至少保留一条终态记录");
         this.directory = directory;
         this.clock = clock;
         this.retention = retention;
         this.scan = scan;
+        this.admission = admission;
     }
 
     /** 提交受拒的两种业务原因交给 HTTP 适配器翻译。 */
@@ -52,7 +60,7 @@ final class ScanTaskService implements AutoCloseable {
     /** @return 接受瞬间的不可变快照 @throws Unavailable 忙碌或正在关闭 */
     synchronized ScanStatus submit() {
         retireFinished();
-        if (closed || active != null) throw new Unavailable(closed);
+        if (closed || active != null || !admission.tryAcquire()) throw new Unavailable(closed);
         var run = new ScanRun(directory, "web-db-scan", clock, true);
         var accepted = run.status();
         active = run;
@@ -72,6 +80,7 @@ final class ScanTaskService implements AutoCloseable {
                 // 若存储尚未从 save 返回，意外退出必须保留提交不确定性。
                 if (run.status().endedAt() == null) run.unexpected();
                 retireFinished();
+                admission.release();
             }
         }
     }
@@ -129,6 +138,7 @@ final class ScanTaskService implements AutoCloseable {
         if (!worker.shutdownNow().isEmpty() && active != null) {
             active.unexpected();
             retireFinished();
+            admission.release();
         }
     }
 }

@@ -16,8 +16,10 @@ final class ResearchBrief {
      * @return 仅展示新增和变化的简报，零新增也有完整摘要 */
     static String render(ScanRun run, ScanWindow window, HistoryComparison result) {
         var c = result.counts();
-        var text = new StringBuilder("# Research Radar 每日科研简报\n\n");
-        text.append("运行标识 `").append(run.id).append("`，双源采集成功，历史已提交。\n\n")
+        var text = new StringBuilder(run.sources.size() == 2
+                ? "# Research Radar 每日科研简报\n\n" : "# Research Radar 科研扫描简报\n\n");
+        text.append("运行标识 `").append(run.id).append(run.sources.size() == 2
+                        ? "`，双源采集成功，历史已提交。\n\n" : "`，单来源采集成功，历史已提交。\n\n")
                 .append("UTC 查询窗口　").append(window.start()).append(" 至 ").append(window.end()).append("\n\n")
                 .append("启用关键词　").append(plain(String.join("、", run.keywords))).append("\n\n")
                 .append("本轮推荐（按身份）　新增 ").append(c.added()).append("，历史重复 ").append(c.duplicates())

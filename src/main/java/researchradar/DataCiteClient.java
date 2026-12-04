@@ -63,10 +63,15 @@ final class DataCiteClient {
         if (number < 1) {
             throw new IllegalArgumentException("页号必须为正");
         }
+        return URI.create(endpoint + "?" + scanParameters(keywords, window, number, disableFacets));
+    }
+
+    /** 预览与实际请求使用同一查询参数，不含连接或凭据信息。 */
+    static String scanParameters(List<String> keywords, ScanWindow window, int number, boolean disableFacets) {
         String query = MetadataHttpClient.encodeParameter(KeywordQuery.createdWithin(keywords, window));
         // 方括号属于参数名 page[size] 和 page[number]，在线上 URI 中也写成百分号编码。
-        return URI.create(endpoint + "?query=" + query + "&resource-type-id=dataset&sort=-created"
+        return "query=" + query + "&resource-type-id=dataset&sort=-created"
                 + (disableFacets ? "&disable-facets=true" : "")
-                + "&page%5Bsize%5D=" + PAGE_SIZE + "&page%5Bnumber%5D=" + number);
+                + "&page%5Bsize%5D=" + PAGE_SIZE + "&page%5Bnumber%5D=" + number;
     }
 }

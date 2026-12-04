@@ -74,7 +74,13 @@ public final class ZenodoClient {
      * @param page 本地页号
      * @return 两种分页命令采用的同一形式 URI */
     private URI recentUri(String query, int page) {
-        return pageUri(query, SCAN_PAGE_SIZE, "&sort=mostrecent&page=" + page);
+        return URI.create(endpoint + "?" + scanParameters(query, page));
+    }
+
+    /** 控制台预览与正式扫描共用同一参数构造。 */
+    static String scanParameters(String query, int page) {
+        return "q=" + MetadataHttpClient.encodeParameter(query) + "&type=dataset&size=" + SCAN_PAGE_SIZE
+                + "&sort=mostrecent&page=" + page;
     }
 
     /**

@@ -53,6 +53,10 @@ final class ScanRun {
     List<String> keywords = List.of();
     /** 保存成功才能对外报告比较计数。 */
     private HistoryComparison.Counts counts;
+    /** 单源控制台读取锁内分类结果，为重复和变化的身份提供明细。 */
+    List<HistoryComparison.Change> consoleChanges = List.of();
+    /** 仅统一账本保留每次实际尝试的 GET 参数。 */
+    final List<String> consoleRequests = new java.util.ArrayList<>();
     /** 业务历史、Markdown 各自的提交状态及定位信息。 */
     private String historyStatus = "未提交";
     private String reportStatus = "未发布";
@@ -109,7 +113,8 @@ final class ScanRun {
     void collected(String channel, Source source) {
         if (sanitizeDiagnostics && source.error() != null) {
             source = new Source(source.status(), source.pages(), source.attempts(), source.retries(),
-                    source.received(), source.valid(), source.coverage(), "来源采集失败");
+                    source.received(), source.valid(), source.coverage(), "scan-console".equals(command)
+                            ? RequestBudget.publicFailure(source.error()) : "来源采集失败");
         }
         sources.put(channel, source);
         step(Stage.COLLECTION);
@@ -138,6 +143,7 @@ final class ScanRun {
     void committed(HistoryComparison result) {
         historyStatus = "已提交";
         counts = result.counts();
+        if (sources.size() == 1) consoleChanges = result.changes();
         step(Stage.REPORT);
     }
 

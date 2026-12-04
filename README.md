@@ -2,9 +2,31 @@
 
 Research Radar 在本机工作台跟踪 Zenodo 与 DataCite 数据集、arXiv 预印本，以及 GitHub 和 Hugging Face 上的科研资源。数据集扫描生成跨轮简报；论文可按具体版本读取 PDF 和逐页证据；仓库保留每次观察的元数据与查询依据。
 
+## 使用自主扫描控制台
+
+模型 10 中，打开工作台的「自主扫描」。勾选 Zenodo、DataCite、arXiv、GitHub、Hugging Face 中的任意来源，选择最近 24 小时、7 天、30 天，或输入本地日期和时区。日期包含首尾整天。当天还未结束时，可用时间预设或输入过去的精确 UTC 终点。预览显示实际 UTC 闭区间，单次最多 90×24 小时。
+
+点击「预览扫描策略」，核对词表、平台时间字段、查询数和每查询页数上限。点击「主动开始扫描」后，来源依次运行并独立记录执行结果。来源列表显示新增、重复和变化的身份明细，数据集来源可沿旧运行编号打开简报。对失败或有限覆盖的来源，可点击「补采此来源」回填窗口和来源，缩小区间后再次预览并主动确认。范围历史记录已执行的查询及其限制，预览不会发出平台请求。
+
+```sh
+java -jar target/research-radar-0.4.9-web.jar --radar.web.scan-enabled=true
+java -jar target/research-radar-0.4.9-all.jar --scan-console --preview --sources ZENODO,DATACITE --days 7
+java -jar target/research-radar-0.4.9-all.jar --scan-console --execute --sources DATACITE \
+  --start 2026-11-25T00:00:00.000Z --end 2026-12-01T23:59:59.999Z
+```
+
+CLI 的 `--start` 和 `--end` 也可传日期，并同时指定 `--zone Asia/Shanghai`。本轮只采集元数据。工作台启动后等待用户操作，独立旧扫描命令与可选的本机批处理继续可用。发现后可自行选择详情中的分析操作。
+
+- Zenodo 与 DataCite 分别依据仓储记录与 DOI 记录的创建时间，继续使用 `config/keywords.txt`。
+- arXiv 依据首次提交时间，使用 `config/paper-keywords.txt`，按分钟请求后在本地复核精确边界。
+- GitHub 对新仓库创建与既有仓库最新推送分别检索，使用 `config/github-keywords.txt`。推送时间只表示一次平台推送线索。
+- Hugging Face 用 `config/huggingface-keywords.txt` 检索当前公开仓库，再用创建和最新修改时间做本地筛选。历史修改事件不可从列表回补，因此标记有限覆盖。
+
+缺少自定义文件时采用各自内置词表，预览与随后接纳的任务使用同一份词表。旧双源入口仍要求两个来源都通过采集后一次提交。统一任务的来源结果独立，进程中断后的在途结果可凭原运行编号核对，未执行来源可手动补采。 [V0.4.9 开发与验收报告](docs/reports/V0.4.9.md)
+
 ## 评价科研价值与生成研究机会
 
-工作台的「科研机会」需要 PostgreSQL 模型 9。先在隔离数据库完成升级验证。正式库的备份、恢复与启用须经项目作者确认。
+工作台的「科研机会」支持 PostgreSQL 模型 9 和 10。先在隔离数据库完成升级验证。正式库的备份、恢复与启用须经项目作者确认。
 
 1. 在数据集候选或科研资源详情点击「评价科研价值」，选择一个元数据版本。额外勾选已有的关联、具体版本论文摘要、论文分析、清单、Dataset Viewer、本地 EDA 或文献查询中的单个条目。
 2. 选择已连接的模型，打开「预览待发送证据」。检查接收方、模型、数据版本、统计范围、SHA-256、许可与实际输入。确认后只发起一次推理。论文分析、连接测试与科研评价共用一个活跃推理位置。
@@ -14,7 +36,7 @@ Research Radar 在本机工作台跟踪 Zenodo 与 DataCite 数据集、arXiv �
 
 ## 检查数据集结构与统计
 
-数据集候选及科研资源详情中的「数据分析」区域适用于 PostgreSQL 模型 8 和 9。用 `java -jar target/research-radar-0.4.8-web.jar --radar.web.scan-enabled=true` 启动后可以创建清单、登记文件及运行分析。已保存的报告可以在只读模式查阅。
+数据集候选及科研资源详情中的「数据分析」区域适用于 PostgreSQL 模型 8 至 10。用 `java -jar target/research-radar-0.4.9-web.jar --radar.web.scan-enabled=true` 启动后可以创建清单、登记文件及运行分析。已保存的报告可以在只读模式查阅。
 
 1. 主动查询文件清单。Zenodo 按具体记录 DOI，GitHub 按数字仓库 ID 和选定的 commit，Hugging Face 按入库 revision 或查询时确认的 commit。查看清单的版本、校验值、覆盖限制和原始响应。
 2. Hub 数据集可以另查 Dataset Viewer 并选择 Config 与 Split。其大小、字段和预计算统计由平台提供。工作台会标明 Viewer 结果缺少原仓库 revision 绑定。
@@ -345,7 +367,7 @@ pg_dump --schema="$rr_schema" --format=custom --file="$rr_backup/history.dump" &
   pg_restore --list "$rr_backup/history.dump" > "$rr_backup/contents.txt"
 ~~~
 
-V0.4.8 的 `--db-init` 创建模型 9。已有模型 1 至 8 通过显式 `--db-upgrade` 在单事务内补齐缺少的模块并回读历史。先停写、备份，在独立库恢复并核对，正式库需作者确认后才执行升级。正式启用与回退步骤见 [V0.4.8 报告](docs/reports/V0.4.8.md)。
+V0.4.9 的 `--db-init` 创建模型 10。已有模型 1 至 9 通过显式 `--db-upgrade` 在单事务内补齐缺少的模块并回读历史。先停写、备份，在独立库恢复并核对，正式库需作者确认后才执行升级。正式启用与回退步骤见 [V0.4.9 报告](docs/reports/V0.4.9.md)。
 
 ### 模型 1 正式启用操作单（等待确认）
 
@@ -426,7 +448,7 @@ java -jar "$jar" --db-recover-report "$run_id"
 
 数据库记录最近成功核验过文件这一事实。移动、删除或修改本地文件后，重新执行恢复命令可核验当前位置。发布使用支持同目录硬链接的文件系统。本地运行日志记录当时的执行结果，恢复后的发布状态可从数据库读取。旧版扫描发生时尚未保存事件，查询和恢复适用于升级后提交的数据库扫描。[故障注入与实测](docs/reports/V0.2.2.md)
 
-## 每天运行与阅读结果
+## 按需运行原有批处理与阅读结果
 
 构建一次后，手动执行 `./scripts/run-daily.sh`。脚本根据自身位置进入项目目录，运行固定版本的 all JAR。macOS 可自动定位 JDK 21，也可用 `JAVA_HOME` 指定 JDK 的绝对路径。Linux 需要设置 `JAVA_HOME`。更新代码后，请先重新构建。
 
