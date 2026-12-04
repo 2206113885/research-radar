@@ -507,3 +507,21 @@ test('关联科研资源的证据与双向导航', async ({page,request}) => {
   await expect(page.getByRole('heading',{name:'相关文献查询'})).toBeVisible()
   await expect(page.getByLabel('查询文本')).toHaveValue(/Test generation/)
 })
+
+// 使用隔离目录中的合成 CSV，浏览器经真实 API 登记、分析并下载。
+test('数据分析与双格式导出', async ({page}) => {
+  await page.goto('/candidates/0')
+  await page.getByRole('button', {name:'打开数据分析'}).click()
+  await page.getByLabel('导入文件', {exact:true}).selectOption('fixture.csv')
+  await page.getByRole('button', {name:'登记本地文件'}).click()
+  await page.getByRole('button', {name:'启动 EDA'}).click()
+  await expect(page.getByText('完整文件 · 5 行 · 3 列 · 重复行 1')).toBeVisible({timeout:20_000})
+  await page.getByText('前 5 行预览（每格至多 160 字符）').click()
+  await expect(page.getByRole('cell',{name:'空字符串', exact:true})).toBeVisible()
+  for (const format of ['JSON','Markdown']) {
+    const pending = page.waitForEvent('download')
+    await page.getByRole('link',{name:'导出 '+format}).click()
+    const download = await pending
+    expect(await download.failure()).toBeNull()
+  }
+})

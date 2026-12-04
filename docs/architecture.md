@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.7 · 版本文件、私有缓存与 EDA
+
+1. `WebDataAnalysisController` 从详情页的内部编号和已保存证据接受显式操作。空 POST 经过既有回环、Host、Origin、控制头和写开关校验。一个进程只接纳一个数据分析任务，获取或分析期间不占用数据库事务。
+2. `DataAnalysisStore` 按候选末期快照或仓库观察读取平台身份。`DataPlatforms` 以这些标识构造固定官方请求。Zenodo 核对具体记录 DOI，GitHub 核对数字 ID、commit 和 tree，Hub 对应仓库内部 ID 和 revision。每页记录 URL、时间、HTTP 状态、响应 SHA-256、Link 及正文。Viewer 以独立证据记录平台版本限制。
+3. `DataFiles` 将单个下载或手工文件复制到私有临时路径，核对字节数、平台校验及本地 SHA-256，通过同目录文件系统的原子移动发布到缓存。分析之前从缓存复制并重新校验。Git 模式和 LFS 指针对数据文件选择施加限制。
+4. `DuckDataProfile` 子进程清空环境并使用固定 SQL 调用 CSV、JSON、Parquet 读取器。DuckDB 会话限制外部路径、扩展、线程、内存和临时溢写。多读取的第一行用来区分完整文件与顺序前缀。JVM 超时由父进程终止，分析失败和有限范围均有独立状态。
+5. 模型 8 的 `data_inspection` 保存平台请求，`data_file` 保存文件清单编号、获取方式和缓存身份，`data_profile` 保存每次分析。复合外键保持资源归属。清单、文件与分析可以独立回读，Web 用 React 文本元素展示字段、值和原始响应。[模型 SQL](../src/main/resources/researchradar/db/dataset-analysis.sql) · [分析入口](../src/main/java/researchradar/DuckDataProfile.java)
+
 ## V0.4.6 · 科研关联及证据事务
 
 1. `WebRelationController` 接收三类详情身份、证据编号或文献查询。所有写入共用现有本机过滤器和一个关联后台任务位置。

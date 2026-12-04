@@ -43,11 +43,17 @@ abstract class WebJarTestServer extends PostgresTestSchema {
     /** @param fixturePort 零表示直接运行正式 JAR，正数启用固定回环响应
      * @param writes 是否显式开启扫描和恢复，可只验收恢复而完全不发出采集请求 */
     void start(int fixturePort, boolean writes) throws Exception {
+        start(fixturePort,writes,false);
+    }
+
+    /** 将相对 JAR 路径交给父 JVM，保持运行目录与分析子进程目录不同。 */
+    void start(int fixturePort, boolean writes, boolean relativeJar) throws Exception {
         proxy = new ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"));
         var args = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
                 "-Duser.home=" + directory, "-Dhttps.proxyHost=127.0.0.1", "-Dhttp.proxyHost=127.0.0.1",
                 "-Dhttps.proxyPort=" + proxy.getLocalPort(), "-Dhttp.proxyPort=" + proxy.getLocalPort()));
-        String jar = Path.of("target/research-radar-0.4.6-web.jar").toAbsolutePath().toString();
+        String jar = Path.of("target/research-radar-0.4.7-web.jar").toAbsolutePath().toString();
+        if (relativeJar) jar=directory.toRealPath().relativize(Path.of(jar).toRealPath()).toString();
         if (fixturePort == 0) args.addAll(List.of("-jar", jar));
         else {
             var extra = directory.resolve("test-bootstrap");
@@ -88,7 +94,7 @@ abstract class WebJarTestServer extends PostgresTestSchema {
             }
             Thread.sleep(50);
         }
-        fail("最终 Web JAR 未在期限内监听");
+        fail("最终 Web JAR 未在期限内监听\n" + Files.readString(log));
     }
 
     /** 终止并等待独立 JVM，检查采集客户端的默认 HTTP(S) 代理没有收到任何连接。 */

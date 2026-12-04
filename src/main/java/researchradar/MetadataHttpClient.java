@@ -23,7 +23,7 @@ final class MetadataHttpClient {
     static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     /** 匿名请求的程序标识及公开项目地址。 */
     static final String USER_AGENT =
-            "ResearchRadar/0.4.6 (+https://github.com/2206113885/research-radar)";
+            "ResearchRadar/0.4.7 (+https://github.com/2206113885/research-radar)";
     /** 诊断中显示的元数据服务名。 */
     private final String service;
     /** 从发出请求到完整正文到齐的最长等待时间。 */

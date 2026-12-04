@@ -1,5 +1,6 @@
 // 检索词在输入框内短暂停留，稳定后写入地址。数据库负责匹配、排序和分页。
 import { RelationPanel } from './Relations'
+import { DataAnalysisPanel } from './DataAnalysis'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useLocation, useSearchParams, useParams } from 'react-router'
 import { candidate, detail, page, type SourceEvidence, type Snapshot } from '../api/contract'
@@ -173,6 +174,7 @@ export function CandidateDetail() {
         <span>组 {d.id} · {d.sources.length} 条来源证据</span>
       </div>
       {d.sources.map((s, i) => <Evidence key={id + '-' + i} source={s} index={i} />)}
+      <DataAnalysisPanel key={'data-' + id} kind="candidate" id={id ?? ''}/>
       <RelationPanel key={id} kind="candidate" id={id}/>
       <section className="panel padded">
         <h2>身份冲突声明</h2>

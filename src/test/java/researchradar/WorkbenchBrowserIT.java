@@ -63,6 +63,14 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         browser("关联科研资源");
     }
 
+    /** 浏览器从固定导入目录登记数据，启动实际 DuckDB 子进程，并下载两种报告。 */
+    @Test void dataAnalysisWorkbench() throws Exception {
+        database.importHistory(new CandidateHistoryStore(file).load());
+        DataAnalysisIT.importFixture(directory);
+        start(0,true);
+        browser("数据分析与双格式导出");
+    }
+
     /** 数据库先导入含时期回退的合成历史，再由真实异步扫描追加新身份。 */
     @Test void interactiveWorkbench() throws Exception {
         var seed = (ObjectNode) HistoryDatabase.JSON.readTree(file.toFile());

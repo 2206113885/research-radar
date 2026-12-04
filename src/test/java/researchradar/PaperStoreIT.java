@@ -112,6 +112,7 @@ class PaperStoreIT extends PostgresTestSchema {
         var previous = database.read();
         try (var ddl = connection.createStatement()) {
             ddl.execute("DROP TABLE relation_event,relation_edge,resource_observation,resource_identity,resource_run,paper_analysis,paper_text_page,paper_fulltext,paper_run,paper_version,paper");
+            ddl.execute("DROP TABLE data_profile,data_file,data_inspection");
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             ddl.execute("UPDATE migration_state SET format_version=2");
             ddl.execute("ALTER TABLE migration_state ADD CHECK (format_version=2)");

@@ -7,7 +7,7 @@
     <!-- 三段坐标分别标识项目所属组织、构件名称和本轮发布版本。默认打包类型是 jar。 -->
     <groupId>io.github.2206113885</groupId>
     <artifactId>research-radar</artifactId>
-    <version>0.4.6</version>
+    <version>0.4.7</version>
 
     <properties>
         <!-- release 同时约束可用语法、JDK API 和生成的字节码。源码与测试资源统一为 UTF-8。 -->
@@ -39,6 +39,10 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- DuckDB 原生 JDBC 仅打入 Web 制品，由隔离分析子进程加载。 -->
+        <dependency>
+            <groupId>org.duckdb</groupId><artifactId>duckdb_jdbc</artifactId><version>2.0.1.0</version>
+        </dependency>
         <!-- Web 解析子进程以固定 PDFBox 版本提取逐页文字。 -->
         <dependency>
             <groupId>org.apache.pdfbox</groupId><artifactId>pdfbox</artifactId><version>3.0.8</version>

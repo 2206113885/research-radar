@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Import;
 /** 自动配置提供 MVC、Tomcat 和 Jackson 3。显式导入查询和受控扫描业务类，便于核对服务能执行哪些操作。 */
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class,
+@Import({WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class,
         WebPaperController.class, WebFullTextController.class, WebAnalysisController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
@@ -46,6 +46,11 @@ public class WebApplication {
     /** 关联操作沿用同一进程时钟和 JDBC 配置。 */
     @Bean RelationStore relationStore(Clock clock) { return new RelationStore(databaseEnvironment(),clock); }
     @Bean RelationLookup relationLookup(Clock clock) { return new RelationLookup(clock); }
+
+    /** 数据分析使用单独的私有目录和固定平台适配器，复用数据库连接参数与时钟。 */
+    @Bean DataAnalysisStore dataAnalysisStore() { return new DataAnalysisStore(databaseEnvironment()); }
+    @Bean DataFiles dataFiles() { return new DataFiles(Path.of("private","datasets")); }
+    @Bean DataPlatforms dataPlatforms(Clock clock) { return new DataPlatforms(clock); }
 
     /** 资源扫描与查询分别绑定各自的凭据和数据库环境。 */
     @Bean ResourceStore resourceStore() { return new ResourceStore(databaseEnvironment()); }

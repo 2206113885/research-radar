@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 操作关系模型 3 至 7 的论文表，连接按操作取得并关闭。 */
+/** 操作关系模型 3 至 8 的论文表，连接按操作取得并关闭。 */
 final class PaperStore {
     /** 来自进程的固定数据库环境，绝不接受浏览器指定目标。 */
     private final Map<String, String> env;
@@ -29,7 +29,8 @@ final class PaperStore {
         try (var s = c.createStatement()) {
             s.execute("SET LOCAL lock_timeout='3s'");
             s.execute("SET LOCAL statement_timeout='30s'");
-            try (var r = s.executeQuery("SELECT 1 FROM migration_state WHERE singleton AND format_version BETWEEN 3 AND 7")) {
+            try (var r = s.executeQuery("SELECT 1 FROM migration_state WHERE singleton AND format_version BETWEEN 3 AND "
+                    + HistoryDatabase.MODEL_VERSION)) {
                 if (!r.next()) throw new SQLException("论文雷达需要关系模型 3，请先备份并显式升级", "P0042");
             }
         }

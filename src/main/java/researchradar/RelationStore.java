@@ -35,7 +35,7 @@ final class RelationStore {
                 sql.execute("SET LOCAL lock_timeout='3s'");
                 sql.execute("SET LOCAL statement_timeout='30s'");
                 try (var r=sql.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
-                    if (!r.next() || r.getInt(1)!=7)
+                    if (!r.next() || r.getInt(1)<7 || r.getInt(1)>HistoryDatabase.MODEL_VERSION)
                         throw new SQLException("资源关联需要显式升级至关系模型 7","P0046");
                 }
             }

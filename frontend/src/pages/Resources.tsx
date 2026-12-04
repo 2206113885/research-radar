@@ -1,5 +1,6 @@
 // 科研资源页。检索条件随 URL 保存，服务器分页，平台正文和卡片始终作为纯文本显示。
 import { RelationPanel } from './Relations'
+import { DataAnalysisPanel } from './DataAnalysis'
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -123,6 +124,7 @@ export function ResourceDetail() {
             ['样本规模',show(cardValues(card,'splits') ?? card.size_categories ?? tags.find(t=>t.startsWith('size_categories:')))],['数据字段',show(cardValues(card,'features'))],['论文及 DOI 线索',references.join('、') || '未知']] as [string,string][] : [])]}/>
         {hf && <details><summary>数据集卡片元数据</summary><pre className="paper-summary">{show(f.cardData)}</pre></details>}
         <details><summary>平台元数据原文</summary><pre className="paper-summary">{show(f)}</pre></details></section>
+        <DataAnalysisPanel key={'data-' + id} kind="resource" id={id ?? ''}/>
         <RelationPanel key={id} kind="resource" id={id ?? ''}/>
         <section className="panel"><h2>观察与变化历史</h2>{d.history.map(h=><details key={h.runId}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
           <p>{h.matches.join('；')}</p><p>运行编号 {h.runId}</p><pre className="paper-summary">{show(h.snapshot.fields)}</pre></details>)}
