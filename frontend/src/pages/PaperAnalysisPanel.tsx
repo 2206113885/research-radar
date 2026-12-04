@@ -44,9 +44,9 @@ export function PaperAnalysisPanel({path,base,version,pages,onPage}:{path:string
     // 弹窗与提交使用同一份已渲染的选择快照，用户必须明确本次材料的接收方。
     const {service,session}=settings
     const endpoint=path+'/analyses/'+mode+'/'+(mode==='full' && partial?first:0)+'/'+(mode==='full' && partial?last:0)+'/'+session.choice
-    if(confirm(session.account+'。将 '+base+'v'+version+' 的'+range+'发送给 '+service.recipient+'，使用 '+service.label+' / '+session.selection+'，消耗'+service.billing+'，开始分析？')) start.mutate(endpoint)
+    if(confirm(session.account+'。将 '+base+'v'+version+' 的'+range+'发送给 '+service.recipient+'，使用 '+service.label+' / '+session.selection+'，消耗'+service.billing+(service.localTimeout?'。回环服务可能转发，请核对执行位置。':'')+'，开始分析？')) start.mutate(endpoint)
   }
-  return <section className="panel padded ai-panel"><h2>科研分析</h2><p><Link to="/ai">AI 模型</Link> · {ai.data?.service.label} / {ai.data?.session.selection || '请先选择模型'} · {ai.data?.service.billing}</p>
+  return <section className="panel padded ai-panel"><h2>科研分析</h2><p><Link to="/ai">AI 模型</Link> · {ai.data?.service.label} / {ai.data?.session.selection || '请先选择模型'} · {ai.data?.service.billing}{ai.data?.service.localTimeout && <> · 接收方 {ai.data.service.recipient} · {ai.data.service.protocol}</>}</p>
     {pages>0 && <label><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>选择部分正文</label>}
     {partial && <div><label>起始页 <input type="number" min={1} max={pages} value={first} onChange={e=>setFirst(Number(e.target.value))}/></label>
       <label>结束页 <input type="number" min={first} max={pages} value={last} onChange={e=>setLast(Number(e.target.value))}/></label></div>}

@@ -47,7 +47,7 @@ abstract class WebJarTestServer extends PostgresTestSchema {
         var args = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
                 "-Duser.home=" + directory, "-Dhttps.proxyHost=127.0.0.1", "-Dhttp.proxyHost=127.0.0.1",
                 "-Dhttps.proxyPort=" + proxy.getLocalPort(), "-Dhttp.proxyPort=" + proxy.getLocalPort()));
-        String jar = Path.of("target/research-radar-0.4.4.2-web.jar").toAbsolutePath().toString();
+        String jar = Path.of("target/research-radar-0.4.4.3-web.jar").toAbsolutePath().toString();
         if (fixturePort == 0) args.addAll(List.of("-jar", jar));
         else {
             var extra = directory.resolve("test-bootstrap");
@@ -72,6 +72,10 @@ abstract class WebJarTestServer extends PostgresTestSchema {
         builder.environment().putAll(env);
         builder.environment().remove(ProviderId.OPENAI.variable);
         builder.environment().remove(ProviderId.DEEPSEEK.variable);
+        builder.environment().remove(ProviderId.VLLM.variable);
+        // 即使开发机有真实服务，测试默认也只连接不可用的测试目标。
+        for(String key:List.of("RADAR_OLLAMA_BASE_URL","RADAR_VLLM_BASE_URL"))
+            builder.environment().put(key,fixturePort>0?env.getOrDefault("FIXTURE_"+key,"http://127.0.0.1:1/v1/"):"http://127.0.0.1:1/v1/");
         process = builder.start();
         var bound = Pattern.compile("Tomcat started on port (\\d+)");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);

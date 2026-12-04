@@ -17,7 +17,7 @@ final class PlanHttp implements AutoCloseable {
     /** 请求按完整 UTF-8 JSON 计量，响应按流上的实际字节计量。 */
     static final int INPUT_BYTES=400_000, RESPONSE_BYTES=2_000_000;
 
-    /** 三种策略到达本方法前已固定端点、模型及凭据。这里只发送一次，并记录推理尝试。 */
+    /** 云端策略到达本方法前已固定端点、模型及凭据。这里只发送一次，并记录推理尝试。 */
     LlmProvider.Output infer(HttpRequest.Builder request,ProviderId provider) throws IOException {
         try {
             return read(request,120,RESPONSE_BYTES,provider,stream->ResponsesStream.stream(stream,provider));
@@ -32,6 +32,10 @@ final class PlanHttp implements AutoCloseable {
             .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
             .followRedirects(HttpClient.Redirect.NEVER).version(HttpClient.Version.HTTP_1_1).build();
+    /** 本地请求强制直连，不继承 JVM 或系统代理。 */
+    private final HttpClient direct = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3))
+            .proxy(HttpClient.Builder.NO_PROXY).followRedirects(HttpClient.Redirect.NEVER)
+            .version(HttpClient.Version.HTTP_1_1).build();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
     /** 生产传输只使用原请求；测试装配可将固定官方请求交给随机回环服务。 */
     private final java.util.function.BiFunction<ProviderId,HttpRequest,HttpRequest> transport;
@@ -78,15 +82,33 @@ final class PlanHttp implements AutoCloseable {
     }
     /** 同一传输预算也覆盖密钥目录与错误正文，厂商身份由调用方随请求固定。 */
     <T> T read(HttpRequest.Builder request,int seconds,int limit,ProviderId provider,Reader<T> reader) throws IOException {
+        if(provider.local()) throw new Failure("本地请求需要独立的端点校验");
+        var call=request.timeout(Duration.ofSeconds(seconds)).build();
+        if(call.headers().firstValue("Authorization").isPresent()) {
+            boolean catalog=call.method().equals("GET") && call.uri().equals(provider.endpoint("models"));
+            boolean responses=call.method().equals("POST") && call.uri().equals(provider.endpoint("responses"));
+            if(!catalog && !responses) throw new Failure("凭据只能发送至已固定的厂商端点");
+        }
+        return exchange(client,transport.apply(provider,call),seconds,limit,provider,reader);
+    }
+
+    /** 本地白名单在直连传输之前核验方法、端口、固定路径和认证归属。测试也走相同边界。 */
+    <T> T local(HttpRequest.Builder request,int seconds,LocalEndpoint endpoint,Reader<T> reader) throws IOException {
+        var call=request.timeout(Duration.ofSeconds(seconds)).build();
+        endpoint.verify(call);
+        try {
+            return exchange(direct,call,seconds,RESPONSE_BYTES,endpoint.provider(),reader);
+        } catch(Failure failure) {
+            failure.inferenceAttempted=call.method().equals("POST");
+            throw failure;
+        }
+    }
+
+    /** 全部协议共享字节计数和覆盖正文的截止时间；每次只调用一次 send。 */
+    private <T> T exchange(HttpClient channel,HttpRequest call,int seconds,int limit,ProviderId provider,Reader<T> reader) throws IOException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         try {
-            var call = request.timeout(Duration.ofSeconds(seconds)).build();
-            if(call.headers().firstValue("Authorization").isPresent()) {
-                boolean catalog=call.method().equals("GET") && call.uri().equals(provider.endpoint("models"));
-                boolean responses=call.method().equals("POST") && call.uri().equals(provider.endpoint("responses"));
-                if(!catalog && !responses) throw new Failure("凭据只能发送至已固定的厂商端点");
-            }
-            var response = client.send(transport.apply(provider,call),HttpResponse.BodyHandlers.ofInputStream());
+            var response = channel.send(call,HttpResponse.BodyHandlers.ofInputStream());
             try (var raw = new BufferedInputStream(response.body())) {
                 int status = response.statusCode();
                 long remaining = deadline-System.nanoTime();
@@ -95,10 +117,11 @@ final class PlanHttp implements AutoCloseable {
                         remaining,TimeUnit.NANOSECONDS);
                 try {
                     String media=response.headers().firstValue("Content-Type").orElse("");
-                    boolean inference=call.headers().firstValue("Accept").orElse("").equals("text/event-stream");
+                    String expected=call.headers().firstValue("Accept").orElse("");
+                    boolean inference=expected.equals("text/event-stream") || expected.equals("application/x-ndjson");
                     // 真实会员响应可能省略媒体类型。仅在 HTTP 200 且开头确有 SSE 字段时交给原解析器。
                     // mark/reset 在同一响应中回看前缀；解析器仍须读到完整的成功事件。
-                    boolean validStream=!inference || media.split(";",2)[0].strip().equalsIgnoreCase("text/event-stream")
+                    boolean validStream=!inference || media.split(";",2)[0].strip().equalsIgnoreCase(expected)
                             || status==200 && provider==ProviderId.CHATGPT && media.isBlank() && hasEventPrefix(raw);
                     if (!validStream || status!=200 && (inference || provider!=ProviderId.CHATGPT)) {
                         throw PlanResponseError.http(provider,status,media,response.headers().firstValue("x-request-id").orElse(""),raw);
@@ -145,5 +168,5 @@ final class PlanHttp implements AutoCloseable {
     private static void cancelRead(InputStream stream) {
         try { stream.close(); } catch (IOException ignored) { /* 读取线程将返回失败。 */ }
     }
-    @Override public void close() { timer.shutdownNow(); client.shutdownNow(); }
+    @Override public void close() { timer.shutdownNow(); client.shutdownNow(); direct.shutdownNow(); }
 }

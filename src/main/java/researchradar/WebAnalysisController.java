@@ -14,10 +14,11 @@ import org.springframework.web.bind.annotation.*;
 final class WebAnalysisController {
     /** 展示公开的服务信息、计费归属及应用预算。厂商目录提供的模型限制另外展示。 */
     record Service(ProviderId id,String label,String auth,String recipient,String billing,String variable,
-                   int inputBytes,int responseBytes,Integer outputTokens) {
-        Service(ProviderId id) {
-            this(id,id.label,id.auth,id.recipient,id.billing,id.variable,PlanHttp.INPUT_BYTES,PlanHttp.RESPONSE_BYTES,
-                    id==ProviderId.CHATGPT?null:ApiKeyProvider.OUTPUT_LIMIT);
+                   int inputBytes,int responseBytes,Integer outputTokens,String protocol,Integer localTimeout,Integer textBytes,Long runtimeWindow) {
+        Service(ProviderId id,String recipient,LlmProvider.Model model) {
+            this(id,id.label,id.auth,recipient,id.billing,id.variable,PlanHttp.INPUT_BYTES,PlanHttp.RESPONSE_BYTES,
+                    id==ProviderId.CHATGPT?null:Integer.valueOf(id.local()?LocalProvider.outputCap(model):ApiKeyProvider.OUTPUT_LIMIT),
+                    id.protocol(),id.local()?LocalProvider.WAIT_SECONDS:null,id.local()?LocalProvider.inputCap(model):null,id.local()?model.contextWindow():null);
         }
     }
     record Settings(boolean enabled,Service service,List<Service> services,LlmProvider.Status session,List<LlmProvider.Model> models,String catalog,AnalysisJobs.Task task) {}
@@ -36,7 +37,12 @@ final class WebAnalysisController {
     @GetMapping("/ai") synchronized Settings settings() throws IOException {
         var session=provider.status();
         if(!session.connected() || !revision.isEmpty() && !revision.equals(provider.current().revision())) clear();
-        return new Settings(enabled,new Service(provider.current().id()),Arrays.stream(ProviderId.values()).map(Service::new).toList(),session,models,catalog,jobs.task());
+        var active=provider.current();
+        var unknown=new LlmProvider.Model("","");
+        var chosen=active.id().local() && session.permitted()?active.selected().target():unknown;
+        var service=new Service(active.id(),active.recipient(),chosen);
+        return new Settings(enabled,service,Arrays.stream(ProviderId.values()).map(id->new Service(id,id.recipient,unknown)).toList(),
+                session,models,catalog,jobs.task());
     }
     private void clear() { models=List.of(); revision=""; catalog=""; }
     /** 只接受已装配身份。切换仅改变本进程选择，OAuth 凭据不随之清除。 */

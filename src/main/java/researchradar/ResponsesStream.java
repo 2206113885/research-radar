@@ -59,6 +59,8 @@ final class ResponsesStream {
                     case "response.completed" -> {
                         var response=row.path("response");
                         var observed=observation(response,text.toString());
+                        if(provider.local() && (response.hasNonNull("error") || response.hasNonNull("incomplete_details")))
+                            throw terminalFailure("本地服务报告响应不完整",type,observed);
                         if(!"completed".equals(response.path("status").asText()) || observed.text().isBlank()
                                 || observed.model()==null)
                             throw terminalFailure("推理未完成",type,observed);
@@ -67,7 +69,9 @@ final class ResponsesStream {
                     case "error","response.failed","response.incomplete" -> {
                         var error=type.equals("response.failed") ? row.path("response").path("error")
                                 : row.has("error") ? row.path("error") : row;
-                        throw terminalFailure(PlanResponseError.reason(provider,error,"推理未完成"),type,
+                        boolean length=provider.local() && "max_output_tokens".equals(row.path("response")
+                                .path("incomplete_details").path("reason").asText());
+                        throw terminalFailure(PlanResponseError.reason(provider,error,length?"本地输出达到上限，请缩小范围":"推理未完成"),type,
                                 observation(row.path("response"),""));
                     }
                     default -> { /* 生命周期、推理摘要等事件不会进入交付文本。 */ }

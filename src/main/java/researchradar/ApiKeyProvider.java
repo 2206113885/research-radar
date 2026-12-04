@@ -25,7 +25,7 @@ final class ApiKeyProvider implements LlmProvider.Configured {
     private String notice = "";
 
     ApiKeyProvider(ProviderId id, String key, PlanHttp http) {
-        if (id == ProviderId.CHATGPT) throw new IllegalArgumentException("会员凭据须由 OAuth 管理");
+        if (id != ProviderId.OPENAI && id != ProviderId.DEEPSEEK) throw new IllegalArgumentException("会员凭据须由 OAuth 管理");
         this.id = id;
         this.key = key == null ? "" : key;
         this.http = http;

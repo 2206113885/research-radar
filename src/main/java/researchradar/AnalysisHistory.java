@@ -34,7 +34,7 @@ final class AnalysisHistory {
             q.setString(5,choice.model()); q.setString(6,PaperAnalysis.TEMPLATE); q.setString(7,choice.provider().label); q.executeUpdate(); c.commit();
         }
     }
-    /** 在发给云端之前提交精确字节快照，旧版摘要日后更新仍能逐字复查。 */
+    /** 在发给所选服务之前提交精确字节快照，旧版摘要日后更新仍能逐字复查。 */
     void bind(UUID id,PaperAnalysis.Source source) throws SQLException {
         try(var c=open(false); var q=c.prepareStatement("""
                 UPDATE paper_analysis SET pdf=?,input_text=?,input_hash=? WHERE id=? AND input_hash IS NULL AND ended IS NULL

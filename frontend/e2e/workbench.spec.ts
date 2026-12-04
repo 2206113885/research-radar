@@ -407,3 +407,56 @@ test('未配置密钥仍可选择会员',async ({page})=>{
   await selector.selectOption('CHATGPT')
   await expect(page.getByRole('button',{name:'Continue with ChatGPT'})).toBeEnabled()
 })
+
+// 两个本地服务在不同端口提供同名模型。确认框、数据库回读与导出必须对应同一个接收方。
+for(const local of [
+  {id:'OLLAMA',label:'Ollama',scope:'摘要',event:'done:stop',meter:'prompt_eval_count'},
+  {id:'VLLM',label:'vLLM',scope:'全文',event:'response.completed',meter:'input_tokens'},
+]){
+  test('本地推理 '+local.label+' 从目录到历史导出',async({page})=>{
+    await page.goto('/ai')
+    const previous=await (await page.request.get('/api/v1/ai')).json()
+    await page.getByLabel('服务商',{exact:true}).selectOption(local.id)
+    await expect(page.getByRole('heading',{name:local.label+' 推理服务'})).toBeVisible()
+    await page.getByRole('button',{name:'获取账户模型目录'}).click()
+    await page.getByLabel('模型',{exact:true}).selectOption('0')
+    const probe=page.getByRole('button',{name:'测试连接'})
+    await expect(probe).toBeEnabled()
+    const config=await (await page.request.get('/api/v1/ai')).json()
+    expect(new URL(config.service.recipient).hostname).toBe('127.0.0.1')
+    expect(new URL(config.service.recipient).pathname).toBe(local.id==='OLLAMA'?'/api/chat':'/v1/responses')
+    await expect(page.getByText(/服务实际窗口 32768/)).toBeVisible()
+    const obsolete=await page.request.post('/api/v1/ai/test/'+previous.session.choice,{headers:{'X-Radar-Scan':'1'}})
+    expect(obsolete.status()).toBe(409)
+    page.once('dialog',d=>d.accept())
+    await probe.click()
+    await expect(page.getByText('连接测试成功',{exact:true})).toBeVisible()
+    await expect(page.getByText(new RegExp('终止事件 '+local.event))).toBeVisible()
+    await page.goto('/papers/2612.01234/1')
+    const run=page.getByRole('button',{name:'分析'+local.scope,exact:true})
+    page.once('dialog',d=>d.dismiss())
+    await run.click()
+    const row=page.getByRole('button',{name:new RegExp('分析成功 · '+local.label+'$')})
+    await expect(row).toHaveCount(0)
+    const dialogReady=page.waitForEvent('dialog')
+    const clicked=run.click()
+    const dialog=await dialogReady
+    const message=dialog.message()
+    await dialog.accept()
+    await clicked
+    for(const value of [config.service.recipient,'fixture-model','2612.01234v1',local.scope==='摘要'?'摘要与版本元数据':'全部 4 页正文']) expect(message).toContain(value)
+    await row.click()
+    const article=page.locator('.analysis-report')
+    await expect(article).toContainText('served-'+local.id)
+    await expect(article).toContainText(local.meter)
+    const ready=page.waitForEvent('download')
+    await article.getByRole('button',{name:'导出 Markdown'}).click()
+    const stream=await (await ready).createReadStream()
+    const chunks:Buffer[]=[]
+    for await(const chunk of stream!) chunks.push(chunk)
+    const md=Buffer.concat(chunks).toString()
+    expect(md).toContain('请求模型 · '+local.label+' / fixture-model')
+    expect(md).toContain('结构校验通过')
+    expect(md).not.toContain('PRIVATE THINK')
+  })
+}

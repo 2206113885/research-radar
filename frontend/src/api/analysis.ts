@@ -4,7 +4,7 @@ import { bool, dict, list, nullable, num, shape, str } from './decode'
 import { request } from './client'
 export const aiTask = shape({id:str,provider:str,requestedModel:str,baseId:str,version:num,state:str,active:bool,requests:num,elapsedMillis:num,
   terminalEvent:nullable(str),actualModel:nullable(str),usage:dict(num)})
-const service=shape({id:str,label:str,auth:str,recipient:str,billing:str,variable:str,inputBytes:num,responseBytes:num,outputTokens:nullable(num)})
+const service=shape({id:str,label:str,auth:str,recipient:str,billing:str,variable:str,inputBytes:num,responseBytes:num,outputTokens:nullable(num),protocol:str,localTimeout:nullable(num),textBytes:nullable(num),runtimeWindow:nullable(num)})
 export const settings = shape({enabled:bool,service,services:list(service),catalog:str,models:list(shape({slug:str,name:str,contextWindow:nullable(num),maxOutputTokens:nullable(num)})),task:nullable(aiTask),
   session:shape({configured:bool,choice:str,account:str,connected:bool,registered:bool,waiting:bool,permitted:bool,notice:str,selection:str})})
 export const entry = shape({id:str,provider:str,baseId:str,version:num,mode:str,started:str,ended:nullable(str),state:str,model:str,requestedModel:str,actualModel:nullable(str)})

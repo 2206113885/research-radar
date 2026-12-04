@@ -62,11 +62,13 @@ public class WebApplication {
     @Bean ChatGptProvider planProvider(PlanSession sessions,PlanHttp http) {
         return new ChatGptProvider(sessions,http);
     }
-    /** 显式注入三个适配器，每个密钥只进入与该环境变量对应的实例。 */
+    /** 显式注入五个服务实例，每个密钥只进入与该环境变量对应的实例。 */
     @Bean ProviderRegistry providers(ChatGptProvider member,PlanHttp http) {
         return new ProviderRegistry(member,
                 new ApiKeyProvider(ProviderId.OPENAI,System.getenv(ProviderId.OPENAI.variable),http),
-                new ApiKeyProvider(ProviderId.DEEPSEEK,System.getenv(ProviderId.DEEPSEEK.variable),http));
+                new ApiKeyProvider(ProviderId.DEEPSEEK,System.getenv(ProviderId.DEEPSEEK.variable),http),
+                new LocalProvider(ProviderId.OLLAMA,System.getenv("RADAR_OLLAMA_BASE_URL"),null,http),
+                new LocalProvider(ProviderId.VLLM,System.getenv("RADAR_VLLM_BASE_URL"),System.getenv(ProviderId.VLLM.variable),http));
     }
     @Bean AnalysisHistory analysisHistory() { return new AnalysisHistory(databaseEnvironment()); }
     @Bean AnalysisJobs analysisJobs(ProviderRegistry provider,FullTextStore full,AnalysisHistory history) {

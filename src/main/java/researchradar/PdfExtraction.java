@@ -69,6 +69,7 @@ public final class PdfExtraction {
         // PDF 解析子进程只读本机文件，不需要继承后端模型服务的密钥。
         builder.environment().remove(ProviderId.OPENAI.variable);
         builder.environment().remove(ProviderId.DEEPSEEK.variable);
+        builder.environment().remove(ProviderId.VLLM.variable);
         var process=builder.start();
         try {
             if (!process.waitFor(60,TimeUnit.SECONDS)) throw new IOException("PDF 解析超过 60 秒");

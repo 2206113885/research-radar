@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.4.3 · 本地服务与完整输入
+
+`WebApplication` 在启动时将两个 `LocalProvider` 实例注入既有注册表。后端环境变量确定地址与可选认证，默认服务继续为 ChatGPT。`LocalEndpoint` 验证规范 IPv4 回环、显式端口和固定路径，`PlanHttp.local` 在发送前将请求方法、目标及凭据归属再核对一次。专用 Java HTTP 客户端选择 `NO_PROXY` 并关闭重定向。云端客户端保留原有官方 HTTPS 验证。
+
+`Choice` 带有目标、协议、模型、配置修订与选择代次。接纳任务时验证指纹，工作线程按照这份选择找到最初的适配器。Ollama 的 `OllamaStream` 读取逐行 JSON，只收集最终回答；vLLM 沿用 `ResponsesStream`。两者将真实终止标记与计数交给 `AnalysisJobs`。随后由 `PaperAnalysis` 检查结构、论文版本、输入哈希、页码和引文。模型 5 的 `AnalysisHistory` 显式写入 Ollama 或 vLLM，库内原有云端记录继续按原值回读。
+
+本地适配器先检查原始指令与材料的 UTF-8 字节，再限制整个请求体。服务端负责用自身分词器检查实际窗口。Ollama 采用 `truncate:false` 和 `shift:false`，vLLM 采用 `truncation:"disabled"`。任何拒绝都交给用户选择较小页范围。客户端没有截取论文的路径。[本地适配器](../src/main/java/researchradar/LocalProvider.java) · [回环访问边界](../src/main/java/researchradar/LocalEndpoint.java) · [Ollama 终止事件](../src/main/java/researchradar/OllamaStream.java)
+
 ## V0.4.4.2 · 服务商、确认与科研证据
 
 `WebApplication` 构造默认会员适配器和两个独立的 API Key 适配器，再将它们注入 `ProviderRegistry`。设置页只提交枚举值或本次目录的序号。目录票据与凭据修订绑定，后端从该目录取回模型。React 端可读认证状态、限额和计费说明。两个 Key 在 Web 进程启动时分别读取，解析 PDF 的子进程排除这两个变量。

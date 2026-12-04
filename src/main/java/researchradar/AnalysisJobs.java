@@ -1,4 +1,4 @@
-/* 已确认的云端推理任务由独立工作线程执行。确认一次最多发一个 Responses 请求，没有隐式队列或重试。 */
+/* 已确认的模型任务由独立工作线程执行。每个任务最多发送一个推理请求，没有隐式队列或重试。 */
 package researchradar;
 
 import java.io.IOException;
@@ -47,7 +47,7 @@ final class AnalysisJobs implements AutoCloseable {
             }
             stage(t,"正在推理");
             output=provider.infer(choice,test?"Return exactly OK.":PaperAnalysis.instructions(source),test?"Connection test":source.input());
-            requests=1; terminal="response.completed";
+            requests=1; terminal=output.terminal();
             stage(t,"正在校验");
             if(test && !output.text().strip().equals("OK")) throw new PlanHttp.Failure("输出格式错误");
             if(!test) claims=PaperAnalysis.validate(source,output.text());

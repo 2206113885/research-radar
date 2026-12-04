@@ -20,7 +20,7 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         builder.directory(Path.of("frontend").toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         var environment = builder.environment();
         environment.keySet().removeIf(key -> key.startsWith("RADAR_DB_") || key.startsWith("RADAR_TEST_DB_")
-                || key.equals(ProviderId.OPENAI.variable) || key.equals(ProviderId.DEEPSEEK.variable));
+                || key.equals(ProviderId.VLLM.variable) || key.equals(ProviderId.OPENAI.variable) || key.equals(ProviderId.DEEPSEEK.variable));
         environment.put("RADAR_BROWSER_URL", base.replace("/api/v1/", ""));
         environment.put("RADAR_BROWSER_DIRECTORY", directory.toString());
         var process = builder.start();
@@ -80,7 +80,9 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         server.createContext("/records", exchange -> ZenodoClientTest.reply(exchange, 200, records.toString()));
         server.createContext("/pdf/2612.01234v1",PdfPipelineTest::pdf);
         server.createContext("/atom", exchange -> ZenodoClientTest.reply(exchange, 200, ArxivScanTest.xml()));
-        try {
+        try(var ollama=new LocalFixture(ProviderId.OLLAMA,"");var vllm=new LocalFixture(ProviderId.VLLM,"fixture-local")) {
+            env.put("FIXTURE_RADAR_OLLAMA_BASE_URL",ollama.address);
+            env.put("FIXTURE_RADAR_VLLM_BASE_URL",vllm.address);
             start(server.getAddress().getPort());
             // 故意使数据集词表无效，验证论文页面的写开关、配置与查询均可独立使用。
             var datasetWords = Files.createDirectories(directory.resolve("config")).resolve("keywords.txt");
@@ -105,6 +107,13 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             for(var before:oldReports) assertEquals(before,history.report(before.entry().id()));
             assertEquals(List.of("DeepSeek API","OpenAI API","ChatGPT","ChatGPT"),
                     history.list("2612.01234",1,0).stream().map(AnalysisHistory.Entry::provider).toList());
+            browser("本地推理");
+            assertEquals(2,ollama.calls.get()); assertEquals(2,vllm.calls.get());
+            assertEquals(0,ollama.badRequests.get()+vllm.badRequests.get());
+            assertEquals(List.of("vLLM","Ollama","DeepSeek API","OpenAI API","ChatGPT","ChatGPT"),
+                    history.list("2612.01234",1,0).stream().map(AnalysisHistory.Entry::provider).toList());
+            for(var before:oldReports) assertEquals(before,history.report(before.entry().id()));
+            assertEquals(3,plan.responses.get()); assertEquals(1,openai.responses.get()); assertEquals(1,deepseek.responses.get());
             browser("工作台");
             try (var ddl = connection.createStatement()) {
                 ddl.execute("INSERT INTO scan_run(run_id,event,markdown) VALUES "

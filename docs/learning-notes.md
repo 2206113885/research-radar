@@ -1,5 +1,30 @@
 # Research Radar 学习笔记
 
+## V0.4.4.3 · 在本机或自建 GPU 上执行一次论文分析
+
+**权重、量化和显存。** 模型权重是训练后保存的数值参数。量化用较少位数近似表示部分参数，通常能减少磁盘与内存占用，也可能改变生成质量。Ollama 管理本机权重，并在收到生成请求时加载模型。vLLM 将指定的生成模型加载为可持续接收 HTTP 请求的服务。云端 API 的计算由厂商管理，使用自建服务时，设备、内存和模型由操作者管理。Research Radar 是这两种服务的客户端。
+
+**为什么 400,000 字节的论文仍可能超窗。** 序列化字节决定网络传输大小。服务端的分词器把指令、模板和论文转为输入 Token，输出 Token 与输入共享上下文。权重标注的理论上限、服务启动时的窗口和当前请求实际消耗是三个量。KV Cache 保存注意力机制已经计算出的键和值，随着序列长度和并发量增加而占用更多内存。在 Apple Silicon 上，权重、KV Cache、应用和系统共享统一内存。vLLM 以分块方式管理 KV Cache，并可以将不同请求一起调度。模型能装下并不意味着任意长度的全文都能装下。
+
+**在现有 Linux GPU 主机部署。** 以下命令供具备该服务器使用权的作者选择执行。先用 `nvidia-smi` 查看 GPU 和驱动，按官方 GPU 安装页为对应驱动与 CUDA 组合准备隔离的 Python 环境。示例假设已有与 vLLM 兼容的本地文本生成权重及聊天模板。启动时将下方路径换成实际权重目录。8192 是此示例的窗口，0.75 是留出部分显存的起始配置，能否启动取决于模型、卡型和机器上的其他任务。[GPU 安装](https://docs.vllm.ai/en/stable/getting_started/installation/gpu/) · [在线服务](https://docs.vllm.ai/en/stable/serving/online_serving/)
+
+~~~bash
+# Linux GPU 主机，进入已按官方说明安装 vLLM 的环境后运行
+vllm serve /srv/models/my-instruct-model --served-model-name paper-local \
+  --host 127.0.0.1 --port 8000 --max-model-len 8192 --gpu-memory-utilization 0.75
+~~~
+
+如需认证，在启动服务前用受保护的后端环境配置 `VLLM_API_KEY`。在 Mac 上，作者可以手动建立仅绑定回环的 SSH 隧道，随后在启动 Web JAR 的环境配置相同的专用密钥为 `RADAR_VLLM_API_KEY`。下例中的主机名需替换为自己的已授权 SSH 配置名。工作台只看到本地 18000 端口，论文实际在隧道另一端的 GPU 处理。[vLLM 环境变量](https://docs.vllm.ai/en/stable/configuration/env_vars/)
+
+~~~sh
+# Mac 终端一，保持连接
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:18000:127.0.0.1:8000 my-gpu-host
+# Mac 终端二，随后从此终端启动 Research Radar
+export RADAR_VLLM_BASE_URL=http://127.0.0.1:18000/v1/
+~~~
+
+**从接口追到一次任务。** 目录只读。用户选择具体型号并确认后，`Choice` 绑定模型、协议及接收方。`LocalProvider` 通过同一 `LlmProvider` 接口返回实际模型、最终文本、用量和终止事件。可以运行 `./mvnw -Dtest=LocalProviderTest test` 比较两个协议的失败测试。Ollama 的中间思考放在 `message.thinking`，只有 `message.content` 进入报告。模型生成缺栏目 JSON 时，科研结构校验会失败，即使传输已经正常结束。
+
 ## V0.4.4.2 · 为什么任务必须携带服务商
 
 1. **面向接口编程与策略模式。** `AnalysisJobs` 需要取得选择并调用推理，只声明依赖 `LlmProvider`。会员策略从 `PlanSession` 取得相应注册的短期访问令牌。两个密钥策略分别从启动环境取得作者提供的密钥。三个实例提供相同的推理方法，后台无需知道如何登录或刷新凭据。

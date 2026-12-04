@@ -28,6 +28,10 @@ class KeyApiProviderTest {
         http=LoopbackScanInitializer.fixtureHttp(DataCiteFixtures.endpoint(server));
     }
     @AfterEach void release() { http.close(); server.stop(0); }
+    private ProviderRegistry registry(ChatGptProvider member,ApiKeyProvider open,ApiKeyProvider deep) {
+        return new ProviderRegistry(member,open,deep,new LocalProvider(ProviderId.OLLAMA,null,null,http),
+                new LocalProvider(ProviderId.VLLM,null,null,http));
+    }
     private KeyApiFixture fixture(ProviderId id) { return id==ProviderId.OPENAI?openai:deepseek; }
     private ApiKeyProvider configured(ProviderId id) { return new ApiKeyProvider(id,fixture(id).key,http); }
     /** 真实经过目录认证再选择第一项，避免直接构造一个生产页面无法选中的型号。 */
@@ -94,7 +98,7 @@ class KeyApiProviderTest {
     @Test void choicesStayPinnedAndExpire() throws Exception {
         var a=configured(ProviderId.OPENAI); var d=configured(ProviderId.DEEPSEEK);
         var member=new ChatGptProvider(new PlanSession(new PlanVault(directory),http,DataCiteFixtures.endpoint(server),uri->{}),http);
-        var registry=new ProviderRegistry(member,a,d);
+        var registry=registry(member,a,d);
         assertEquals(ProviderId.CHATGPT,registry.current().id());
         registry.switchTo(ProviderId.OPENAI); choose(a);
         var original=registry.selected();
@@ -142,7 +146,7 @@ class KeyApiProviderTest {
         var entered=new java.util.concurrent.CountDownLatch(1);
         var proceed=new java.util.concurrent.CountDownLatch(1);
         try(var session=new PlanSession(new PlanVault(directory),http,DataCiteFixtures.endpoint(server),uri->{})) {
-            var registry=new ProviderRegistry(new ChatGptProvider(session,http),a,d);
+            var registry=registry(new ChatGptProvider(session,http),a,d);
             registry.switchTo(ProviderId.OPENAI); choose(a);
             LlmProvider paused=new LlmProvider() {
                 public List<Model> models(String revision) throws java.io.IOException { return registry.models(revision); }

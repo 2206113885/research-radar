@@ -27,12 +27,13 @@ describe('保存的论文报告',()=>{
     expect(markdown(report({...saved,claims}))).toContain(summary)
     expect(evidenceSummary(report({...saved,entry:{...saved.entry,state:'结果待确认'}}))).toContain('尚无通过结构校验')
   })
-  it.each(['OpenAI API','DeepSeek API'])('导出保留 %s 的计费身份和返回模型',provider=>{
-    const decoded=report({...saved,provider,entry:{...saved.entry,provider},usage:{'output_tokens_details.reasoning_tokens':7}})
+  it.each(['OpenAI API','DeepSeek API','Ollama','vLLM'])('导出保留 %s 的计费身份和返回模型',provider=>{
+    const metric=provider==='Ollama'?'eval_count':'output_tokens_details.reasoning_tokens'
+    const decoded=report({...saved,provider,entry:{...saved.entry,provider},usage:{[metric]:7}})
     const text=markdown(decoded)
     expect(text).toContain('请求模型 · '+provider+' / selected')
     expect(text).toContain('响应报告的模型 · returned')
-    expect(text).toContain('"output_tokens_details.reasoning_tokens":7')
+    expect(text).toContain(JSON.stringify({[metric]:7}))
   })
   it('错误的页码类型无法进入报告视图',()=>{
     expect(()=>report({...saved,claims:[{...saved.claims[0],page:'2'}]})).toThrow()

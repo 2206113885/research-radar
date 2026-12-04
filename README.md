@@ -4,13 +4,15 @@ Research Radar 在本机工作台发现科研数据集与 arXiv 预印本。数�
 
 ## 选择服务商并分析一篇论文
 
-工作台启动后默认使用 ChatGPT 会员。也可以在「AI 模型」切换到使用自己密钥的云端 API（BYOK）。每次获取目录和每次推理都由用户发起。
+工作台启动后默认使用 ChatGPT 会员。也可以在「AI 模型」切换到使用自己密钥的云端 API（BYOK），或连接已经运行的 Ollama、vLLM 服务。每次获取目录和每次推理都由用户发起。
 
 | 服务商 | 凭据由谁管理 | 用量来源 |
 | --- | --- | --- |
 | ChatGPT | 系统浏览器完成 OAuth，后端恢复已有会话 | 当前 ChatGPT 套餐 |
 | OpenAI API | 启动 Web JAR 的环境变量 `RADAR_OPENAI_API_KEY` | OpenAI API 组织额度，可含已领取且可用的 Pro API credits |
 | DeepSeek API | 启动 Web JAR 的环境变量 `RADAR_DEEPSEEK_API_KEY` | DeepSeek API 账户额度 |
+| Ollama | 后端 `RADAR_OLLAMA_BASE_URL`，默认 `http://127.0.0.1:11434/v1/`，无需密钥 | 运行模型的机器 |
+| vLLM | 后端 `RADAR_VLLM_BASE_URL`，默认 `http://127.0.0.1:8000/v1/`，可选 `RADAR_VLLM_API_KEY` | 自建服务的计算资源 |
 
 **使用 API Key。** 在本机终端为需要的服务设置对应变量，再从该终端启动工作台。例如，zsh 用户可用以下命令在隐藏输入提示中键入 OpenAI API Key。使用 DeepSeek 时将两行中的变量名改为 `RADAR_DEEPSEEK_API_KEY`。只使用会员的用户可跳过配置。
 
@@ -20,6 +22,14 @@ export RADAR_OPENAI_API_KEY
 ~~~
 
 选择服务商后，点击「获取账户模型目录」验证配置，再选模型。「测试连接」经确认后消耗该服务商用量。目录有权列出的型号仍需支持文本 Responses 才能完成分析。更换密钥时重启 Web JAR 并重新获取目录。页面会显示配置状态、模型和最近一次相关测试的结果，余额请在相应厂商账户中核对。[多厂商接口与验收报告](docs/reports/V0.4.4.2.md)
+
+### 使用本地推理
+
+在「AI 模型」选 Ollama 或 vLLM，核对回环地址，点击「获取账户模型目录」，再选服务实际返回的模型。目录为空时仍会显示服务已连接。点击「测试连接」并确认会触发一次生成，服务可能在此时加载权重。论文页可选择摘要、指定页范围或完整正文。确认框显示具体接收方，历史与 Markdown 保留所选服务、输入指纹和实际用量。
+
+Ollama 的云模型也可以经回环服务调用。要验证纯本地推理，请自行让 **Ollama 服务进程** 以 `OLLAMA_NO_CLOUD=1` 运行，重启后在日志中核对 `Ollama cloud disabled: true`，并检查本地模型权重。仅在启动 Research Radar 的终端设置该变量不会改变已运行的 Ollama。M3 Max、36 GiB 统一内存的机器可以从小模型试起，例如作者决定下载时可执行 `ollama pull qwen3:4b`。官方目录标注该权重约 2.5 GB，运行时还要为上下文和临时缓冲区分配内存。[Ollama local-only 设置](https://docs.ollama.com/faq) · [示例模型规格](https://ollama.com/library/qwen3:4b)
+
+Linux GPU 上的 vLLM 服务、SSH 本地转发与可选密钥配置示例见学习笔记。工作台只连接后端指定的 IPv4 回环端口，服务端或隧道可以将材料送往另一台机器。使用本机权重执行不消耗 ChatGPT 套餐或云端 API 额度。[部署与连接教学](docs/learning-notes.md#v0443--在本机或自建-gpu-上执行一次论文分析) · [本轮实测与兼容边界](docs/reports/V0.4.4.3.md)
 
 ### 默认的 ChatGPT 会员流程
 
@@ -42,7 +52,7 @@ java -version
 javac -version
 ./mvnw -v
 ./mvnw clean package
-java -jar target/research-radar-0.4.4.2-web.jar
+java -jar target/research-radar-0.4.4.3-web.jar
 ~~~
 
 打开 [本机科研工作台](http://127.0.0.1:8080/)。配置页可直接查看；科研统计和历史需要已初始化并导入数据的项目库。首次准备时可使用仓库内的公开合成历史，步骤见下文“在本机迁移一份历史”。
@@ -50,8 +60,8 @@ java -jar target/research-radar-0.4.4.2-web.jar
 如要使用既有 JSON 扫描，在单独的终端执行以下命令。这会访问真实科研平台。
 
 ~~~sh
-java -jar target/research-radar-0.4.4.2-all.jar --scan-sources
-java -jar target/research-radar-0.4.4.2-all.jar --list-candidates
+java -jar target/research-radar-0.4.4.3-all.jar --scan-sources
+java -jar target/research-radar-0.4.4.3-all.jar --list-candidates
 ~~~
 
 第一次扫描会在启动目录的 `data/history-v2.json` 建立历史。列表命令可离线重读。要先观察相同查询的分组和覆盖情况，可运行只读的 `--scan-sources-preview`。若环境需要系统代理，在 `-jar` 前加 `-Djava.net.useSystemProxies=true`。要体验 Zenodo 保存流程，可在隔离目录运行 `--scan-zenodo`，再用 `--list-saved` 读回该目录的历史。[DataCite 实测与复现](docs/reports/V0.1.4.md) · [Zenodo 保存示例](docs/reports/V0.1.3.md)
@@ -61,12 +71,12 @@ java -jar target/research-radar-0.4.4.2-all.jar --list-candidates
 准备好模型 3（论文元数据）、4（含全文）或 5（含分析）后，在设置了该库 `RADAR_DB_*` 的终端启动。工作目录决定本地词表路径。在这个目录外启动时将 JAR 路径写为绝对路径。
 
 ~~~sh
-java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.4.2-web.jar --radar.web.scan-enabled=true
+java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.4.3-web.jar --radar.web.scan-enabled=true
 ~~~
 
 打开「论文雷达」，点击「扫描 arXiv」。展开扫描记录可查看窗口、页数、实收、筛选和身份变化，再按标题、摘要或基础编号检索。学科筛选包含交叉收录；排序使用首次提交或最近修订时间。展开一篇论文即可阅读原始摘要并查看作者、已观察版本、出版信息和 arXiv 链接。[本机论文页](http://127.0.0.1:8080/papers)
 
-也可以用 `java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.4.2-all.jar --scan-arxiv` 扫描同一数据库。CLI 返回本轮 JSON 证据。首次建空库后即可单独扫描论文；数据集工作台另需显式导入数据集历史。默认窗口为最近 168 小时 UTC 的首次提交时间。cs.SE（含交叉收录）直接入选，cs.AI、cs.CL、cs.LG、cs.HC 还须题名或摘要命中短语。要调整交叉类别主题，把内置词表复制到工作目录的 `config/paper-keywords.txt` 后编辑，每行一个短语。保留历史时可比较窗口内再次出现的版本；窗口外旧论文可能已修订。论文库记录预印本及作者提供的出版说明，同行评审状态需要独立证据。[默认论文词表](src/main/resources/researchradar/paper-keywords.txt)
+也可以用 `java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.4.3-all.jar --scan-arxiv` 扫描同一数据库。CLI 返回本轮 JSON 证据。首次建空库后即可单独扫描论文；数据集工作台另需显式导入数据集历史。默认窗口为最近 168 小时 UTC 的首次提交时间。cs.SE（含交叉收录）直接入选，cs.AI、cs.CL、cs.LG、cs.HC 还须题名或摘要命中短语。要调整交叉类别主题，把内置词表复制到工作目录的 `config/paper-keywords.txt` 后编辑，每行一个短语。保留历史时可比较窗口内再次出现的版本；窗口外旧论文可能已修订。论文库记录预印本及作者提供的出版说明，同行评审状态需要独立证据。[默认论文词表](src/main/resources/researchradar/paper-keywords.txt)
 
 每轮最多取 **12 页 × 25 条**。运行详情分别给出每页平台总数、已核对的访问位置、不同版本身份、入选次数、入选不同版本和首次入库的基础编号数。300 个位置可能含重复版本。总数变化、位置重叠或异常页会留下证据，此时剩余数显示未知。到达预算时只提交已完成的有效页；网络或结构错误时只提交失败事件。页数和 180 秒总时限独立生效。
 
@@ -94,7 +104,7 @@ java -Djava.net.useSystemProxies=true -jar target/research-radar-0.4.4.2-web.jar
 先完成构建，在已设置项目数据库环境变量的终端启动服务。连接参数为 `RADAR_DB_NAME`、`RADAR_DB_USER`、可选的 `RADAR_DB_PASSWORD`、`RADAR_DB_PORT`（默认 5432）及 `RADAR_DB_SCHEMA`（默认 research_radar）。就绪条件为已显式初始化、已导入的关系模型 2 至 5，有效空历史也可就绪。初次准备见下节。密码只通过本机进程环境提供。
 
 ~~~sh
-java -jar target/research-radar-0.4.4.2-web.jar
+java -jar target/research-radar-0.4.4.3-web.jar
 ~~~
 
 保持 Java 进程运行，在浏览器打开 [本机科研工作台](http://127.0.0.1:8080/)。Web JAR 自带生产页面。也可以从另一个终端查询，完成后按 Ctrl-C 结束服务。端口占用时可在命令末尾加 `--server.port=8081`。服务供本机使用，无用户认证。
@@ -173,7 +183,7 @@ curl -sG 'http://127.0.0.1:8080/api/v1/candidates' \
 先按下节准备好已导入历史的模型 2 至 5 数据库。在准备保存日志和简报的工作目录中启动 Web JAR。下面的示例从项目根目录运行。默认启动只开放查询，显式追加启动参数才能提交任务。
 
 ~~~sh
-java -jar target/research-radar-0.4.4.2-web.jar --radar.web.scan-enabled=true
+java -jar target/research-radar-0.4.4.3-web.jar --radar.web.scan-enabled=true
 ~~~
 
 在另一个终端执行一次 POST。这会使用本机词表、原有 168 小时窗口及双源请求预算进行正式扫描，成功时写入 PostgreSQL。请求须使用空正文、无查询串和固定控制头。
@@ -236,7 +246,7 @@ export RADAR_TEST_DB_NAME=radar_v020_it
 
 ~~~sh
 ./mvnw clean package
-jar="$PWD/target/research-radar-0.4.4.2-all.jar"
+jar="$PWD/target/research-radar-0.4.4.3-all.jar"
 export RADAR_DB_SCHEMA=research_radar_example
 rr_copy=$(mktemp -d)
 mkdir "$rr_copy/data"
@@ -294,8 +304,8 @@ V0.4.4 的 `--db-init` 创建模型 5。已有模型 1 至 4 通过显式 `--db-
 ~~~sh
 set -eu
 rr_root="$PWD"
-rr_cli="$rr_root/target/research-radar-0.4.4.2-all.jar"
-rr_web="$rr_root/target/research-radar-0.4.4.2-web.jar"
+rr_cli="$rr_root/target/research-radar-0.4.4.3-all.jar"
+rr_web="$rr_root/target/research-radar-0.4.4.3-web.jar"
 export RADAR_DB_SCHEMA="${RADAR_DB_SCHEMA:-research_radar}"
 export PGHOST=127.0.0.1 PGPORT="${RADAR_DB_PORT:-5432}"
 export PGDATABASE="${RADAR_DB_NAME:?请先加载正式连接环境}" PGUSER="${RADAR_DB_USER:?}"
@@ -410,7 +420,7 @@ developer-LLM interaction
 
 ## 命令
 
-以下参数接在 `java -jar target/research-radar-0.4.4.2-all.jar` 后面。
+以下参数接在 `java -jar target/research-radar-0.4.4.3-all.jar` 后面。
 
 | 参数 | 作用 |
 | --- | --- |
@@ -502,7 +512,7 @@ V0.1.3 的一次真实扫描取得 121 个不同候选 ID，分五页自然结�
 ~~~sh
 java_bin=$(command -v java)
 "$java_bin" -version
-jar_path="$PWD/target/research-radar-0.4.4.2-all.jar"
+jar_path="$PWD/target/research-radar-0.4.4.3-all.jar"
 demo_dir=$(mktemp -d)
 (
   cd "$demo_dir" || exit 1
@@ -523,7 +533,7 @@ demo_dir=$(mktemp -d)
 | `./mvnw test` | Surefire 执行 JUnit。结果在 `target/surefire-reports/` |
 | `./mvnw clean package` | 清理构建目录，重新编译、执行全部测试并打包 |
 
-`target/research-radar-0.4.4.2.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.4.4.2-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
+`target/research-radar-0.4.4.3.jar` 是普通 JAR，含项目类与默认词表。`target/research-radar-0.4.4.3-all.jar` 还包含入口清单、Jackson 和 PostgreSQL JDBC 驱动，可复制到其他目录独立运行。另一个可执行的 `-web.jar` 携带 Spring MVC 与 Tomcat。JUnit 仅用于测试。[构建坐标、版本与插件](pom.xml)
 
 开发工作台时，`frontend/src/pages` 对应导航里的页面，`frontend/src/api` 对应 HTTP 数据契约。修改 TSX 后重新打包并重启 Web JAR，即可使用真实同源 API 联调。需要快速调整样式时，在前端目录执行 `npm run dev`。Vite 端口只提供开发资源，业务请求需要打包后的同源服务。
 
