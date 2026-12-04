@@ -52,6 +52,14 @@ abstract class PostgresTestSchema {
     /** 普通测试从新版空库开始。升级测试覆写此步以载入上一版实际 DDL。 */
     boolean initializeSchema() throws Exception { return database.initialize(); }
 
+    /** 只在随机测试 schema 中移除新增表，旧模型迁移样例从它们的实际表集合开始。 */
+    void dropKnowledge() throws java.sql.SQLException {
+        try (var sql=connection.createStatement()) {
+            sql.execute("DROP TABLE kb_note,kb_status_event,kb_opportunity,kb_project_target,kb_project,"
+                    +"kb_favorite_tag,kb_tag,kb_favorite,kb_target");
+        }
+    }
+
     /** 关闭测试会话，只删除本用例新建的随机命名空间。 */
     @AfterEach void clean() throws Exception {
         if (connection != null) connection.close();

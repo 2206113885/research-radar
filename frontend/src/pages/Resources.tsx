@@ -1,4 +1,5 @@
 // 科研资源页。检索条件随 URL 保存，服务器分页，平台正文和卡片始终作为纯文本显示。
+import { KnowledgeActions } from '../components/KnowledgeActions'
 import { ResearchLink } from './Research'
 import { RelationPanel } from './Relations'
 import { DataAnalysisPanel } from './DataAnalysis'
@@ -16,7 +17,7 @@ const item = shape({ id:num, source:str, path:str, description:nullable(str), cr
 const pageData = shape({total:num, items:list(item)})
 const snapshot = shape({path:str, url:str, stableId:str, created:str, modified:str, fields:object})
 const detail = shape({source:str, latest:snapshot, firstSeen:str, lastSeen:str, hasNext:bool,
-  history:list(shape({runId:str,seen:str,matches:list(str),changes:list(str),snapshot}))})
+  history:list(shape({seq:str,runId:str,seen:str,matches:list(str),changes:list(str),snapshot}))})
 const run = shape({id:str,source:str,started:str,windowStart:str,outcome:str,reason:str,fresh:num,changed:num,known:num,
   visited:num,distinctPublic:num,matched:num,distinctMatched:num,excluded:num,invalid:num,elapsedMillis:num,
   requests:list(str),statuses:list(str),limits:list(str),pages:list(shape({term:str,mode:str,page:num,total:nullable(num),received:num}))})
@@ -102,10 +103,12 @@ export function ResourceDetail() {
   const location = useLocation()
   const [params,setParams] = useSearchParams()
   const page = Math.max(0,Number(params.get('historyPage')) || 0)
-  const data = useRead('resources/'+id+'?page='+page,detail)
+  const fixed = params.get('observation') ?? ''
+  const data = useRead('resources/'+id+'?'+new URLSearchParams({page:String(page),...(fixed?{observation:fixed}:{})}),detail)
   function turn(n:number) { const next = new URLSearchParams(params); next.set('historyPage',String(n)); setParams(next) }
   const back = new URLSearchParams(location.search)
   back.delete('historyPage')
+  back.delete('observation')
   return <><Heading title="资源详情"/><Link to={'/resources?'+back}>返回仓库检索</Link>
     <Result query={data}>{d=>{
       const r=d.latest, f=r.fields, hf=d.source==='HF_DATASET'
@@ -125,10 +128,12 @@ export function ResourceDetail() {
             ['样本规模',show(cardValues(card,'splits') ?? card.size_categories ?? tags.find(t=>t.startsWith('size_categories:')))],['数据字段',show(cardValues(card,'features'))],['论文及 DOI 线索',references.join('、') || '未知']] as [string,string][] : [])]}/>
         {hf && <details><summary>数据集卡片元数据</summary><pre className="paper-summary">{show(f.cardData)}</pre></details>}
         <details><summary>平台元数据原文</summary><pre className="paper-summary">{show(f)}</pre></details></section>
+        {id&&<KnowledgeActions kind="RESOURCE" identity={id} label="科研资源"/>}
         <div className="actions"><ResearchLink kind="resource" id={id ?? ''}/></div>
         <DataAnalysisPanel key={'data-' + id} kind="resource" id={id ?? ''}/>
         <RelationPanel key={id} kind="resource" id={id ?? ''}/>
-        <section className="panel"><h2>观察与变化历史</h2>{d.history.map(h=><details key={h.runId}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
+        <section className="panel"><h2>{fixed?'固定仓库观察 ' + fixed:'观察与变化历史'}</h2>{d.history.map(h=><details key={h.runId} open={fixed?true:undefined}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
+          {id&&<KnowledgeActions kind="OBSERVATION" identity={id+':'+h.seq} label="仓库观察"/>}
           <p>{h.matches.join('；')}</p><p>运行编号 {h.runId}</p><pre className="paper-summary">{show(h.snapshot.fields)}</pre></details>)}
           <div className="pager"><button disabled={!page} onClick={()=>turn(page-1)}>上一页观察</button>
             <button disabled={!d.hasNext} onClick={()=>turn(page+1)}>下一页观察</button></div></section></>

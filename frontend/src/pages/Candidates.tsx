@@ -1,4 +1,5 @@
 // 检索词在输入框内短暂停留，稳定后写入地址。数据库负责匹配、排序和分页。
+import { KnowledgeActions } from '../components/KnowledgeActions'
 import { ResearchLink } from './Research'
 import { RelationPanel } from './Relations'
 import { DataAnalysisPanel } from './DataAnalysis'
@@ -135,7 +136,7 @@ function Metadata({ s }: { s: Snapshot }) {
   </>
 }
 // 最近一期可以重新引用旧快照。按时期记录中的编号逐份展示，保留多引用和 A→B→A。
-function Evidence({ source, index }: { source: SourceEvidence, index: number }) {
+function Evidence({ source, index, group }: { source: SourceEvidence, index: number, group: string }) {
   const [selected, setSelected] = useState<number | null>(null)
   const period = source.periods[selected ?? source.periods.length - 1]
   return <section className="panel">
@@ -154,6 +155,7 @@ function Evidence({ source, index }: { source: SourceEvidence, index: number }) 
         <p className="hint">{time(period.firstSeen)} 至 {time(period.lastSeen)} · 引用 {period.snapshots.length} 份快照</p>
         {period.snapshots.map(n => <div className="snapshot" key={n}>
           <Badge>快照 {n}</Badge>
+          <KnowledgeActions kind="SNAPSHOT" identity={group+':'+index+':'+n} label="数据集快照"/>
           {source.snapshots[n] ? <Metadata s={source.snapshots[n]} /> : <p role="alert">缺少所引用的快照</p>}
         </div>)}
       </>}
@@ -162,6 +164,8 @@ function Evidence({ source, index }: { source: SourceEvidence, index: number }) 
 }
 export function CandidateDetail() {
   const { search } = useLocation()
+  const fixed = new URLSearchParams(search).get('snapshot') ?? ''
+  const indexes = /^([0-9]+):([0-9]+)$/.exec(fixed)
   const id = useParams().id ?? ''
   const result = useRead('candidates/' + encodeURIComponent(id), detail)
   return <>
@@ -174,7 +178,12 @@ export function CandidateDetail() {
         <h2>{identityName(d.identity)}</h2>
         <span>组 {d.id} · {d.sources.length} 条来源证据</span>
       </div>
-      {d.sources.map((s, i) => <Evidence key={id + '-' + i} source={s} index={i} />)}
+      <KnowledgeActions kind="CANDIDATE" identity={id} label="数据集"/>
+      {indexes && <section className="panel"><h2>固定数据集快照 {fixed}</h2>
+        {[d.sources[Number(indexes[1])]?.snapshots[Number(indexes[2])]].map(s=>s
+          ? <Metadata key={fixed} s={s} /> : <p role="alert" key={fixed}>所选快照不存在。</p>)}
+      </section>}
+      {d.sources.map((s, i) => <Evidence key={id + '-' + i} source={s} index={i} group={id} />)}
       <div className="actions"><ResearchLink kind="candidate" id={id ?? ''}/></div>
       <DataAnalysisPanel key={'data-' + id} kind="candidate" id={id ?? ''}/>
       <RelationPanel key={id} kind="candidate" id={id}/>

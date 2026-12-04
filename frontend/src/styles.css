@@ -733,3 +733,13 @@ summary {
   padding-left: 1.5rem;
   overflow-wrap: anywhere;
 }
+
+/* 我的科研复用工作台面板，短操作与多行私有文本各自排版。 */
+.knowledge-actions,.knowledge-filters,.knowledge-pick { display:flex; flex-wrap:wrap; align-items:center; gap:.55rem; margin:.6rem 0; }
+.knowledge-pick { width:100%; }
+.knowledge-form { display:grid; gap:.55rem; margin:.8rem 0; max-width:54rem; }
+.knowledge-form label { display:grid; gap:.25rem; }
+.knowledge-form button { justify-self:start; }
+.knowledge-form textarea { min-height:5rem; width:100%; border:1px solid var(--line); padding:.5rem; border-radius:.3rem; }
+.knowledge-entry { border-top:1px solid var(--line); margin-top:.8rem; padding-top:.65rem; overflow-wrap:anywhere; }
+.knowledge-tag { display:inline-flex; gap:.35rem; margin-right:.7rem; }

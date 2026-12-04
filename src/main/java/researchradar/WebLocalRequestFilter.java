@@ -59,7 +59,25 @@ final class WebLocalRequestFilter extends OncePerRequestFilter {
                 reject(response, 403, "WRITE_FORBIDDEN", "本机写入未获准");
                 return;
             }
-            if (request.getQueryString() != null || request.getContentLengthLong() > 0
+            boolean jsonEdit = request.getRequestURI().equals(WebKnowledgeController.EDIT_PATH);
+            if (jsonEdit) {
+                // 该接口仅允许一个 JSON Content-Type。拒绝流式传输和压缩正文，预算以请求实际字节计。
+                var types = Collections.list(request.getHeaders("Content-Type"));
+                if (types.size()!=1 || !types.getFirst().matches("(?i)application/json(?:; *charset=(?:utf-8|\"utf-8\"))?")
+                        || request.getHeader("Content-Encoding")!=null) {
+                    reject(response, 415, "JSON_REQUIRED", "知识库编辑需要 UTF-8 JSON");
+                    return;
+                }
+                long length=request.getContentLengthLong();
+                if (request.getQueryString()!=null || request.getHeader("Transfer-Encoding")!=null || length<2) {
+                    reject(response, 400, "INVALID_PARAMETER", "知识库正文需要明确长度且不得带查询参数");
+                    return;
+                }
+                if (length>KnowledgeInput.MAX_BYTES) {
+                    reject(response, 413, "BODY_TOO_LARGE", "知识库正文超过字节预算");
+                    return;
+                }
+            } else if (request.getQueryString() != null || request.getContentLengthLong() > 0
                     || request.getHeader("Transfer-Encoding") != null
                     || (request.getContentLengthLong() < 0 && request.getInputStream().read() != -1)) {
                 reject(response, 400, "INVALID_PARAMETER", "写入请求须无参数且正文为空");

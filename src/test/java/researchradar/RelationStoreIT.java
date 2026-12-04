@@ -114,6 +114,7 @@ class RelationStoreIT extends PostgresTestSchema {
         seedPaper("migration fixture");
         var before=businessTables();
         try (var sql=connection.createStatement()) {
+            dropKnowledge();
             sql.execute("DROP TABLE relation_event,relation_edge");
             sql.execute("DROP TABLE scan_console_task,research_evaluation,data_profile,data_file,data_inspection");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");

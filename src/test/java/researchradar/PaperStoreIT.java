@@ -111,6 +111,7 @@ class PaperStoreIT extends PostgresTestSchema {
         database.importHistory(new CandidateHistoryStore(file).load());
         var previous = database.read();
         try (var ddl = connection.createStatement()) {
+            dropKnowledge();
             ddl.execute("DROP TABLE relation_event,relation_edge,resource_observation,resource_identity,resource_run,paper_analysis,paper_text_page,paper_fulltext,paper_run,paper_version,paper");
             ddl.execute("DROP TABLE scan_console_task,research_evaluation,data_profile,data_file,data_inspection");
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");

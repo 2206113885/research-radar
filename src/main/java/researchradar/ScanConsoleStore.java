@@ -41,7 +41,7 @@ final class ScanConsoleStore {
                 sql.execute("SET lock_timeout='3s'");
                 sql.execute("SET statement_timeout='30s'");
                 try (var row = sql.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
-                    if (!row.next() || row.getInt(1) != HistoryDatabase.MODEL_VERSION)
+                    if (!row.next() || row.getInt(1) < 10 || row.getInt(1) > HistoryDatabase.MODEL_VERSION)
                         throw new SQLException("统一扫描需要模型 10", "P0049");
                 }
             }

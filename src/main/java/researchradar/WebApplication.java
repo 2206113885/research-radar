@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Import;
 /** 自动配置提供 MVC、Tomcat 和 Jackson 3。显式导入查询和受控扫描业务类，便于核对服务能执行哪些操作。 */
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({WebResearchController.class, WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class, WebScanConsoleController.class,
+@Import({WebKnowledgeController.class, WebResearchController.class, WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class, WebScanConsoleController.class,
         WebPaperController.class, WebFullTextController.class, WebAnalysisController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
@@ -30,6 +30,9 @@ public class WebApplication {
         app.setHeadless(false);
         app.run(args);
     }
+
+    /** 我的科研只依赖同一数据库配置。 */
+    @Bean KnowledgeStore knowledgeStore() { return new KnowledgeStore(databaseEnvironment()); }
 
     /** 数据库仓库只接收 JDBC 相关环境变量。API Key 专由各适配器读取。 */
     private static Map<String,String> databaseEnvironment() {

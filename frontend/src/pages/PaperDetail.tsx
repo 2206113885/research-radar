@@ -1,4 +1,5 @@
 // 指定版本页面从 URL 恢复身份和页码。全文证据与本机写入分开请求，查阅和刷新只发送 GET。
+import { KnowledgeActions } from '../components/KnowledgeActions'
 import { RelationPanel } from './Relations'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { useQuery, useMutation } from '@tanstack/react-query'
@@ -35,6 +36,8 @@ export function PaperDetail() {
     <Result query={detail}>{({detail:d,task:t,enabled}) => <>
       <Heading title={d.paper.title}/>
       <p>arXiv:{d.paper.baseId}v{d.paper.version} · {d.paper.authors.join('、')}</p>
+      <KnowledgeActions kind="PAPER" identity={d.paper.baseId} label="论文基础身份"/>
+      <KnowledgeActions kind="PAPER_VERSION" identity={d.paper.baseId+':'+d.paper.version} label={'论文 v'+d.paper.version}/>
       <section className="panel"><h2>摘要</h2><p className="paper-summary">{d.paper.summary}</p>
         <External url={d.paper.abstractUrl} label="arXiv 摘要页"/> {d.verifiedPdfUrl && <External url={d.verifiedPdfUrl} label="核对该版本官方 PDF"/>}
       </section>

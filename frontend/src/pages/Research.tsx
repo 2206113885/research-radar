@@ -1,4 +1,5 @@
 // 科研机会工作台。证据选择、一次性确认、状态和历史使用同源 API，所有研究资料按文本渲染。
+import { KnowledgeActions, SaveOpportunity } from '../components/KnowledgeActions'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -126,6 +127,7 @@ function Review({id}:{id:string}) {
   const data=useQuery({queryKey:['research-report',id,status.data?.stage],queryFn:({signal})=>request('research/history/'+id,report,{signal})})
   return <Result query={data}>{r=><section className="panel padded research-panel">
     <h2>科研价值报告</h2>
+    <KnowledgeActions kind="EVALUATION" identity={id} label="科研评价报告"/>
     <p>{r.entry.resource} · {r.entry.version} · {label(status.data?.active?status.data.stage:r.entry.status)}</p>
     <p>{r.entry.provider} · {r.entry.requestedModel} · {r.entry.recipient}。响应模型 {r.entry.actualModel ?? '未知'}。
       推理请求 {r.entry.requests ?? '待确认'} 次，耗时 {r.entry.elapsedMillis ?? '未知'} 毫秒。</p>
@@ -139,7 +141,7 @@ function Review({id}:{id:string}) {
         <b>{label(d.dimension)} · {label(d.level)}</b> · {d.reason} ({d.refs.join(', ')})。{d.uncertainty}</li>)}</ul>
       <h3>研究机会</h3>{r.evaluation.opportunities.length===0 && <p>本次评价没有给出选题。</p>}
       {r.evaluation.opportunities.map((o,i)=><article key={i} className="research-opportunity">
-        <h4>{o.titleZh}</h4><p lang="en">{o.titleEn}</p><p>{label(o.direction)} · {label(o.feasibility)} · {o.refs.join(', ')}</p>
+        <h4>{o.titleZh}</h4><SaveOpportunity evaluation={id} position={i}/><p lang="en">{o.titleEn}</p><p>{label(o.direction)} · {label(o.feasibility)} · {o.refs.join(', ')}</p>
         <dl><dt>研究背景与现实问题</dt><dd>{o.background} {o.problem}</dd>
           <dt>研究动机与预期贡献</dt><dd>{o.motivation} {o.contribution}</dd>
           <dt>主要困难与投入</dt><dd>{o.constraints}</dd><dt>下一项验证</dt><dd>{o.next}</dd></dl>

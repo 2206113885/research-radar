@@ -1,4 +1,7 @@
 // 数据集与资源详情共用分析区域。平台证据和本地统计沿独立查询键读取，单元格按文本渲染。
+import { useSearchParams } from 'react-router'
+import { uuid } from '../api/knowledge'
+import { KnowledgeActions } from '../components/KnowledgeActions'
 import { useEffect, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request } from '../api/client'
@@ -23,21 +26,25 @@ const statusLabels: Record<string,string> = { complete: '完整文件', limited:
 
 /** 明确操作后再挂载查询，保留两个详情页各自的加载周期。 */
 export function DataAnalysisPanel({kind, id}: {kind: 'resource' | 'candidate', id: string}) {
-  const [open, setOpen] = useState(false)
+  const [params]=useSearchParams()
+  const [section,selectedId,extra]=(params.get('data')??'').split(':')
+  const linked=extra===undefined && (section==='files'||section==='reports') && selectedId && uuid(selectedId)
+    ? {section,id:selectedId} as Selection : null
+  const [open, setOpen] = useState(!!linked)
   return <section className="panel">
     <h2>数据分析</h2>
     <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起数据分析' : '打开数据分析'}</button>
-    {open && <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)}/>}
+    {open && <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} linked={linked}/>}
   </section>
 }
 
 type Selection = { section: 'inspections' | 'files' | 'reports', id: string }
 
 /** 详情项按事件编号读取。终态只刷新历史，启动写请求不重试。 */
-function DataAnalysis({path}: {path: string}) {
+function DataAnalysis({path,linked}: {path: string,linked:Selection|null}) {
   const cache = useQueryClient()
   const [page, setPage] = useState(0)
-  const [selection, setSelection] = useState<Selection | null>(null)
+  const [selection, setSelection] = useState<Selection | null>(linked)
   const [jobId, setJobId] = useState('')
   const data = useQuery({ queryKey: ['data-analysis', path, page],
     queryFn: ({signal}) => request(path + '?page=' + page, overview, {signal}),
@@ -131,7 +138,10 @@ function DataDetail({selected, payload, path, disabled, run, options}: {
   disabled: boolean, run: (action: string) => void, options: ReturnType<typeof importOptions>
 }) {
   try {
-    if (selected.section === 'reports') return <Profile payload={payload} url={'/api/v1/' + path + '/reports/' + selected.id}/>
+    if (selected.section === 'reports') return <>
+      <KnowledgeActions kind="EDA" identity={selected.id} label="EDA 报告"/>
+      <Profile payload={payload} url={'/api/v1/' + path + '/reports/' + selected.id}/>
+    </>
     if (selected.section === 'files') {
       const stored = file(payload)
       const f = stored.data
@@ -139,6 +149,7 @@ function DataDetail({selected, payload, path, disabled, run, options}: {
         <p>{f.format.toUpperCase()} · {f.bytes.toLocaleString()} 字节 · {f.acquisition === 'official' ? '官方获取' : '手工导入'} · {time(stored.at)}</p>
         <p>版本 {f.revision || '待核对'} · 许可证 {f.license || '未报告'} · 原始标识 {f.original}</p>
         <p><code>{f.sha256}</code> · {f.verification}</p>
+        <KnowledgeActions kind="DATA_FILE" identity={selected.id} label="数据文件版本"/>
         <button disabled={disabled} onClick={() => run('analyze/' + selected.id)}>启动 EDA</button>
       </section>
     }

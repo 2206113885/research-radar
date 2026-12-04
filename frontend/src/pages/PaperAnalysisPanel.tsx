@@ -1,4 +1,7 @@
 // 精确版本的分析入口和历史报告。打开页面只读，云端传输前确认模型及页码范围。
+import { useSearchParams } from 'react-router'
+import { uuid } from '../api/knowledge'
+import { KnowledgeActions } from '../components/KnowledgeActions'
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery } from '@tanstack/react-query'
@@ -30,6 +33,9 @@ export function PaperAnalysisPanel({path,base,version,pages,onPage}:{path:string
   const ai=useAi(),[first,setFirst]=useState(1),[last,setLast]=useState(pages || 1),[partial,setPartial]=useState(false)
   const [opened,setOpened]=useState(''),[offset,setOffset]=useState(0)
   const task=ai.data?.task
+  const [params]=useSearchParams()
+  const linked=params.get('analysis')??''
+  const selected=opened || (uuid(linked)?linked:'')
   const relevant=task?.baseId===base && task.version===version ? task : null
   // 以任务终态为缓存键的一部分，即使从别页回来也会读到已提交的新记录。
   const history=useQuery({queryKey:['analysis-history',path,offset,relevant?.id,relevant?.state],
@@ -58,5 +64,5 @@ export function PaperAnalysisPanel({path,base,version,pages,onPage}:{path:string
       {rows.map(r=><p key={r.id}><button onClick={()=>setOpened(r.id)}>{time(r.started)} · {r.mode==='abstract'?'摘要':'正文'} · {r.state} · {r.provider}</button></p>)}
       {offset>0 && <button onClick={()=>setOffset(offset-20)}>上一组记录</button>}
       {rows.length===20 && <button onClick={()=>setOffset(offset+20)}>下一组记录</button>}</>}</Result>
-    {opened && <SavedReport id={opened} onPage={onPage}/>}</section>
+    {selected && <><KnowledgeActions kind="PAPER_ANALYSIS" identity={selected} label="论文分析"/><SavedReport id={selected} onPage={onPage}/></>}</section>
 }

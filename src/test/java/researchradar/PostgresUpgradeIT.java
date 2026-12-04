@@ -71,10 +71,10 @@ class PostgresUpgradeIT extends PostgresTestSchema {
     @Test void rejectsUnknownVersion() throws Exception {
         try (var ddl = connection.createStatement()) {
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
-            ddl.execute("UPDATE migration_state SET format_version=11");
+            ddl.execute("UPDATE migration_state SET format_version=12");
             assertThrows(SQLException.class, database::upgrade);
             assertThrows(SQLException.class, database::runs);
-            assertEquals("11", scalar("SELECT format_version FROM migration_state"));
+            assertEquals("12", scalar("SELECT format_version FROM migration_state"));
         }
     }
 }

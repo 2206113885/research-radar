@@ -188,11 +188,14 @@ final class ResourceStore {
     }
 
     /** 返回指定身份的当前快照及按观察顺序分页的历史，包括当时的卡片和查询证据。 */
-    Map<String,Object> detail(long id, int page) throws SQLException, IOException {
+    Map<String,Object> detail(long id, int page) throws SQLException, IOException { return detail(id,page,null); }
+
+    /** 固定观察用仓库与观察编号共同定位，长期链接不受第一页内容变动影响。 */
+    Map<String,Object> detail(long id,int page,Long observation) throws SQLException,IOException {
         try (var c = open(true); var query = c.prepareStatement("SELECT source,latest,first_seen,last_seen FROM resource_identity WHERE id=?");
              var history = c.prepareStatement("""
-                     SELECT jsonb_build_object('runId',run_id,'seen',seen,'snapshot',snapshot,'matches',matches,'changes',changes)
-                     FROM resource_observation WHERE resource_id=? ORDER BY seq DESC LIMIT 11 OFFSET ?
+                     SELECT jsonb_build_object('seq',seq::text,'runId',run_id,'seen',seen,'snapshot',snapshot,'matches',matches,'changes',changes)
+                     FROM resource_observation WHERE resource_id=? AND (?::bigint IS NULL OR seq=?) ORDER BY seq DESC LIMIT 11 OFFSET ?
                      """)) {
             query.setLong(1,id);
             var result = new LinkedHashMap<String,Object>();
@@ -204,9 +207,12 @@ final class ResourceStore {
                 result.put("lastSeen",r.getTimestamp(4).toInstant());
             }
             history.setLong(1,id);
-            history.setLong(2,(long) page * 10);
+            history.setObject(2,observation);
+            history.setObject(3,observation);
+            history.setLong(4,observation==null?(long) page * 10:0);
             var items = new ArrayList<Map<String,Object>>();
             try (var r = history.executeQuery()) { while (r.next()) items.add(object(r.getString(1))); }
+            if (observation!=null && items.isEmpty()) throw new NoSuchElementException();
             result.put("hasNext",items.size() > 10);
             result.put("history",items.subList(0,Math.min(10,items.size())));
             return result;

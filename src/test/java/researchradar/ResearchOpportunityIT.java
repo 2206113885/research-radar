@@ -16,6 +16,7 @@ class ResearchOpportunityIT extends PostgresTestSchema {
         database.importHistory(new CandidateHistoryStore(file).load());
         UUID report=seed(env,directory);
         try (var sql=connection.createStatement()) {
+            dropKnowledge();
             sql.execute("DROP TABLE scan_console_task,research_evaluation");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=8");

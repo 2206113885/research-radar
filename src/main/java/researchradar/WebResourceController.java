@@ -57,8 +57,9 @@ final class WebResourceController implements AutoCloseable {
 
     /** 详情和观察记录按内部数字身份定位。 */
     @GetMapping("/api/v1/resources/{id}")
-    Map<String,Object> detail(@PathVariable("id") long id,@RequestParam(name="page",defaultValue="0") String page) throws SQLException,IOException {
-        return store.detail(id,WebService.number(page));
+    Map<String,Object> detail(@PathVariable("id") long id,@RequestParam(name="page",defaultValue="0") String page,
+                              @RequestParam(name="observation",required=false) String observation) throws SQLException,IOException {
+        return store.detail(id,WebService.number(page),observation==null?null:KnowledgeTarget.number(observation));
     }
 
     /** 数据库中的历史事件与进程内的当前任务分别返回。 */

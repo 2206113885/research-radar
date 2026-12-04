@@ -216,7 +216,7 @@ class ScanConsoleIT extends PostgresTestSchema {
     /** 通过生产 all JAR 运行预览，核对不携带 Web 类也能启动统一 CLI。 */
     @Test void packagedCliPreviewsCustomIntervalWithoutDatabase() throws Exception {
         var javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var jar = Path.of("target/research-radar-0.4.9-all.jar").toAbsolutePath().toString();
+        var jar = Path.of("target/research-radar-0.4.9.1-all.jar").toAbsolutePath().toString();
         var log = directory.resolve("cli-preview.json");
         var builder = new ProcessBuilder(javaExecutable, "-jar", jar, "--scan-console", "--preview", "--sources",
                 "DATACITE,ARXIV", "--start", "2024-02-28T00:00:00Z", "--end", "2024-03-01T00:00:00Z")
@@ -239,6 +239,7 @@ class ScanConsoleIT extends PostgresTestSchema {
         database.importHistory(new CandidateHistoryStore(file).load());
         ResearchOpportunityIT.seed(env, directory);
         try (var sql = connection.createStatement()) {
+            dropKnowledge();
             sql.execute("DROP TABLE scan_console_task");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=9");
@@ -274,7 +275,7 @@ class ScanConsoleIT extends PostgresTestSchema {
         var result = new java.util.TreeMap<String, String>();
         try (var query = connection.createStatement(); var rows = query.executeQuery("""
                 SELECT tablename FROM pg_tables WHERE schemaname=current_schema()
-                  AND tablename NOT IN ('scan_console_task','migration_state')
+                  AND tablename NOT IN ('scan_console_task','migration_state') AND left(tablename,3)<>'kb_'
                 """)) {
             while (rows.next()) {
                 String table = rows.getString(1);

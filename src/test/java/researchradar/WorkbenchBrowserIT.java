@@ -73,6 +73,20 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         } finally { server.stop(0); }
     }
 
+    /** 最终制品通过页面收藏、建立集合、保存原选题和编辑私有笔记。 */
+    @Test void personalResearchWorkbench() throws Exception {
+        var fixture=KnowledgeIT.seed(this);
+        Files.writeString(directory.resolve("knowledge-fixture.json"),
+                HistoryDatabase.JSON.writeValueAsString(fixture));
+        start(0,true);
+        browser("个人科研收藏与选题");
+        var store=new KnowledgeStore(env);
+        assertEquals(4,store.list("favorites","","","",null,false,0).path("items").size());
+        assertEquals(1,store.list("projects","","","",null,false,0).path("items").size());
+        assertEquals("准备实验",store.list("opportunities","","","",null,false,0).at("/items/0/status").asText());
+        assertEquals(1,new ResearchOpportunityStore(env).list("","","","",0).entries().size());
+    }
+
     /** 未导入的独立 schema 触发真实 503，并同时验证默认关闭的写开关。 */
     @Test void unavailableReadOnly() throws Exception {
         start();

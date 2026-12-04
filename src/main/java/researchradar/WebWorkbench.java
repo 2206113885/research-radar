@@ -14,7 +14,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @RestController
 class WebWorkbench implements WebMvcConfigurer {
     /** @return 仅为已知客户端路由提供同一份生产 HTML */
-    @GetMapping(value = {"/", "/candidates", "/candidates/{id:[0-9]+}", "/scans", "/scan-console", "/runs",
+    @GetMapping(value = {"/", "/candidates", "/candidates/{id:[0-9]+}", "/scans", "/scan-console", "/my-research", "/runs",
             "/runs/{id:[A-Za-z0-9+.-]+}", "/literature", "/research", "/resources", "/resources/{id:[0-9]+}", "/settings", "/ai", "/papers", "/papers/{key}/{version:[0-9]+}"}, produces = MediaType.TEXT_HTML_VALUE)
     ClassPathResource index() { return new ClassPathResource("workbench/index.html"); }
 

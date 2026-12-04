@@ -7,17 +7,17 @@ export class ApiError extends Error {
 
 /** GET 和显式 POST 共用完整响应的 30 秒时限，释放定时器后才向页面交付解码结果。 */
 export async function request<T>(path: string, read: Reader<T>, options: {
-  signal?: AbortSignal, method?: 'POST', plain?: boolean, status?: number
+  signal?: AbortSignal, method?: 'POST', plain?: boolean, status?: number, json?: object
 } = {}): Promise<T> {
-  const { plain, method, signal, status = 200 } = options
+  const { plain, method, signal, status = 200, json } = options
   const media = plain ? 'text/plain' : 'application/json'
   const deadline = new AbortController()
   const timer = setTimeout(() => deadline.abort(), 30000)
   const combined = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal
   try {
     const response = await fetch('/api/v1/' + path, {
-      method, signal: combined, redirect: 'error',
-      headers: method ? { Accept: media, 'X-Radar-Scan': '1' } : { Accept: media }
+      method, signal: combined, redirect: 'error', body: json ? JSON.stringify(json) : undefined,
+      headers: method ? { Accept: media, 'X-Radar-Scan': '1', ...(json ? { 'Content-Type': 'application/json' } : {}) } : { Accept: media }
     })
     const type = response.headers.get('content-type')?.split(';')[0]?.trim()
     if (!response.ok) {

@@ -71,7 +71,7 @@ final class DatabaseCommand {
                 var store = new HistoryDatabase(connection, env.getOrDefault("RADAR_DB_SCHEMA", "research_radar"));
                 switch (command) {
                     case "--db-init" -> out.println(store.initialize() ? "项目 schema 已初始化" : "项目 schema 已初始化过");
-                    case "--db-upgrade" -> out.println(store.upgrade() ? "关系模型已升级至 10" : "当前已是关系模型 10");
+                    case "--db-upgrade" -> out.println(store.upgrade() ? "关系模型已升级至 11" : "当前已是关系模型 11");
                     case "--db-list-runs" -> store.runs().list(out);
                     case "--db-run" -> {
                         var entry = store.runs().get(id);
