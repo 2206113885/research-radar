@@ -329,3 +329,81 @@ test('会员模型与科研分析', async ({page})=>{
   await page.reload()
   await expect(page.getByRole('button',{name:/正文 · 分析成功/})).toBeVisible()
 })
+
+// 两个厂商故意提供相同模型 ID。用真实确认框、旧页面的指纹、已保存报告与导出区分目的地。
+test('切换云端服务商与分析历史',async ({page})=>{
+  await page.goto('/ai')
+  const current=async()=>(await (await page.request.get('/api/v1/ai')).json()).session.choice as string
+  const selector=page.getByLabel('服务商',{exact:true})
+  await expect(selector).toHaveValue('CHATGPT')
+  let obsolete=await current()
+  for(const vendor of [{id:'OPENAI',label:'OpenAI API',billing:'OpenAI API 组织额度',mode:'摘要'},
+    {id:'DEEPSEEK',label:'DeepSeek API',billing:'DeepSeek API 账户额度',mode:'全文'}]){
+    await selector.selectOption(vendor.id)
+    await expect(page.getByRole('heading',{name:vendor.label+' 密钥配置'})).toBeVisible()
+    await expect(page.getByText('已配置 · 目录尚未验证')).toBeVisible()
+    await page.getByRole('button',{name:'获取账户模型目录'}).click()
+    const model=page.getByLabel('模型',{exact:true})
+    await model.selectOption('0')
+    await expect(page.getByRole('button',{name:'测试连接'})).toBeEnabled()
+    const stale=async(token:string)=>page.request.post('/api/v1/ai/test/'+token,{headers:{'X-Radar-Scan':'1'}})
+    const rejected=await stale(obsolete)
+    expect(rejected.status()).toBe(409)
+    expect((await rejected.json()).message).toContain('重新确认')
+    // 同一服务内把模型来回切换一次，第一次选择产生的确认也必须过期。
+    const first=await current()
+    await model.selectOption('1')
+    await expect(page.getByText('当前选择 · fixture-other')).toBeVisible()
+    await model.selectOption('0')
+    await expect(page.getByText('当前选择 · fixture-model')).toBeVisible()
+    expect((await stale(first)).status()).toBe(409)
+    obsolete=await current()
+    await page.goto('/papers/2612.01234/1')
+    await expect(page.getByText(new RegExp(vendor.label+' / fixture-model'))).toBeVisible()
+    const submit=page.getByRole('button',{name:'分析'+vendor.mode,exact:true})
+    // 先取消一次，验证没有新增历史，再接受包含接收方、用量与页范围的确认。
+    page.once('dialog',d=>d.dismiss())
+    await submit.click()
+    const row=page.getByRole('button',{name:new RegExp('分析成功 · '+vendor.label)})
+    await expect(row).toHaveCount(0)
+    const dialog=page.waitForEvent('dialog')
+    const clicked=submit.click()
+    const confirm=await dialog
+    const message=confirm.message()
+    await confirm.accept()
+    await clicked
+    for(const expected of ['2612.01234v1',vendor.label+' / fixture-model',vendor.billing,
+      vendor.mode==='摘要'?'摘要与版本元数据':'全部 4 页正文及元数据']) expect(message).toContain(expected)
+    await row.click()
+    const article=page.locator('.analysis-report')
+    await expect(article).toContainText('响应报告的模型 · returned-'+vendor.id)
+    await expect(article).toContainText('结构校验通过')
+    const ready=page.waitForEvent('download')
+    await article.getByRole('button',{name:'导出 Markdown'}).click()
+    const stream=await (await ready).createReadStream()
+    const chunks:Buffer[]=[]
+    for await(const chunk of stream!) chunks.push(chunk)
+    expect(Buffer.concat(chunks).toString()).toContain('请求模型 · '+vendor.label+' / fixture-model')
+    await page.goto('/ai')
+  }
+  await selector.selectOption('CHATGPT')
+  await expect(page.getByText('当前选择 · fixture-model')).toBeVisible()
+  await page.goto('/papers/2612.01234/1')
+  await expect(page.getByRole('button',{name:/分析成功 · ChatGPT/})).toHaveCount(2)
+})
+
+// 直接启动正式 Web JAR 并清除两个测试进程的密钥变量，核对无密钥的实际页面。
+test('未配置密钥仍可选择会员',async ({page})=>{
+  await page.goto('/ai')
+  const selector=page.getByLabel('服务商',{exact:true})
+  await expect(selector).toHaveValue('CHATGPT')
+  for(const id of ['OPENAI','DEEPSEEK']){
+    await selector.selectOption(id)
+    await expect(page.getByText('未配置 · 目录尚未验证')).toBeVisible()
+    await expect(page.getByText('RADAR_'+id+'_API_KEY',{exact:true})).toBeVisible()
+    await expect(page.getByRole('button',{name:'获取账户模型目录'})).toBeDisabled()
+    await expect(page.getByRole('button',{name:'测试连接'})).toBeDisabled()
+  }
+  await selector.selectOption('CHATGPT')
+  await expect(page.getByRole('button',{name:'Continue with ChatGPT'})).toBeEnabled()
+})

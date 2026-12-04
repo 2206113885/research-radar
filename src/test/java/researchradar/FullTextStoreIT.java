@@ -144,7 +144,7 @@ class FullTextStoreIT extends PostgresTestSchema {
             assertEquals(runs,new PaperStore(env).recent());assertEquals(datasets,database.read());
             LlmProvider provider=new LlmProvider() {
                 public List<Model> models(String registration){return List.of(new Model("fixture","合成"));}
-                public Choice selected(){return new Choice("fixture","fixture");}
+                public Choice selected(){return new Choice(ProviderId.CHATGPT,"fixture","fixture");}
                 public Output infer(Choice choice,String instructions,String input) throws IOException {
                     var snapshot=PlanHttp.JSON.readValue(input,PaperAnalysis.Snapshot.class);
                     return new Output("fixture",PaperAnalysisTest.result(PaperAnalysis.source(snapshot)).toString(),Map.of());
@@ -166,6 +166,33 @@ class FullTextStoreIT extends PostgresTestSchema {
                 assertThrows(IOException.class,()->history.report(t.id()));
             }
         } finally {server.stop(0);}
+    }
+    /** 按旧版省略 provider 的 SQL 写入一条历史。核对两家新服务写入后，旧版原行逐字段一致。 */
+    @Test void modelFiveReadsLegacyAndExplicitProviders() throws Exception {
+        seed();
+        String base=PdfPipelineTest.paper().baseId();
+        var old=java.util.UUID.randomUUID();
+        try(var insert=connection.prepareStatement("""
+                INSERT INTO paper_analysis(id,base_id,version,mode,requested_model,template,started,state)
+                VALUES(?,?,1,'abstract','same-model','research-report-1',now(),'结果待确认')
+                """)) {
+            insert.setObject(1,old); insert.setString(2,base); insert.executeUpdate();
+        }
+        var history=new AnalysisHistory(env);
+        var before=history.report(old);
+        assertEquals("ChatGPT",before.provider());
+        for(var id:List.of(ProviderId.OPENAI,ProviderId.DEEPSEEK)) {
+            var task=java.util.UUID.randomUUID();
+            history.begin(task,base,1,"abstract",new LlmProvider.Choice(id,"fixture","same-model"));
+            // 流内失败仍可能报告已计量的输入。保存失败状态和已知用量，引用清单保持为空。
+            var usage=Map.of("input_tokens",23L);
+            history.finish(task,"推理未完成",new LlmProvider.Output("failed-model","",usage),null);
+            var report=history.report(task);
+            assertEquals(id.label,report.provider()); assertEquals(id.label,report.entry().provider());
+            assertEquals("failed-model",report.entry().actualModel()); assertEquals(usage,report.usage());
+            assertTrue(report.claims().isEmpty());
+        }
+        assertEquals(3,history.list(base,1,0).size()); assertEquals(before,history.report(old));
     }
     /** 测试等待有明确截止时间，终态由任务自身发布。 */
     private static void awaitJob(AnalysisJobs jobs) throws Exception {

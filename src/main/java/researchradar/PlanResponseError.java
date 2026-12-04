@@ -12,7 +12,7 @@ final class PlanResponseError {
     private PlanResponseError() {}
 
     /** HTTP 拒绝的正文与成功流共用截止时间，另外限制诊断采样为 16 KiB。 */
-    static PlanHttp.Failure http(int status,String contentType,String requestId,InputStream raw) throws IOException {
+    static PlanHttp.Failure http(ProviderId provider,int status,String contentType,String requestId,InputStream raw) throws IOException {
         byte[] sample=raw.readNBytes(16_385);
         JsonNode body=null;
         if(sample.length>0 && sample.length<=16_384) {
@@ -29,7 +29,7 @@ final class PlanResponseError {
         // 自由文本 detail、message、自定义媒体类型与任意响应头均不回显。
         String diagnostic="（HTTP "+status+"，媒体类型 "+media+"，"+shape+
                 (requestId.matches("req_[A-Za-z0-9_-]{8,80}")?"，请求编号 "+requestId:"")+"）";
-        String reason=reason(body==null?null:body.path("error"),switch(status) {
+        String fallback=provider!=ProviderId.CHATGPT ? keyHttp(provider,status) : switch(status) {
             case 200 -> "推理响应不是 SSE 流，请检查连接路径";
             case 401 -> "授权未被接受，请核对账户和推理权限";
             case 403 -> "会员访问受限，请核对工作区权限和服务地区";
@@ -37,8 +37,26 @@ final class PlanResponseError {
             case 429 -> "请求受到限流，请稍后手动确认";
             case 503 -> "会员服务暂不可用，请保留连接并稍后手动确认";
             default -> "会员服务请求失败";
-        });
-        return new PlanHttp.Failure(reason+diagnostic);
+        };
+        var failure=new PlanHttp.Failure(reason(provider,body==null?null:body.path("error"),fallback)+diagnostic);
+        failure.httpStatus=status;
+        return failure;
+    }
+
+    /** API Key 的传输层恢复提示遵循厂商账户计费语义，不把普通 429 当作余额证据。 */
+    private static String keyHttp(ProviderId provider,int status) {
+        return switch(status) {
+            case 200 -> "推理响应不是 SSE 流";
+            case 400,422 -> "API 请求参数或模型能力不符，请核对文本 Responses 支持与输入范围";
+            case 401 -> "API Key 认证失败，请核对该服务商的密钥";
+            case 402 -> provider==ProviderId.DEEPSEEK ? "DeepSeek API 账户额度不足，请查看厂商账户"
+                    : "API 计费请求未获接受，请核对组织额度";
+            case 403 -> "API 访问受限，请核对账户权限";
+            case 404 -> "模型或 API 路径不可用";
+            case 429 -> "API 请求受到限流，请稍后手动确认";
+            case 500,502,503,504 -> "厂商 API 暂不可用，请稍后手动确认";
+            default -> "厂商 API 请求失败";
+        };
     }
 
     /** 只描述采样外形。即使服务把自由文本放进 detail，也不能据此推断额度或账户状态。 */
@@ -53,10 +71,30 @@ final class PlanResponseError {
         return sample.length>16_384?"超过诊断预算":"其他正文";
     }
 
+    /** 普通 OpenAI API 的多个计费拒绝可以共享 HTTP 429，只有结构化 code 能区分受限层级。 */
+    private static String openAiBilling(String code,String fallback) {
+        return switch(code) {
+            case "credit_balance_exhausted" -> "OpenAI API 组织预付额度已用尽，请核对组织账单";
+            case "organization_usage_limit_exceeded" -> "已达到 OpenAI 核定的组织用量上限，请核对组织限制";
+            case "organization_spend_limit_exceeded" -> "已达到组织支出上限，请核对组织的预算设置";
+            case "project_spend_limit_exceeded" -> "已达到项目支出上限，请核对项目的预算设置";
+            case "api_key_spend_limit_exceeded" -> "已达到此 API Key 的月度支出上限，请核对密钥的预算设置";
+            default -> fallback;
+        };
+    }
+
     /** 对匹配的结构化错误给出本地恢复提示；未知错误保留所处 HTTP 或 SSE 阶段。 */
-    static String reason(JsonNode error,String fallback) {
+    static String reason(ProviderId provider,JsonNode error,String fallback) {
         if(error==null) return fallback;
         String code=error.path("code").asText("");
+        if(provider!=ProviderId.CHATGPT) return switch(code) {
+            case "invalid_api_key","authentication_error" -> "API Key 认证失败，请核对该服务商的密钥";
+            case "insufficient_quota","insufficient_balance" -> "API 账户额度不足，请核对该服务商的额度";
+            case "rate_limit_exceeded" -> "API 请求受到限流，请稍后手动确认";
+            case "model_not_found","model_not_supported" -> "模型不可用或不支持文本 Responses，请重新核对目录";
+            case "context_length_exceeded" -> "超出模型上下文，请缩小输入范围";
+            default -> provider==ProviderId.OPENAI ? openAiBilling(code,fallback) : fallback;
+        };
         String hint=switch(code) {
             case "subscription_sharing_usage_limit_exceeded","usage_limit_reached" ->
                     "已达到本次会员用量限制，请暂停请求并查看 ChatGPT 设置中的用量";

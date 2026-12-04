@@ -12,7 +12,7 @@ import { Problem, Result, time } from '../components/Common'
 function SavedReport({id,onPage}:{id:string,onPage:(n:number)=>void}) {
   const detail=useRead('analyses/'+id,report)
   return <Result query={detail}>{r=><article className="analysis-report"><h3>{r.entry.baseId}v{r.entry.version} · {coverage(r)}</h3>
-    <p>{r.provider} / {r.entry.model} · {time(r.entry.started)} · {r.entry.state}</p>
+    <p>请求模型 · {r.provider} / {r.entry.requestedModel} · {time(r.entry.started)} · {r.entry.state}</p>
     <p>响应报告的模型 · {r.entry.actualModel ?? '未知'}</p>
     <p>模板 {r.template} · Token 用量 {Object.keys(r.usage).length?JSON.stringify(r.usage):'未知'}</p>
     <p>{evidenceSummary(r)}</p>
@@ -34,15 +34,19 @@ export function PaperAnalysisPanel({path,base,version,pages,onPage}:{path:string
   // 以任务终态为缓存键的一部分，即使从别页回来也会读到已提交的新记录。
   const history=useQuery({queryKey:['analysis-history',path,offset,relevant?.id,relevant?.state],
     queryFn:({signal})=>request(path+'/analyses?offset='+offset,list(entry),{signal}),retry:false})
-  const start=useMutation({retry:false,mutationFn:(mode:string)=>request(path+'/analyses/'+mode+'/'+
-    (mode==='full' && partial?first:0)+'/'+(mode==='full' && partial?last:0)+'/'+ai.data?.session.choice,aiTask,{method:'POST',status:202}),
+  const start=useMutation({retry:false,mutationFn:(endpoint:string)=>request(endpoint,aiTask,{method:'POST',status:202}),
     onSettled:()=>ai.refetch()})
   const blocked=!ai.data?.enabled || !ai.data.session.permitted || !ai.data.session.selection || !!task?.active || start.isPending || !history.isSuccess
   function confirmAnalysis(mode:string) {
     const range=mode==='abstract'?'摘要与版本元数据':partial?'部分正文第 '+first+'–'+last+' 页及元数据':'全部 '+pages+' 页正文及元数据'
-    if(confirm('账户 '+ai.data?.session.account+'。将 '+base+'v'+version+' 的'+range+'发送给 OpenAI，使用 '+ai.data?.session.selection+' 的 ChatGPT 套餐用量，开始分析？')) start.mutate(mode)
+    const settings=ai.data
+    if(!settings) return
+    // 弹窗与提交使用同一份已渲染的选择快照，用户必须明确本次材料的接收方。
+    const {service,session}=settings
+    const endpoint=path+'/analyses/'+mode+'/'+(mode==='full' && partial?first:0)+'/'+(mode==='full' && partial?last:0)+'/'+session.choice
+    if(confirm(session.account+'。将 '+base+'v'+version+' 的'+range+'发送给 '+service.recipient+'，使用 '+service.label+' / '+session.selection+'，消耗'+service.billing+'，开始分析？')) start.mutate(endpoint)
   }
-  return <section className="panel padded ai-panel"><h2>科研分析</h2><p><Link to="/ai">AI 模型</Link> · {ai.data?.session.selection || '请先连接账户并选择模型'}</p>
+  return <section className="panel padded ai-panel"><h2>科研分析</h2><p><Link to="/ai">AI 模型</Link> · {ai.data?.service.label} / {ai.data?.session.selection || '请先选择模型'} · {ai.data?.service.billing}</p>
     {pages>0 && <label><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>选择部分正文</label>}
     {partial && <div><label>起始页 <input type="number" min={1} max={pages} value={first} onChange={e=>setFirst(Number(e.target.value))}/></label>
       <label>结束页 <input type="number" min={first} max={pages} value={last} onChange={e=>setLast(Number(e.target.value))}/></label></div>}
@@ -51,7 +55,7 @@ export function PaperAnalysisPanel({path,base,version,pages,onPage}:{path:string
     {!pages && <p>请先在「全文证据」中获取并核验该版本全文。</p>}
     {relevant && <p role="status">{relevant.state}</p>}{start.isError && <Problem error={start.error}/>}
     <h3>历史分析</h3><Result query={history}>{rows=><>{!rows.length && <p>该版本暂无分析记录。</p>}
-      {rows.map(r=><p key={r.id}><button onClick={()=>setOpened(r.id)}>{time(r.started)} · {r.mode==='abstract'?'摘要':'正文'} · {r.state}</button></p>)}
+      {rows.map(r=><p key={r.id}><button onClick={()=>setOpened(r.id)}>{time(r.started)} · {r.mode==='abstract'?'摘要':'正文'} · {r.state} · {r.provider}</button></p>)}
       {offset>0 && <button onClick={()=>setOffset(offset-20)}>上一组记录</button>}
       {rows.length===20 && <button onClick={()=>setOffset(offset+20)}>下一组记录</button>}</>}</Result>
     {opened && <SavedReport id={opened} onPage={onPage}/>}</section>

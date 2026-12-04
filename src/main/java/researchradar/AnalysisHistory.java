@@ -10,7 +10,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 final class AnalysisHistory {
     private final Map<String,String> env;
     private final PaperStore papers;
-    record Entry(UUID id,String baseId,int version,String mode,String started,String ended,String state,String model,String requestedModel,String actualModel) {}
+    record Entry(UUID id,String provider,String baseId,int version,String mode,String started,String ended,String state,String model,String requestedModel,String actualModel) {}
     record Report(Entry entry,String provider,String template,String hash,String pdf,String parser,int first,int last,
                   int total,Map<String,Long> usage,List<PaperAnalysis.Claim> claims,String input) {}
     AnalysisHistory(Map<String,String> env) { this.env=Map.copyOf(env); papers=new PaperStore(env); }
@@ -25,13 +25,13 @@ final class AnalysisHistory {
         } catch(SQLException | RuntimeException error) { c.close(); throw error; }
     }
     /** 先由版本外键确认目标存在；启动阶段只写任务身份与模型，绝不写 OAuth 数据。 */
-    void begin(UUID id,String base,int version,String mode,String model) throws SQLException {
+    void begin(UUID id,String base,int version,String mode,LlmProvider.Choice choice) throws SQLException {
         try(var c=open(false); var q=c.prepareStatement("""
-                INSERT INTO paper_analysis(id,base_id,version,mode,requested_model,template,started,state)
-                VALUES(?,?,?,?,?,?,now(),'结果待确认')
+                INSERT INTO paper_analysis(id,base_id,version,mode,requested_model,template,provider,started,state)
+                VALUES(?,?,?,?,?,?,?,now(),'结果待确认')
                 """)) {
             q.setObject(1,id); q.setString(2,base); q.setInt(3,version); q.setString(4,mode);
-            q.setString(5,model); q.setString(6,PaperAnalysis.TEMPLATE); q.executeUpdate(); c.commit();
+            q.setString(5,choice.model()); q.setString(6,PaperAnalysis.TEMPLATE); q.setString(7,choice.provider().label); q.executeUpdate(); c.commit();
         }
     }
     /** 在发给云端之前提交精确字节快照，旧版摘要日后更新仍能逐字复查。 */
@@ -56,14 +56,14 @@ final class AnalysisHistory {
     }
     private static Entry entry(ResultSet r) throws SQLException {
         var end=r.getTimestamp("ended");
-        return new Entry(r.getObject("id",UUID.class),r.getString("base_id"),r.getInt("version"),r.getString("mode"),
+        return new Entry(r.getObject("id",UUID.class),r.getString("provider"),r.getString("base_id"),r.getInt("version"),r.getString("mode"),
                 r.getTimestamp("started").toInstant().toString(),end==null?null:end.toInstant().toString(),
                 r.getString("state"),r.getString("display_model"),r.getString("requested_model"),r.getString("model"));
     }
     /** 列表只投影身份与摘要；只有主动查看一份报告才读取完整输入。 */
     List<Entry> list(String base,int version,int offset) throws SQLException {
         try(var c=open(true); var q=c.prepareStatement("""
-                SELECT id,base_id,version,mode,started,ended,state,model,requested_model,coalesce(model,requested_model) AS display_model
+                SELECT id,provider,base_id,version,mode,started,ended,state,model,requested_model,coalesce(model,requested_model) AS display_model
                 FROM paper_analysis WHERE base_id=? AND version=? ORDER BY started DESC,id LIMIT 20 OFFSET ?
                 """)) {
             q.setString(1,base); q.setInt(2,version); q.setInt(3,offset);

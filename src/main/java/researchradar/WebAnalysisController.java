@@ -12,32 +12,49 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1")
 final class WebAnalysisController {
-    record Settings(boolean enabled,PlanSession.Status session,List<LlmProvider.Model> models,String catalog,AnalysisJobs.Task task) {}
+    /** 展示公开的服务信息、计费归属及应用预算。厂商目录提供的模型限制另外展示。 */
+    record Service(ProviderId id,String label,String auth,String recipient,String billing,String variable,
+                   int inputBytes,int responseBytes,Integer outputTokens) {
+        Service(ProviderId id) {
+            this(id,id.label,id.auth,id.recipient,id.billing,id.variable,PlanHttp.INPUT_BYTES,PlanHttp.RESPONSE_BYTES,
+                    id==ProviderId.CHATGPT?null:ApiKeyProvider.OUTPUT_LIMIT);
+        }
+    }
+    record Settings(boolean enabled,Service service,List<Service> services,LlmProvider.Status session,List<LlmProvider.Model> models,String catalog,AnalysisJobs.Task task) {}
     private final PlanSession sessions;
-    private final ChatGptProvider provider;
+    private final ProviderRegistry provider;
     private final AnalysisJobs jobs;
     private final AnalysisHistory history;
     private final boolean enabled;
     private List<LlmProvider.Model> models=List.of();
     private String revision="",catalog="";
-    WebAnalysisController(PlanSession sessions,ChatGptProvider provider,AnalysisJobs jobs,AnalysisHistory history,
+    WebAnalysisController(PlanSession sessions,ProviderRegistry provider,AnalysisJobs jobs,AnalysisHistory history,
                           @Value("${radar.web.scan-enabled:false}") boolean enabled) {
         this.sessions=sessions; this.provider=provider; this.jobs=jobs; this.history=history; this.enabled=enabled;
     }
     /** GET 读取本地状态，不自动刷新令牌或访问模型服务。 */
     @GetMapping("/ai") synchronized Settings settings() throws IOException {
-        var session=sessions.status();
-        if(!session.connected() || !revision.isEmpty() && !revision.equals(sessions.revision())) clear();
-        return new Settings(enabled,session,models,catalog,jobs.task());
+        var session=provider.status();
+        if(!session.connected() || !revision.isEmpty() && !revision.equals(provider.current().revision())) clear();
+        return new Settings(enabled,new Service(provider.current().id()),Arrays.stream(ProviderId.values()).map(Service::new).toList(),session,models,catalog,jobs.task());
     }
     private void clear() { models=List.of(); revision=""; catalog=""; }
-    @PostMapping("/ai/login") Settings login() throws IOException { sessions.login(); return settings(); }
-    @PostMapping("/ai/logout") Settings logout() throws IOException { sessions.logout(false); return settings(); }
-    @PostMapping("/ai/disconnect") Settings disconnect() throws IOException { sessions.logout(true); return settings(); }
-    /** 目录令牌只标记显示顺序，过期页面上的索引不能选中另一账户或刷新后的另一模型。 */
-    @PostMapping("/ai/catalog") synchronized Settings catalog() throws IOException {
-        clear();
-        String current=sessions.revision();
+    /** 只接受已装配身份。切换仅改变本进程选择，OAuth 凭据不随之清除。 */
+    @PostMapping("/ai/provider/{id}") synchronized Settings activate(@PathVariable("id") ProviderId id) throws IOException {
+        if(provider.current().id()!=id) { provider.switchTo(id); clear(); }
+        return settings();
+    }
+    private void require(ProviderId id) throws PlanHttp.Failure {
+        if(provider.current().id()!=id) throw new PlanHttp.Failure("服务商已改变，请重新确认");
+    }
+    @PostMapping("/ai/login") synchronized Settings login() throws IOException { require(ProviderId.CHATGPT); sessions.login(); return settings(); }
+    @PostMapping("/ai/logout") synchronized Settings logout() throws IOException { require(ProviderId.CHATGPT); sessions.logout(false); return settings(); }
+    @PostMapping("/ai/disconnect") synchronized Settings disconnect() throws IOException { require(ProviderId.CHATGPT); sessions.logout(true); return settings(); }
+    /** 保留旧会员目录入口。新入口还校验页面请求的目标厂商，防止过时页面向另一厂商发起验证。 */
+    @PostMapping("/ai/catalog") synchronized Settings catalog() throws IOException { return catalog(ProviderId.CHATGPT); }
+    @PostMapping("/ai/catalog/{id}") synchronized Settings catalog(@PathVariable("id") ProviderId id) throws IOException {
+        require(id); clear(); provider.invalidate();
+        String current=provider.current().revision();
         var available=provider.models(current);
         revision=current; models=available; catalog=UUID.randomUUID().toString();
         return settings();
@@ -45,13 +62,13 @@ final class WebAnalysisController {
     @PostMapping("/ai/select/{key}/{index}") synchronized Settings select(@PathVariable("key") String key,
             @PathVariable("index") int index) throws IOException {
         if(!key.equals(catalog) || index<0 || index>=models.size()) throw new PlanHttp.Failure("目录已变更，请重新获取");
-        sessions.select(revision,models.get(index).slug()); return settings();
+        provider.current().choose(revision,models.get(index)); provider.invalidate(); return settings();
     }
-    @PostMapping("/ai/test/{choice}") ResponseEntity<AnalysisJobs.Task> test(@PathVariable("choice") String choice) throws IOException,SQLException {
+    @PostMapping("/ai/test/{choice}") synchronized ResponseEntity<AnalysisJobs.Task> test(@PathVariable("choice") String choice) throws IOException,SQLException {
         return ResponseEntity.accepted().body(jobs.start("",0,"test",0,0,true,choice));
     }
     @PostMapping("/paper-versions/{key}/{version}/analyses/{mode}/{first}/{last}/{choice}")
-    ResponseEntity<AnalysisJobs.Task> start(@PathVariable("key") String key,@PathVariable("version") int version,
+    synchronized ResponseEntity<AnalysisJobs.Task> start(@PathVariable("key") String key,@PathVariable("version") int version,
             @PathVariable("mode") String mode,@PathVariable("first") int first,@PathVariable("last") int last,
             @PathVariable("choice") String choice) throws IOException,SQLException {
         if(!Set.of("abstract","full").contains(mode) || first<0 || last<first || last>200 || first==0 && last!=0

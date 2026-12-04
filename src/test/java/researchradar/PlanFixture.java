@@ -53,8 +53,13 @@ final class PlanFixture {
                     "scope",scope,"refresh_token","fixture-refresh","id_token",jwt(auth.get("nonce")))); }
             catch(GeneralSecurityException failure) { throw new IOException(failure); }
         });
-        server.createContext("/v1/models",x->json(x,Map.of("models",List.of(Map.of("visibility","hide"),
-                Map.of("visibility","list","slug","fixture-model","display_name","合成测试模型")))));
+        server.createContext("/v1/models",x->{
+            if(!"Bearer fixture-access".equals(x.getRequestHeaders().getFirst("Authorization"))) {
+                text(x,401,"incorrect catalog identity"); return;
+            }
+            json(x,Map.of("models",List.of(Map.of("visibility","hide"),
+                    Map.of("visibility","list","slug","fixture-model","display_name","合成测试模型"))));
+        });
         server.createContext("/v1/responses",this::response);
     }
     static Map<String,String> form(String query) {
@@ -93,7 +98,16 @@ final class PlanFixture {
             text(x,code,responseBody);return;
         }
         if(code!=200) {text(x,code,"secret error");return;}
-        String input=body.at("/input/0/content").textValue();
+        String output=reportText(body);
+        x.getResponseHeaders().set("Content-Type","text/event-stream");
+        String delta=PlanHttp.JSON.writeValueAsString(Map.of("type","response.output_text.delta","delta",output));
+        String end=PlanHttp.JSON.writeValueAsString(Map.of("type","response.completed","response",
+                Map.of("status","completed","model","fixture-model","usage",Map.of("total_tokens",42))));
+        text(x,200,"data: "+delta+"\n\ndata: "+end+"\n\n");
+    }
+    /** 三家合成服务使用相同输入生成确定性科研报告，以检查存储与身份来源。 */
+    static String reportText(com.fasterxml.jackson.databind.JsonNode body) throws IOException {
+        String input=body.path("input").isTextual()?body.path("input").textValue():body.at("/input/0/content").textValue();
         String output="OK";
         if(!input.equals("Connection test")) {
             var s=PlanHttp.JSON.readValue(input,PaperAnalysis.Snapshot.class);
@@ -105,11 +119,7 @@ final class PlanFixture {
             output=PlanHttp.JSON.writeValueAsString(Map.of("baseId",s.paper().baseId(),"version",s.paper().version(),
                     "hash",HexFormat.of().formatHex(Fingerprints.digest(input.getBytes(StandardCharsets.UTF_8))),"claims",claims));
         }
-        x.getResponseHeaders().set("Content-Type","text/event-stream");
-        String delta=PlanHttp.JSON.writeValueAsString(Map.of("type","response.output_text.delta","delta",output));
-        String end=PlanHttp.JSON.writeValueAsString(Map.of("type","response.completed","response",
-                Map.of("status","completed","model","fixture-model","usage",Map.of("total_tokens",42))));
-        text(x,200,"data: "+delta+"\n\ndata: "+end+"\n\n");
+        return output;
     }
     static void json(HttpExchange x,Object body) throws IOException { text(x,200,PlanHttp.JSON.writeValueAsString(body)); }
     static void text(HttpExchange x,int status,String body) throws IOException {

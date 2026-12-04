@@ -64,8 +64,12 @@ public final class PdfExtraction {
             main = "org.springframework.boot.loader.launch.PropertiesLauncher";
         }
         args.addAll(List.of(main,pdf.toAbsolutePath().toString(),output.toAbsolutePath().toString()));
-        var process = new ProcessBuilder(args).redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+        var builder = new ProcessBuilder(args).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                .redirectError(ProcessBuilder.Redirect.DISCARD);
+        // PDF 解析子进程只读本机文件，不需要继承后端模型服务的密钥。
+        builder.environment().remove(ProviderId.OPENAI.variable);
+        builder.environment().remove(ProviderId.DEEPSEEK.variable);
+        var process=builder.start();
         try {
             if (!process.waitFor(60,TimeUnit.SECONDS)) throw new IOException("PDF 解析超过 60 秒");
             if (process.exitValue() != 0) throw new IOException("PDF 结构损坏或解析器异常退出");

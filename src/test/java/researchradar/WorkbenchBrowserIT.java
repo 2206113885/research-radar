@@ -19,7 +19,8 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         var log = directory.resolve("browser-" + scenario + ".log");
         builder.directory(Path.of("frontend").toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         var environment = builder.environment();
-        environment.keySet().removeIf(key -> key.startsWith("RADAR_DB_") || key.startsWith("RADAR_TEST_DB_"));
+        environment.keySet().removeIf(key -> key.startsWith("RADAR_DB_") || key.startsWith("RADAR_TEST_DB_")
+                || key.equals(ProviderId.OPENAI.variable) || key.equals(ProviderId.DEEPSEEK.variable));
         environment.put("RADAR_BROWSER_URL", base.replace("/api/v1/", ""));
         environment.put("RADAR_BROWSER_DIRECTORY", directory.toString());
         var process = builder.start();
@@ -46,6 +47,7 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         }
         start(0, true);
         browser("数据库断开");
+        browser("未配置密钥仍可选择会员");
     }
 
     /** 数据库先导入含时期回退的合成历史，再由真实异步扫描追加新身份。 */
@@ -73,6 +75,8 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             ZenodoClientTest.reply(exchange, 200, DataCiteFixtures.single(DataCiteFixtures.first()));
         });
         var plan = new PlanFixture(server);
+        var openai=new KeyApiFixture(server,ProviderId.OPENAI);
+        var deepseek=new KeyApiFixture(server,ProviderId.DEEPSEEK);
         server.createContext("/records", exchange -> ZenodoClientTest.reply(exchange, 200, records.toString()));
         server.createContext("/pdf/2612.01234v1",PdfPipelineTest::pdf);
         server.createContext("/atom", exchange -> ZenodoClientTest.reply(exchange, 200, ArxivScanTest.xml()));
@@ -92,6 +96,15 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             assertEquals(3,plan.responses.get(),"测试、摘要、部分正文各发一次");
             assertEquals(2,new AnalysisHistory(env).list("2612.01234",1,0).size());
             assertTrue(new AnalysisHistory(env).list("2612.01234",2,0).isEmpty());
+            var history=new AnalysisHistory(env);
+            var oldReports=new java.util.ArrayList<AnalysisHistory.Report>();
+            for(var entry:history.list("2612.01234",1,0)) oldReports.add(history.report(entry.id()));
+            browser("切换云端服务商与分析历史");
+            assertEquals(3,plan.responses.get()); assertEquals(1,openai.responses.get()); assertEquals(1,deepseek.responses.get());
+            assertEquals(0,openai.wrongKeys.get()+deepseek.wrongKeys.get());
+            for(var before:oldReports) assertEquals(before,history.report(before.entry().id()));
+            assertEquals(List.of("DeepSeek API","OpenAI API","ChatGPT","ChatGPT"),
+                    history.list("2612.01234",1,0).stream().map(AnalysisHistory.Entry::provider).toList());
             browser("工作台");
             try (var ddl = connection.createStatement()) {
                 ddl.execute("INSERT INTO scan_run(run_id,event,markdown) VALUES "

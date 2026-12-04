@@ -1,4 +1,4 @@
-/* 会员服务的有界 HTTP 传输。调用者提供固定端点，错误只携带应用定义的诊断。 */
+/* OAuth、模型目录与 Responses 的有界 HTTP 传输。调用者提供固定端点，错误只携带应用定义的诊断。 */
 package researchradar;
 
 import com.fasterxml.jackson.databind.*;
@@ -14,17 +14,37 @@ import java.util.stream.Collectors;
 
 /** 对整个交换设置截止时间，包含服务器发来响应头后迟迟未结束的正文。 */
 final class PlanHttp implements AutoCloseable {
+    /** 请求按完整 UTF-8 JSON 计量，响应按流上的实际字节计量。 */
+    static final int INPUT_BYTES=400_000, RESPONSE_BYTES=2_000_000;
+
+    /** 三种策略到达本方法前已固定端点、模型及凭据。这里只发送一次，并记录推理尝试。 */
+    LlmProvider.Output infer(HttpRequest.Builder request,ProviderId provider) throws IOException {
+        try {
+            return read(request,120,RESPONSE_BYTES,provider,stream->ResponsesStream.stream(stream,provider));
+        } catch(Failure failure) {
+            failure.inferenceAttempted=true;
+            throw failure;
+        }
+    }
+
     static final ObjectMapper JSON = new ObjectMapper()
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
             .enable(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
     private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(8))
             .followRedirects(HttpClient.Redirect.NEVER).version(HttpClient.Version.HTTP_1_1).build();
     private final ScheduledExecutorService timer = Executors.newSingleThreadScheduledExecutor();
+    /** 生产传输只使用原请求；测试装配可将固定官方请求交给随机回环服务。 */
+    private final java.util.function.BiFunction<ProviderId,HttpRequest,HttpRequest> transport;
+    PlanHttp() { this((provider,call)->call); }
+    PlanHttp(java.util.function.BiFunction<ProviderId,HttpRequest,HttpRequest> transport) { this.transport=transport; }
+
     /** 只把固定错误类别交给工作台，令牌响应或供应商错误正文从不进入诊断。 */
     static final class Failure extends IOException {
         private static final long serialVersionUID = 1L;
         /** 推理 POST 已进入传输层时才计数，刷新与输入超限均不计入。 */
         boolean inferenceAttempted;
+        /** 保存实际 HTTP 拒绝码，供密钥适配器清除过期验证状态。 */
+        int httpStatus;
         /** 流内失败也可能有实际模型与计数，只有服务器提供的值才会随任务返回。 */
         String terminalEvent;
         transient LlmProvider.Output observation;
@@ -54,10 +74,19 @@ final class PlanHttp implements AutoCloseable {
     }
     /** 每次调用只发送一次；计时器关闭流以唤醒已取得响应头的读者。 */
     <T> T read(HttpRequest.Builder request, int seconds, int limit, Reader<T> reader) throws IOException {
+        return read(request,seconds,limit,ProviderId.CHATGPT,reader);
+    }
+    /** 同一传输预算也覆盖密钥目录与错误正文，厂商身份由调用方随请求固定。 */
+    <T> T read(HttpRequest.Builder request,int seconds,int limit,ProviderId provider,Reader<T> reader) throws IOException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
         try {
             var call = request.timeout(Duration.ofSeconds(seconds)).build();
-            var response = client.send(call,HttpResponse.BodyHandlers.ofInputStream());
+            if(call.headers().firstValue("Authorization").isPresent()) {
+                boolean catalog=call.method().equals("GET") && call.uri().equals(provider.endpoint("models"));
+                boolean responses=call.method().equals("POST") && call.uri().equals(provider.endpoint("responses"));
+                if(!catalog && !responses) throw new Failure("凭据只能发送至已固定的厂商端点");
+            }
+            var response = client.send(transport.apply(provider,call),HttpResponse.BodyHandlers.ofInputStream());
             try (var raw = new BufferedInputStream(response.body())) {
                 int status = response.statusCode();
                 long remaining = deadline-System.nanoTime();
@@ -69,9 +98,10 @@ final class PlanHttp implements AutoCloseable {
                     boolean inference=call.headers().firstValue("Accept").orElse("").equals("text/event-stream");
                     // 真实会员响应可能省略媒体类型。仅在 HTTP 200 且开头确有 SSE 字段时交给原解析器。
                     // mark/reset 在同一响应中回看前缀；解析器仍须读到完整的成功事件。
-                    if (inference && (status!=200 || !(media.split(";",2)[0].strip().equalsIgnoreCase("text/event-stream")
-                            || media.isBlank() && hasEventPrefix(raw)))) {
-                        throw PlanResponseError.http(status,media,response.headers().firstValue("x-request-id").orElse(""),raw);
+                    boolean validStream=!inference || media.split(";",2)[0].strip().equalsIgnoreCase("text/event-stream")
+                            || status==200 && provider==ProviderId.CHATGPT && media.isBlank() && hasEventPrefix(raw);
+                    if (!validStream || status!=200 && (inference || provider!=ProviderId.CHATGPT)) {
+                        throw PlanResponseError.http(provider,status,media,response.headers().firstValue("x-request-id").orElse(""),raw);
                     }
                     if (status!=200) throw new Failure(switch(status) {
                         case 401,403 -> "授权失败";

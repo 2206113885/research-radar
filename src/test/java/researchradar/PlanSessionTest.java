@@ -29,13 +29,19 @@ class PlanSessionTest {
     private final AtomicReference<URI> browser=new AtomicReference<>();
     private final HttpClient client=HttpClient.newHttpClient();
     @BeforeEach void setup() throws Exception {
-        server=DataCiteFixtures.serve(x->{});fixture=new PlanFixture(server);http=new PlanHttp();
+        server=DataCiteFixtures.serve(x->{});fixture=new PlanFixture(server);http=LoopbackScanInitializer.fixtureHttp(fixture.issuer);
         session=new PlanSession(new PlanVault(directory.resolve("vault")),http,fixture.issuer,browser::set);
-        provider=new ChatGptProvider(session,http,fixture.issuer.resolve("/v1/"));
+        provider=new ChatGptProvider(session,http);
     }
     @AfterEach void close() { session.close();http.close();client.close();server.stop(0); }
     private HttpResponse<String> get(URI url) throws Exception {
         return client.send(HttpRequest.newBuilder(url).GET().build(),HttpResponse.BodyHandlers.ofString());
+    }
+    /** 页面从目录挑选模型，模拟过时或未知的选项时由适配器拒绝。 */
+    private void choose(String revision,String slug) throws IOException {
+        var model=provider.models(revision).stream().filter(m->m.slug().equals(slug)).findFirst()
+                .orElse(new LlmProvider.Model(slug,slug));
+        provider.choose(revision,model);
     }
     private URI begin() throws Exception {
         session.login();return URI.create(get(browser.get()).headers().firstValue("location").orElseThrow());
@@ -78,8 +84,8 @@ class PlanSessionTest {
             var calls=pool.invokeAll(List.<Callable<List<LlmProvider.Model>>>of(()->provider.models(registration),()->provider.models(registration)));
             for(var result:calls) assertEquals(List.of(new LlmProvider.Model("fixture-model","合成测试模型")),result.get());
         }
-        assertEquals(1,fixture.refreshes.get());assertThrows(IOException.class,()->provider.select(registration,"missing"));
-        provider.select(registration,"fixture-model");var choice=provider.selected();
+        assertEquals(1,fixture.refreshes.get());assertThrows(IOException.class,()->choose(registration,"missing"));
+        choose(registration,"fixture-model");var choice=provider.selected();
         assertEquals("OK",provider.infer(choice,"Return OK","Connection test").text());
         fixture.code=429;assertTrue(assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage().contains("请求受到限流"));
         assertEquals(2,fixture.responses.get());assertThrows(IOException.class,()->provider.infer(choice,"OK","x".repeat(400000)));
@@ -90,13 +96,13 @@ class PlanSessionTest {
         String data="data: {\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}\n\n";
         if(!terminal.equals("eof")) data+="data: {\"type\":\""+terminal+"\"}\n\n";
         var input=new ByteArrayInputStream(data.getBytes(StandardCharsets.UTF_8));
-        assertThrows(IOException.class,()->ChatGptProvider.stream(input));
+        assertThrows(IOException.class,()->ResponsesStream.stream(input,ProviderId.CHATGPT));
     }
     /** 同一账户的额度上限和暂时无法查询用量各经 HTTP、流内失败和显式错误验证一次。 */
     @ParameterizedTest @ValueSource(strings={"subscription_sharing_usage_limit_exceeded","subscription_sharing_usage_unavailable"})
     void classifiesPlanErrorsWithoutReplay(String code) throws Exception {
         assertEquals(200,get(begin()).statusCode());
-        provider.select(session.revision(),"fixture-model");
+        choose(session.revision(),"fixture-model");
         var choice=provider.selected();
         var error=Map.of("code",code,"message","sensitive fixture detail");
         String hint=code.endsWith("exceeded")?"已达到本次会员用量限制":"暂时无法核对会员用量";
@@ -126,7 +132,7 @@ class PlanSessionTest {
 
     /** HTTP 200 的代理 HTML 和直接准入的 detail 只报告外形，不展示潜在敏感正文。 */
     @Test void redactsUnexpectedMediaAndAdmissionDetail() throws Exception {
-        assertEquals(200,get(begin()).statusCode()); provider.select(session.revision(),"fixture-model");
+        assertEquals(200,get(begin()).statusCode()); choose(session.revision(),"fixture-model");
         var choice=provider.selected();
         fixture.mediaType="text/html; charset=utf-8"; fixture.responseBody="<html>sensitive fixture</html>";
         var wrong=assertThrows(IOException.class,()->provider.infer(choice,"OK","Connection test")).getMessage();
@@ -139,7 +145,7 @@ class PlanSessionTest {
 
     /** 复现实际响应遗漏 Content-Type；相同的前缀只有在完整完成事件到达时才可成功。 */
     @Test void acceptsHeaderlessStreamOnlyThroughSuccessfulTerminal() throws Exception {
-        assertEquals(200,get(begin()).statusCode()); provider.select(session.revision(),"fixture-model");
+        assertEquals(200,get(begin()).statusCode()); choose(session.revision(),"fixture-model");
         var choice=provider.selected();
         String delta="event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"OK\"}\n\n";
         fixture.responseBody=delta;
@@ -155,14 +161,14 @@ class PlanSessionTest {
         String stream=": keepalive\r\n\r\nevent: response.output_text.delta\r\ndata: {\"type\":\"response.output_text.delta\",\r\ndata: \"delta\":\"O\"}\r\n\r\n"
                 +"data: {\"type\":\"response.output_text.delta\",\"delta\":\"K\"}\n\n"
                 +"data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"model\":\"actual\"}}\n\n";
-        assertEquals(new LlmProvider.Output("actual","OK",Map.of()),ChatGptProvider.stream(new ByteArrayInputStream(stream.getBytes(StandardCharsets.UTF_8))));
+        assertEquals(new LlmProvider.Output("actual","OK",Map.of()),ResponsesStream.stream(new ByteArrayInputStream(stream.getBytes(StandardCharsets.UTF_8)),ProviderId.CHATGPT));
     }
     /** 用门闩暂停一次测试推理，第二次点击在接纳阶段就被拒绝。 */
     @Test void oneActiveJobAndNoQueue() throws Exception {
         var entered=new CountDownLatch(1);
         var release=new CountDownLatch(1);
         LlmProvider held=new LlmProvider() {
-            public Choice selected() { return new Choice("local","test"); }
+            public Choice selected() { return new Choice(ProviderId.CHATGPT,"local","test"); }
             public List<Model> models(String r) { return List.of(new Model("test","测试")); }
             public Output infer(Choice c,String instructions,String input) throws IOException {
                 entered.countDown();

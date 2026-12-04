@@ -30,7 +30,7 @@ final class PlanSession implements AutoCloseable {
     interface Browser { void open(URI uri) throws IOException; }
     private record Attempt(HttpServer server,String redirect,String state,String nonce,String verifier,
                            String client,String subject,String revision,long deadline) {}
-    record Status(boolean connected,boolean permitted,boolean waiting,String notice,String selection,boolean registered,String choice,String account) {}
+
     PlanSession(PlanVault vault,PlanHttp http,URI issuer,Browser browser) {
         this.vault=vault; this.http=http; this.issuer=issuer; this.browser=browser;
     }
@@ -41,12 +41,12 @@ final class PlanSession implements AutoCloseable {
     private static boolean permitted(ObjectNode s) {
         return Arrays.asList(s.path("scope").asText("").split("\\s+")).contains(DIRECT);
     }
-    synchronized Status status() throws IOException {
-        return vault.access(false,s -> new Status(s.has("access_token"),s.has("access_token") && permitted(s),
+    synchronized LlmProvider.Status status() throws IOException {
+        return vault.access(false,s -> new LlmProvider.Status(s.has("access_token"),s.has("access_token") && permitted(s),
                 pending!=null,notice,s.path("selection").asText(""),s.has("client"),
-                s.has("selection") ? new LlmProvider.Choice(s.path("revision").asText(),s.path("selection").asText()).fingerprint() : "",
+                s.has("selection") ? new LlmProvider.Choice(ProviderId.CHATGPT,s.path("revision").asText(),s.path("selection").asText()).fingerprint() : "",
                 s.has("subject") ? HexFormat.of().formatHex(Fingerprints.digest((s.path("subject").asText()+"\n"+s.path("client").asText())
-                        .getBytes(StandardCharsets.UTF_8)),0,5) : ""));
+                        .getBytes(StandardCharsets.UTF_8)),0,5) : "",s.has("access_token")));
     }
     /** 绑定数字 IPv4 随机端口后再启动系统浏览器；超时任务仅能终结自己的尝试。 */
     synchronized void login() throws IOException {
@@ -158,7 +158,7 @@ final class PlanSession implements AutoCloseable {
         return vault.access(false,s -> {
             if(!permitted(s) || !s.has("access_token")) throw new PlanHttp.Failure("授权失败");
             if(!s.has("selection")) throw new PlanHttp.Failure("请先选择模型");
-            return new LlmProvider.Choice(PlanHttp.field(s,"revision"),PlanHttp.field(s,"selection"));
+            return new LlmProvider.Choice(ProviderId.CHATGPT,PlanHttp.field(s,"revision"),PlanHttp.field(s,"selection"));
         });
     }
     String revision() throws IOException { return vault.access(false,s -> PlanHttp.field(s,"revision")); }

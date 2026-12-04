@@ -7,6 +7,8 @@ import java.io.PrintStream;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.util.Map;
+import java.util.stream.Collectors;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.SpringBootConfiguration;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
@@ -29,18 +31,24 @@ public class WebApplication {
         app.run(args);
     }
 
+    /** 数据库仓库只接收 JDBC 相关环境变量。API Key 专由各适配器读取。 */
+    private static Map<String,String> databaseEnvironment() {
+        return System.getenv().entrySet().stream().filter(entry -> entry.getKey().startsWith("RADAR_DB_"))
+                .collect(Collectors.toUnmodifiableMap(Map.Entry::getKey,Map.Entry::getValue));
+    }
+
     /** @return 读取既有 RADAR_DB 环境变量的仓库；首次请求才打开 JDBC 连接 */
     @Bean
     WebRepository repository() {
-        return new WebRepository(System.getenv());
+        return new WebRepository(databaseEnvironment());
     }
 
     /** 论文与数据集分别持有来源和仓库，仅共用数据库连接配置。 */
-    @Bean PaperStore paperStore() { return new PaperStore(System.getenv()); }
+    @Bean PaperStore paperStore() { return new PaperStore(databaseEnvironment()); }
 
     /** 全文与元数据共用连接配置和 arXiv 锁，缓存目录由服务确定。 */
     @Bean PdfCache pdfCache() { return new PdfCache(); }
-    @Bean FullTextStore fullTextStore(PdfCache cache) { return new FullTextStore(System.getenv(),cache); }
+    @Bean FullTextStore fullTextStore(PdfCache cache) { return new FullTextStore(databaseEnvironment(),cache); }
 
     /** 会员服务只与固定官方端点通信；凭据位于当前系统用户的私有目录。 */
     @Bean PlanHttp planHttp() { return new PlanHttp(); }
@@ -52,10 +60,16 @@ public class WebApplication {
         });
     }
     @Bean ChatGptProvider planProvider(PlanSession sessions,PlanHttp http) {
-        return new ChatGptProvider(sessions,http,java.net.URI.create("https://api.openai.com/v1/"));
+        return new ChatGptProvider(sessions,http);
     }
-    @Bean AnalysisHistory analysisHistory() { return new AnalysisHistory(System.getenv()); }
-    @Bean AnalysisJobs analysisJobs(ChatGptProvider provider,FullTextStore full,AnalysisHistory history) {
+    /** 显式注入三个适配器，每个密钥只进入与该环境变量对应的实例。 */
+    @Bean ProviderRegistry providers(ChatGptProvider member,PlanHttp http) {
+        return new ProviderRegistry(member,
+                new ApiKeyProvider(ProviderId.OPENAI,System.getenv(ProviderId.OPENAI.variable),http),
+                new ApiKeyProvider(ProviderId.DEEPSEEK,System.getenv(ProviderId.DEEPSEEK.variable),http));
+    }
+    @Bean AnalysisHistory analysisHistory() { return new AnalysisHistory(databaseEnvironment()); }
+    @Bean AnalysisJobs analysisJobs(ProviderRegistry provider,FullTextStore full,AnalysisHistory history) {
         return new AnalysisJobs(provider,full,history);
     }
 
@@ -72,7 +86,7 @@ public class WebApplication {
 
     /** @return 与 CLI 共用的数据库存储适配器，扫描与恢复按操作各开连接 */
     @Bean
-    PostgresHistoryStore historyStore() { return new PostgresHistoryStore(System.getenv()); }
+    PostgresHistoryStore historyStore() { return new PostgresHistoryStore(databaseEnvironment()); }
 
     /** @param command 共用的双源业务 @param repository 前置条件只读探针 @param store 正式数据库后端
      * @return 容器关闭时调用 close 的本进程唯一任务服务 */

@@ -1,5 +1,18 @@
 # Research Radar 架构
 
+## V0.4.4.2 · 服务商、确认与科研证据
+
+`WebApplication` 构造默认会员适配器和两个独立的 API Key 适配器，再将它们注入 `ProviderRegistry`。设置页只提交枚举值或本次目录的序号。目录票据与凭据修订绑定，后端从该目录取回模型。React 端可读认证状态、限额和计费说明。两个 Key 在 Web 进程启动时分别读取，解析 PDF 的子进程排除这两个变量。
+
+一次确认经过以下对象。
+
+1. `PlanSession` 从本机 OAuth 仓库取得当前注册修订。每个 `ApiKeyProvider` 实例在启动时为自己的环境配置分配随机修订。用户身份、令牌和密钥不参与 URL 构造。
+2. `Choice` 包含服务商、修订、型号、目录报告的模型限制以及当前选择代次。设置接口给页面的指纹只绑定这些选择中的身份信息。切换服务商、更新目录或者重新选模型都会刷新代次。
+3. `AnalysisJobs.start` 比较确认指纹，用同一份选择登记历史并交给工作线程。处理用户下一次切换时，已接纳的工作仍按快照中的服务商分派。适配器分别构造目录请求与推理参数，`PlanHttp` 校验带 Bearer 的请求方法和固定地址，关闭重定向并限制整次交换。
+4. `ResponsesStream` 只拼接答案增量。失败事件可提供已消耗的计数，断流会留下未知项。成功事件交给 `PaperAnalysis` 做结构与引文校验。模型 5 的 `paper_analysis.provider` 与请求模型一起显式写入，回读、导出均取同一记录。
+
+模型名称可以相同。比如切换前后的 `fixture-model` 在浏览器测试中由两种不同的凭据调用，其响应模型、用量与报告可以按实际服务商回溯。[服务商配置](../src/main/java/researchradar/ProviderId.java) · [选择与分派](../src/main/java/researchradar/ProviderRegistry.java) · [历史写入](../src/main/java/researchradar/AnalysisHistory.java)
+
 ## V0.4.4.1 · 从传输证据追到业务终态
 
 Java 先在 `PlanHttp` 内开启覆盖响应正文的截止计时器。`PlanResponseError` 对 HTTP 拒绝最多读取 16 KiB，仅从结构化字段选择预定义恢复提示。`ChatGptProvider` 对流内错误使用同一套解释。真实连接返回过省略媒体类型的 HTTP 200。对此只在同一输入流中检查有限的 SSE 字段前缀，复位后交给原有事件解析器；成功仍要求实收文本增量和完整的 `response.completed`。

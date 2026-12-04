@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { coverage, evidenceSummary, markdown, report } from '../src/api/analysis'
 const saved={
-  entry:{id:'synthetic',baseId:'cs/9900001',version:1,mode:'full',started:'2026-12-01T00:00:00Z',
+  entry:{id:'synthetic',provider:'ChatGPT',baseId:'cs/9900001',version:1,mode:'full',started:'2026-12-01T00:00:00Z',
     ended:'2026-12-01T00:00:08Z',state:'分析成功',model:'returned',requestedModel:'selected',actualModel:'returned'},
   provider:'ChatGPT',template:'research-report-1',hash:'input-hash',pdf:'pdf-hash',parser:'Synthetic Parser',
   first:2,last:3,total:4,usage:{},input:'synthetic input',
@@ -26,6 +26,13 @@ describe('保存的论文报告',()=>{
     expect(summary).toContain('引文未核实 1 项，未知 1 项')
     expect(markdown(report({...saved,claims}))).toContain(summary)
     expect(evidenceSummary(report({...saved,entry:{...saved.entry,state:'结果待确认'}}))).toContain('尚无通过结构校验')
+  })
+  it.each(['OpenAI API','DeepSeek API'])('导出保留 %s 的计费身份和返回模型',provider=>{
+    const decoded=report({...saved,provider,entry:{...saved.entry,provider},usage:{'output_tokens_details.reasoning_tokens':7}})
+    const text=markdown(decoded)
+    expect(text).toContain('请求模型 · '+provider+' / selected')
+    expect(text).toContain('响应报告的模型 · returned')
+    expect(text).toContain('"output_tokens_details.reasoning_tokens":7')
   })
   it('错误的页码类型无法进入报告视图',()=>{
     expect(()=>report({...saved,claims:[{...saved.claims[0],page:'2'}]})).toThrow()
