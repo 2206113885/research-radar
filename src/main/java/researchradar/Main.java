@@ -59,7 +59,7 @@ public final class Main {
             return DatabaseCommand.run(args[0], args[1], CANDIDATES, System.getenv(), System.out, System.err);
         }
         if (args.length > 1 || (args.length == 1 && args[0].isBlank())) {
-            System.out.println("用法：java -jar target/research-radar-0.4.4.3-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --scan-sources-db | --scan-arxiv | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list | --db-upgrade | --db-list-runs | --db-run <run-id> | --db-recover-report <run-id>]");
+            System.out.println("用法：java -jar target/research-radar-0.4.5-all.jar [关键词 | --save-demo | --list-saved | --fetch-zenodo | --scan-zenodo | --scan-datacite | --preview-sources | --scan-sources-preview | --scan-sources | --scan-sources-db | --scan-arxiv | --scan-github | --scan-huggingface | --list-candidates | --import-legacy | --db-check | --db-init | --db-import-history | --db-list | --db-upgrade | --db-list-runs | --db-run <run-id> | --db-recover-report <run-id>]");
             System.out.println("不传参数展示全部记录；筛选时请传入一个非空白关键词。");
             return 0;
         }
@@ -67,6 +67,21 @@ public final class Main {
         // 只有显式数据库命令才读取连接配置。迁移和数据库列表独立于双源采集。
         if (args.length == 1 && DatabaseCommand.COMMANDS.contains(args[0])) {
             return DatabaseCommand.run(args[0], CANDIDATES, System.getenv(), System.out, System.err);
+        }
+
+        // 两条资源命令各自完成网络采集和数据库提交，失败事件返回非零状态。
+        for (var source : ResourceSource.values()) {
+            if (args.length == 1 && args[0].equals("--scan-" + source.slug)) {
+                var id = java.util.UUID.randomUUID();
+                try {
+                    var event = new ResourceStore(System.getenv()).scan(new ResourceScanner(source),clock,id);
+                    System.out.println(HistoryDatabase.JSON.writerWithDefaultPrettyPrinter().writeValueAsString(event));
+                    return event.outcome.equals("失败") ? 1 : 0;
+                } catch (IOException | java.sql.SQLException | IllegalArgumentException failure) {
+                    System.err.println("资源扫描 " + id + " 未获得数据库提交确认，请核对模型 6 和连接配置");
+                    return 1;
+                }
+            }
         }
 
         // 论文扫描独立成批提交，数据集客户端和历史路径均不参与。
@@ -142,7 +157,7 @@ public final class Main {
 
         DatasetCatalog catalog = createDemoCatalog();
         List<Dataset> records = catalog.getDatasets();
-        System.out.println("Research Radar V0.4.4.3 | 模拟数据");
+        System.out.println("Research Radar V0.4.5 | 模拟数据");
         if (args.length == 1) {
             String keyword = args[0].strip();
             // 保留用户输入的大小写用于回显，匹配时使用的小写形式由筛选器管理。
@@ -200,7 +215,7 @@ public final class Main {
         }
 
         DatasetCatalog saved = store.load();
-        System.out.println("Research Radar V0.4.4.3 | 已保存的记录");
+        System.out.println("Research Radar V0.4.5 | 已保存的记录");
         for (Dataset dataset : saved.getDatasets()) {
             System.out.println(formatDataset(dataset));
         }

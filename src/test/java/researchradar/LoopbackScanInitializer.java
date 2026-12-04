@@ -33,6 +33,10 @@ public final class LoopbackScanInitializer implements ApplicationContextInitiali
                     new ApiKeyProvider(ProviderId.DEEPSEEK,"fixture-deepseek",http),
                     new LocalProvider(ProviderId.OLLAMA,System.getenv("RADAR_OLLAMA_BASE_URL"),null,http),
                     new LocalProvider(ProviderId.VLLM,System.getenv("RADAR_VLLM_BASE_URL"),"fixture-local",http)));
+            var scanners = new java.util.EnumMap<ResourceSource,ResourceScanner>(ResourceSource.class);
+            for (var source : ResourceSource.values()) scanners.put(source,new ResourceScanner(source,
+                    URI.create(base + source.endpoint.getPath()),null,Path.of("resource-words"),java.time.Duration.ZERO));
+            factory.registerSingleton("resourceSources",new WebResourceController.ResourceSources(scanners));
             factory.registerSingleton("scanCommand", command);
             factory.registerSingleton("paperClock", java.time.Clock.fixed(java.time.Instant.parse("2026-12-02T00:00:00.123Z"),java.time.ZoneOffset.UTC));
             factory.registerSingleton("pdfCache",new PdfCache(Path.of("data/papers"),URI.create(base + "/pdf/"),

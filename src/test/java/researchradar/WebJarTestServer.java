@@ -47,7 +47,7 @@ abstract class WebJarTestServer extends PostgresTestSchema {
         var args = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
                 "-Duser.home=" + directory, "-Dhttps.proxyHost=127.0.0.1", "-Dhttp.proxyHost=127.0.0.1",
                 "-Dhttps.proxyPort=" + proxy.getLocalPort(), "-Dhttp.proxyPort=" + proxy.getLocalPort()));
-        String jar = Path.of("target/research-radar-0.4.4.3-web.jar").toAbsolutePath().toString();
+        String jar = Path.of("target/research-radar-0.4.5-web.jar").toAbsolutePath().toString();
         if (fixturePort == 0) args.addAll(List.of("-jar", jar));
         else {
             var extra = directory.resolve("test-bootstrap");
@@ -70,6 +70,7 @@ abstract class WebJarTestServer extends PostgresTestSchema {
         var log = directory.resolve("server.log");
         builder.directory(directory.toFile()).redirectErrorStream(true).redirectOutput(log.toFile());
         builder.environment().putAll(env);
+        for (var source : ResourceSource.values()) builder.environment().remove(source.tokenVariable);
         builder.environment().remove(ProviderId.OPENAI.variable);
         builder.environment().remove(ProviderId.DEEPSEEK.variable);
         builder.environment().remove(ProviderId.VLLM.variable);

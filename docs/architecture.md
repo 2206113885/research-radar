@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.5 · 资源采集和事务边界
+
+`Main` 和 `WebResourceController` 将来源交给 `ResourceStore.scan`。仓库先核实关系模型，再释放连接。`ResourceScanner` 固定时间窗和一份词表，由 `ResourceSource` 构造查询。`ResourceHttp` 为整轮估算剩余时间，只从下一页链接采纳页号或游标。`ResourceRecord` 对访问状态、仓库身份、时间和返回字段做本地检查。各适配器共用 Java 21 HttpClient 和 Jackson，继续使用现有 JDBC 与 React 栈。
+
+采集结束后，仓库独立打开写事务。数据库咨询锁以项目 schema 和来源为键，使同一来源的历史比较串行执行。GitHub 采用数字仓库 ID，Hub 采用仓库路径。相同身份在同轮内只产生一条观察，匹配原因集合能保留多个词、查询模式和位置。不同轮次逐次保留完整快照，包括相同快照的再次观察。事务内更新 `resource_identity` 的最新投影，向 `resource_observation` 追加记录，同时写入 `resource_run` 事件。网络采集失败时只保存失败事件；数据库事务失败则由连接回滚，提交确认丢失时通过运行号核对。
+
+`GET /api/v1/resources` 在只读、可重复读事务内检索和分页，详情 `GET /api/v1/resources/{id}` 每页返回十次观察。两个来源共用工作台中的一个异步任务位置。运行状态和最近二十次事件由 `GET /api/v1/resource-scans` 返回。提交入口分别为 `POST /api/v1/resource-scans/github` 和 `POST /api/v1/resource-scans/huggingface`，沿用回环、Host、Origin、写入开关、自定义头及空正文检查。[资源控制器](../src/main/java/researchradar/WebResourceController.java) · [模型 6 DDL](../src/main/resources/researchradar/db/resources.sql)
+
 ## V0.4.4.3 · 本地服务与完整输入
 
 `WebApplication` 在启动时将两个 `LocalProvider` 实例注入既有注册表。后端环境变量确定地址与可选认证，默认服务继续为 ChatGPT。`LocalEndpoint` 验证规范 IPv4 回环、显式端口和固定路径，`PlanHttp.local` 在发送前将请求方法、目标及凭据归属再核对一次。专用 Java HTTP 客户端选择 `NO_PROXY` 并关闭重定向。云端客户端保留原有官方 HTTPS 验证。

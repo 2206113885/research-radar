@@ -1,4 +1,4 @@
-/* HTTP 正文边界。在交给 UTF-8 解码器和 XML 解析器前按接收的字节计数。 */
+/* HTTP 正文边界。在交给 UTF-8 解码器和 元数据解析器前按接收的字节计数。 */
 package researchradar;
 
 import java.io.IOException;
@@ -9,8 +9,8 @@ import java.util.List;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.Flow;
 
-/** 论文页最多接收 4 MiB，超过预算立即取消订阅，包含分块传输的响应。 */
-final class LimitedAtomBody implements HttpResponse.BodySubscriber<String> {
+/** 元数据页最多接收 4 MiB，超过预算立即取消订阅，包含分块传输的响应。 */
+final class LimitedTextBody implements HttpResponse.BodySubscriber<String> {
     /** 委托 JDK 解码完整正文并完成 future，适配器只管理尺寸。 */
     private final HttpResponse.BodySubscriber<String> text = HttpResponse.BodySubscribers.ofString(StandardCharsets.UTF_8);
     private long remaining = 4L * 1024 * 1024;
@@ -28,7 +28,7 @@ final class LimitedAtomBody implements HttpResponse.BodySubscriber<String> {
         for (var buffer : buffers) remaining -= buffer.remaining();
         if (remaining < 0) {
             subscription.cancel();
-            text.onError(new IOException("arXiv Atom 正文超过 4 MiB"));
+            text.onError(new IOException("HTTP 正文超过 4 MiB"));
         } else text.onNext(buffers);
     }
     @Override public void onError(Throwable failure) { text.onError(failure); }

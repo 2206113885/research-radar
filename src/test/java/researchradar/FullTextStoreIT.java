@@ -105,7 +105,7 @@ class FullTextStoreIT extends PostgresTestSchema {
         String id=PdfPipelineTest.paper().baseId();
         var old=full.detail(id,1).paper();
         try (var sql=connection.createStatement()) {
-            sql.execute("DROP TABLE paper_analysis,paper_text_page,paper_fulltext");
+            sql.execute("DROP TABLE resource_observation,resource_identity,resource_run,paper_analysis,paper_text_page,paper_fulltext");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=3");
             sql.execute("ALTER TABLE migration_state ADD CHECK(format_version=3)");
@@ -129,7 +129,7 @@ class FullTextStoreIT extends PostgresTestSchema {
             var store=new FullTextStore(env,new PdfCache(directory.resolve("cache"),URI.create("http://127.0.0.1:"
                     +server.getAddress().getPort()+"/pdf/"),directory.resolve("lock"),Duration.ofSeconds(3),10000));
             store.fetch(id,1,stage->{});
-            ddl.execute("DROP TABLE paper_analysis");
+            ddl.execute("DROP TABLE resource_observation,resource_identity,resource_run,paper_analysis");
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             ddl.execute("UPDATE migration_state SET format_version=4");
             ddl.execute("ALTER TABLE migration_state ADD CHECK(format_version=4)");

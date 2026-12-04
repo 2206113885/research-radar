@@ -19,7 +19,7 @@ final class AnalysisHistory {
         try {
             papers.prepare(c,read);
             try(var s=c.createStatement(); var r=s.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
-                if(!r.next() || r.getInt(1)!=5) throw new SQLException("需要分析模型 5","P0044");
+                if(!r.next() || r.getInt(1)<5) throw new SQLException("需要分析模型 5","P0044");
             }
             return c;
         } catch(SQLException | RuntimeException error) { c.close(); throw error; }

@@ -21,6 +21,7 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         var environment = builder.environment();
         environment.keySet().removeIf(key -> key.startsWith("RADAR_DB_") || key.startsWith("RADAR_TEST_DB_")
                 || key.equals(ProviderId.VLLM.variable) || key.equals(ProviderId.OPENAI.variable) || key.equals(ProviderId.DEEPSEEK.variable));
+        for (var source : ResourceSource.values()) environment.remove(source.tokenVariable);
         environment.put("RADAR_BROWSER_URL", base.replace("/api/v1/", ""));
         environment.put("RADAR_BROWSER_DIRECTORY", directory.toString());
         var process = builder.start();
@@ -74,6 +75,16 @@ class WorkbenchBrowserIT extends WebJarTestServer {
             }
             ZenodoClientTest.reply(exchange, 200, DataCiteFixtures.single(DataCiteFixtures.first()));
         });
+        server.createContext("/api/datasets", exchange -> {
+            // 浏览器先观察 active 并验证第二个任务被拒绝，再释放合成来源。
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(12);
+            while (!Files.exists(directory.resolve("release-resource")) && System.nanoTime() < end) {
+                try { Thread.sleep(20); }
+                catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); return; }
+            }
+            ResourceScannerTest.browserHub(exchange);
+        });
+        Files.writeString(directory.resolve("resource-words"),"bench");
         var plan = new PlanFixture(server);
         var openai=new KeyApiFixture(server,ProviderId.OPENAI);
         var deepseek=new KeyApiFixture(server,ProviderId.DEEPSEEK);
@@ -93,6 +104,7 @@ class WorkbenchBrowserIT extends WebJarTestServer {
                     .replace("Test generation &amp; code review","Version two metadata")).papers();
             new PaperStore(env).save(newer,new ArxivScan.Evidence(java.util.UUID.randomUUID(),DataCiteFixtures.WINDOW),
                     java.time.Clock.systemUTC());
+            browser("科研资源");
             browser("切换指定论文版本");
             browser("会员模型与科研分析");
             assertEquals(3,plan.responses.get(),"测试、摘要、部分正文各发一次");

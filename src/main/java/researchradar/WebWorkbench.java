@@ -15,7 +15,7 @@ import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 class WebWorkbench implements WebMvcConfigurer {
     /** @return 仅为已知客户端路由提供同一份生产 HTML */
     @GetMapping(value = {"/", "/candidates", "/candidates/{id:[0-9]+}", "/scans", "/runs",
-            "/runs/{id:[A-Za-z0-9+.-]+}", "/settings", "/ai", "/papers", "/papers/{key}/{version:[0-9]+}"}, produces = MediaType.TEXT_HTML_VALUE)
+            "/runs/{id:[A-Za-z0-9+.-]+}", "/resources", "/resources/{id:[0-9]+}", "/settings", "/ai", "/papers", "/papers/{key}/{version:[0-9]+}"}, produces = MediaType.TEXT_HTML_VALUE)
     ClassPathResource index() { return new ClassPathResource("workbench/index.html"); }
 
     /** @param registry MVC 注册表，唯一目录限定在构件内的 Vite assets 子目录 */

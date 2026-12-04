@@ -1,5 +1,15 @@
 # Research Radar 学习笔记
 
+## V0.4.5 · 从一条仓库线索追到两次观察
+
+在「科研资源」里点开一次运行，展开请求和分页，可以看到应用筛选的词、实际请求数、每页条数与平台总数。一条 GitHub 搜索分别限定 `created` 或 `pushed`。仓库有三个不同的时钟：创建、平台记录最近更新、最近推送。雷达另行记录自己第一次和最近一次看到它的时间。比较这些时钟时要先确定正在研究的事件。[GitHub 仓库搜索限定符](https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories)
+
+打开一个仓库详情，在观察历史中比较两次快照。例如，数字 ID 保持相同而路径从 `lab/tool` 改为 `group/tool`，可沿原身份追踪这次移动。Hub 当前采用来源与路径作身份，并把返回的内部标识当作证据保留。Git 提交 SHA 指向一个提交。更新 README、许可证或数据文件都可能创建新提交。只有进一步核对相应文件和版本说明，才能判断科研数据的内容变化。Stars 与下载次数记录平台上的使用或关注情况。
+
+Hub 上的 Dataset 仓库可以在 README 的 YAML 元数据中声明许可证、任务、拆分或字段。列表 API 通过多个 `expand` 参数返回请求的属性。页面展开 `cardData` 就能核对作者的声明。卡片缺失时保留未知。可以复制默认词表，换成自己关心的缺陷修复、CI、需求工程或技术债检索短语，运行后查看实际命中字段。[Dataset Card](https://huggingface.co/docs/hub/datasets-cards) · [Hub API](https://huggingface.co/docs/hub/en/api)
+
+一次逻辑页可能发出两次 HTTP 请求。例如，服务返回 429 和 Retry-After 后，程序在剩余预算内等待，再请求原页。GitHub 的剩余配额和重置时刻、Hub 的窗口限速提示都参与计算。要求的等待超出整轮时限时，事件记录已发出的请求，事务只登记失败。检查 `incomplete_results`、页预算与同查询的重复身份，可解释为何有些运行只覆盖部分候选。估算整个研究方向的召回率还需独立真值集。[GitHub 限速](https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api) · [Hub 限速](https://huggingface.co/docs/hub/rate-limits)
+
 ## V0.4.4.3 · 在本机或自建 GPU 上执行一次论文分析
 
 **权重、量化和显存。** 模型权重是训练后保存的数值参数。量化用较少位数近似表示部分参数，通常能减少磁盘与内存占用，也可能改变生成质量。Ollama 管理本机权重，并在收到生成请求时加载模型。vLLM 将指定的生成模型加载为可持续接收 HTTP 请求的服务。云端 API 的计算由厂商管理，使用自建服务时，设备、内存和模型由操作者管理。Research Radar 是这两种服务的客户端。
