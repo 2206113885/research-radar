@@ -43,7 +43,7 @@ class PostgresUpgradeIT extends PostgresTestSchema {
         assertTrue(database.upgrade());
         assertFalse(database.upgrade());
         assertEquals(HistoryDatabase.JSON.valueToTree(expected), HistoryDatabase.JSON.valueToTree(database.read()));
-        assertEquals("6/" + imported, scalar("SELECT format_version || '/' || imported FROM migration_state"));
+        assertEquals("7/" + imported, scalar("SELECT format_version || '/' || imported FROM migration_state"));
         assertEquals("0", scalar("SELECT count(*) FROM migration_state WHERE singleton AND format_version=1"));
         assertEquals("0", scalar("SELECT count(*) FROM scan_run"));
     }
@@ -71,10 +71,10 @@ class PostgresUpgradeIT extends PostgresTestSchema {
     @Test void rejectsUnknownVersion() throws Exception {
         try (var ddl = connection.createStatement()) {
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
-            ddl.execute("UPDATE migration_state SET format_version=7");
+            ddl.execute("UPDATE migration_state SET format_version=8");
             assertThrows(SQLException.class, database::upgrade);
             assertThrows(SQLException.class, database::runs);
-            assertEquals("7", scalar("SELECT format_version FROM migration_state"));
+            assertEquals("8", scalar("SELECT format_version FROM migration_state"));
         }
     }
 }

@@ -486,3 +486,24 @@ test('科研资源扫描、分页与卡片证据',async ({page,request})=>{
   await page.getByRole('link',{name:'返回仓库检索'}).click()
   await expect(page.getByLabel('关键词')).toHaveValue('bench-12')
 })
+
+// 从摘要 DOI 提取可导航的双向证据，并验证普通提及在核验后仍保留原类型。
+test('关联科研资源的证据与双向导航', async ({page,request}) => {
+  const start='/api/v1/relations/nodes/paper/2612.01234/1/extract'
+  expect((await request.post(start)).status()).toBe(403)
+  await page.goto('/papers/2612.01234/1')
+  await page.getByRole('button',{name:'查找关联'}).click()
+  const mention=page.getByRole('article').filter({hasText:'资源提及'})
+  await expect(mention.getByRole('link',{name:'查看库内目标'})).toHaveAttribute('href','/candidates/0')
+  await mention.getByText('查看原始证据').click()
+  await expect(mention.getByText('原始标识 https://doi.org/10.2/ÄA')).toBeVisible()
+  await mention.getByRole('button',{name:'核验关联'}).click()
+  await expect(page.getByRole('status').getByText(/本机目标身份已找到/)).toBeVisible()
+  await mention.getByRole('link',{name:'查看库内目标'}).click()
+  await expect(page.getByText(/入向.*paper:2612.01234:1/)).toBeVisible()
+  await page.getByRole('link',{name:'查看声明来源'}).click()
+  await expect(page).toHaveURL(/\/papers\/2612\.01234\/1$/)
+  await page.getByRole('link',{name:'查询相关文献'}).click()
+  await expect(page.getByRole('heading',{name:'相关文献查询'})).toBeVisible()
+  await expect(page.getByLabel('查询文本')).toHaveValue(/Test generation/)
+})

@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 操作关系模型 3 至 6 的论文表，连接按操作取得并关闭。 */
+/** 操作关系模型 3 至 7 的论文表，连接按操作取得并关闭。 */
 final class PaperStore {
     /** 来自进程的固定数据库环境，绝不接受浏览器指定目标。 */
     private final Map<String, String> env;
@@ -29,7 +29,7 @@ final class PaperStore {
         try (var s = c.createStatement()) {
             s.execute("SET LOCAL lock_timeout='3s'");
             s.execute("SET LOCAL statement_timeout='30s'");
-            try (var r = s.executeQuery("SELECT 1 FROM migration_state WHERE singleton AND format_version BETWEEN 3 AND 6")) {
+            try (var r = s.executeQuery("SELECT 1 FROM migration_state WHERE singleton AND format_version BETWEEN 3 AND 7")) {
                 if (!r.next()) throw new SQLException("论文雷达需要关系模型 3，请先备份并显式升级", "P0042");
             }
         }
@@ -145,10 +145,15 @@ final class PaperStore {
 
     /** 从同一可重复读快照取得数量和实际页。关键词按字面比较，不让百分号变成通配符。 */
     Page list(String q, String category, boolean updated, int page, int size) throws SQLException, IOException {
+        return list(q,category,updated,page,size,"");
+    }
+
+    /** 可通过基础编号精确定位论文并列出所有已保存版本。 */
+    Page list(String q,String category,boolean updated,int page,int size,String base) throws SQLException,IOException {
         String from = """
                 FROM paper p CROSS JOIN LATERAL
                 (SELECT metadata FROM paper_version WHERE base_id=p.base_id ORDER BY version DESC LIMIT 1) v
-                WHERE (?='' OR jsonb_exists(metadata->'categories',?))
+                WHERE (?='' OR jsonb_exists(metadata->'categories',?)) AND (?='' OR p.base_id=?)
                   AND (strpos(lower(p.base_id),lower(?))>0 OR strpos(lower(metadata->>'title'),lower(?))>0
                        OR strpos(lower(metadata->>'summary'),lower(?))>0)
                 """;
@@ -161,10 +166,12 @@ final class PaperStore {
                 for (var statement : List.of(count, rows)) {
                     statement.setString(1, category);
                     statement.setString(2, category);
-                    for (int i = 3; i <= 5; i++) statement.setString(i, q);
+                    statement.setString(3,base);
+                    statement.setString(4,base);
+                    for (int i = 5; i <= 7; i++) statement.setString(i, q);
                 }
-                rows.setInt(6, size);
-                rows.setLong(7, (long) page * size);
+                rows.setInt(8, size);
+                rows.setLong(9, (long) page * size);
                 long total;
                 try (var r = count.executeQuery()) { r.next(); total = r.getLong(1); }
                 var items = new ArrayList<Item>();

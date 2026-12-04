@@ -30,12 +30,13 @@ export function Papers() {
   function change(name:string, val:string) {
     const next = new URLSearchParams(params)
     next.delete('page')
+    if (name === 'q') next.delete('base')
     if (val) next.set(name,val)
     else next.delete(name)
     setParams(next)
   }
   const client = useQueryClient()
-  const papers = useRead('papers?' + new URLSearchParams({q, category, sort, page:String(page)}), paperPage)
+  const papers = useRead('papers?' + new URLSearchParams({q, category, sort, page:String(page), ...(params.has('base') ? {base:params.get('base') ?? ''} : {})}), paperPage)
   const scans = useQuery({queryKey:['paper-scans'], queryFn:({signal}) => request('paper-scans', status, {signal}),
     refetchInterval:query => query.state.data?.active ? 1500 : 10000})
   const latest = scans.data?.runs[0]?.id

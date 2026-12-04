@@ -1,4 +1,5 @@
 // 指定版本页面从 URL 恢复身份和页码。全文证据与本机写入分开请求，查阅和刷新只发送 GET。
+import { RelationPanel } from './Relations'
 import { Link, useParams, useSearchParams } from 'react-router'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { request } from '../api/client'
@@ -51,6 +52,7 @@ export function PaperDetail() {
           ['解析时间',e.parsedAt ? time(e.parsedAt) : '未完成'],['物理页 / 提取页 / 空白页',(e.pages ?? '未知')+' / '+e.extracted+' / '+e.blank],
           ['提取字符',String(e.characters)],['许可证',e.license]]}/>}
       </section>
+      <RelationPanel key={path} kind="paper" id={id ?? ''} version={d.paper.version} title={d.paper.title}/>
       <PaperAnalysisPanel key={path} path={path} base={d.paper.baseId} version={d.paper.version}
         pages={d.integrity ? 0 : e?.extracted ?? 0} onPage={n=>{setParams({page:String(n)}); document.getElementById('page-evidence')?.scrollIntoView()}}/>
       {!!e?.extracted && !d.integrity && <section id="page-evidence" className="panel"><h2>逐页正文</h2>

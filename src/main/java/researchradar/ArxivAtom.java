@@ -25,7 +25,7 @@ final class ArxivAtom {
             "https?://arxiv\\.org/abs/(" + ArxivPaper.BASE_PATTERN + ")(?:v([1-9][0-9]*))?");
 
     /** 页偏移和总数来自 OpenSearch，条数来自实际 entry。 */
-    record Page(int start, int total, List<ArxivPaper> papers) {}
+    record Page(int start, int total, List<ArxivPaper> papers, List<String> comments) {}
 
     /** @param xml 已收齐的 UTF-8 响应 @return 全页证据 @throws IOException 格式错误或 XML 安全边界触发 */
     static Page parse(String xml) throws IOException {
@@ -45,11 +45,17 @@ final class ArxivAtom {
             if (!ATOM.equals(root.getNamespaceURI()) || !"feed".equals(root.getLocalName()))
                 throw new IOException("缺少 Atom feed");
             var papers = new ArrayList<ArxivPaper>();
-            for (var entry : children(root, ATOM, "entry")) papers.add(paper(entry));
+            var comments = new ArrayList<String>();
+            for (var entry : children(root, ATOM, "entry")) {
+                papers.add(paper(entry));
+                var comment = children(entry, ARXIV, "comment");
+                // 重复备注无法归为一份声明；论文元数据仍沿用原有解析规则。
+                comments.add(comment.size()==1 ? comment.getFirst().getTextContent() : "");
+            }
             int start = Integer.parseInt(required(root, SEARCH, "startIndex").strip());
             int total = Integer.parseInt(required(root, SEARCH, "totalResults").strip());
             if (start < 0 || total < 0) throw new IOException("OpenSearch 计数为负");
-            return new Page(start, total, List.copyOf(papers));
+            return new Page(start, total, List.copyOf(papers),List.copyOf(comments));
         } catch (SAXException | ParserConfigurationException | RuntimeException invalid) {
             throw new IOException("arXiv XML 无法安全解析或字段格式错误", invalid);
         }

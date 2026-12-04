@@ -43,15 +43,16 @@ final class WebPaperController implements AutoCloseable {
     @GetMapping("/api/v1/papers")
     PaperStore.Page list(@RequestParam org.springframework.util.MultiValueMap<String, String> params)
             throws SQLException, IOException {
+        String base = WebController.parameter(params,"base","");
         String q = WebController.parameter(params, "q", "");
         String category = WebController.parameter(params, "category", "");
         String sort = WebController.parameter(params, "sort", "published");
         String page = WebController.parameter(params, "page", "0");
         String size = WebController.parameter(params, "size", "10");
-        if (q.codePointCount(0,q.length()) > 200 || q.indexOf(0) >= 0 ||
+        if (!base.isEmpty() && !base.matches(ArxivPaper.BASE_PATTERN) || q.codePointCount(0,q.length()) > 200 || q.indexOf(0) >= 0 ||
                 !category.matches("[a-zA-Z0-9.-]{0,64}") || !List.of("published","updated").contains(sort))
             throw new WebCandidateQuery.InvalidParameter("请核对论文检索词、类别或排序参数");
-        return store.list(q.strip(), category, sort.equals("updated"), WebService.number(page), WebService.pageSize(size));
+        return store.list(q.strip(), category, sort.equals("updated"), WebService.number(page), WebService.pageSize(size),base);
     }
 
     /** 活跃标识来自进程，最近的成功与失败记录来自数据库。 */

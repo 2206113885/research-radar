@@ -32,7 +32,7 @@ final class ResourceStore {
                 sql.execute("SET LOCAL lock_timeout='3s'");
                 sql.execute("SET LOCAL statement_timeout='30s'");
                 try (var r = sql.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
-                    if (!r.next() || r.getInt(1) != 6) throw new SQLException("科研资源需要显式升级到模型 6","P0045");
+                    if (!r.next() || r.getInt(1) < 6 || r.getInt(1) > HistoryDatabase.MODEL_VERSION) throw new SQLException("科研资源需要显式升级到模型 6","P0045");
                 }
             }
             return c;

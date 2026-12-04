@@ -51,6 +51,18 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         browser("未配置密钥仍可选择会员");
     }
 
+    /** 在最终 JAR 中以固定摘要生成数据集边，浏览器从论文正向进入数据集，再沿入向返回。 */
+    @Test void relationNavigation() throws Exception {
+        database.importHistory(CandidateHistoryStore.decode(HistoryDatabase.JSON.readTree(file.toFile())));
+        var xml=ArxivScanTest.xml().replace("code review.","code review. https://doi.org/10.2/ÄA");
+        var papers=ArxivAtom.parse(xml).papers();
+        assertTrue(papers.getFirst().summary().contains("https://doi.org/10.2/ÄA"));
+        new PaperStore(env).save(papers,new ArxivScan.Evidence(java.util.UUID.randomUUID(),DataCiteFixtures.WINDOW),
+                java.time.Clock.systemUTC());
+        start(0,true);
+        browser("关联科研资源");
+    }
+
     /** 数据库先导入含时期回退的合成历史，再由真实异步扫描追加新身份。 */
     @Test void interactiveWorkbench() throws Exception {
         var seed = (ObjectNode) HistoryDatabase.JSON.readTree(file.toFile());
@@ -104,7 +116,7 @@ class WorkbenchBrowserIT extends WebJarTestServer {
                     .replace("Test generation &amp; code review","Version two metadata")).papers();
             new PaperStore(env).save(newer,new ArxivScan.Evidence(java.util.UUID.randomUUID(),DataCiteFixtures.WINDOW),
                     java.time.Clock.systemUTC());
-            browser("科研资源");
+            browser("科研资源扫描");
             browser("切换指定论文版本");
             browser("会员模型与科研分析");
             assertEquals(3,plan.responses.get(),"测试、摘要、部分正文各发一次");

@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.6 · 科研关联及证据事务
+
+1. `WebRelationController` 接收三类详情身份、证据编号或文献查询。所有写入共用现有本机过滤器和一个关联后台任务位置。
+2. `RelationSources` 以只读可重复读事务取得当前数据集时期、仓库观察或指定论文版本。PDF 页只通过论文号、版本、哈希组成的外键读取。独立页或字段送入 `RelationEvidence`，由 `RelationIdentity` 规范化标识。
+3. 用户请求联网时，`RelationLookup` 访问固定平台。arXiv 使用已有文件锁，其他平台各自维护间隔和冷却。请求完成后才开始写入。过滤器拒绝 POST 查询参数及正文，文献输入在安全编码的路径段中传输。
+4. `RelationStore` 用来源和完整证据计算指纹，在一笔事务内追加边及本轮事件。边索引支持按起点读出边，也可按终点标识反查同一条边。旧快照保留，核验结果可按任务 UUID 读回。
+5. `RelationPanel` 复用在三个详情页中。目标是无版本 arXiv 标识时，链接使用精确基础编号筛选论文列表，由用户决定打开哪个版本。GitHub 数字 ID 冲突时取消精确导航。
+
 ## V0.4.5 · 资源采集和事务边界
 
 `Main` 和 `WebResourceController` 将来源交给 `ResourceStore.scan`。仓库先核实关系模型，再释放连接。`ResourceScanner` 固定时间窗和一份词表，由 `ResourceSource` 构造查询。`ResourceHttp` 为整轮估算剩余时间，只从下一页链接采纳页号或游标。`ResourceRecord` 对访问状态、仓库身份、时间和返回字段做本地检查。各适配器共用 Java 21 HttpClient 和 Jackson，继续使用现有 JDBC 与 React 栈。

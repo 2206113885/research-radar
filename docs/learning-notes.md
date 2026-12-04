@@ -1,5 +1,15 @@
 # Research Radar 学习笔记
 
+## V0.4.6 · 把科研材料连起来
+
+先区分三种编号。DOI 用 Java 按 DOI Handbook 只折叠 ASCII 拉丁字母，证据仍保留提交者的原始拼写。arXiv 基础编号指向一篇预印本，尾部 `v2` 从同一身份中选出第二版。GitHub 对外展示的 owner/repository 可以更换，数字仓库 ID 为历史观测提供更稳定的身份。
+
+有向关系类似一行表格。把数据集、`IsSupplementTo` 和论文分别放在起点、类型及终点栏，数据库可以从两端按索引找到同一行。DataCite RelatedIdentifier 的 `IsSupplementedBy` 是另一方向的明确声明。互补的两个原始声明可以配对核验，保留各自原文。历史快照里的版本 DOI 与概念 DOI 可以用这种方式表达，两个 DOI 各自拥有身份。
+
+Java 的 `record` 适合表达证据值。提取器按实际输入字段产生对象，JDBC 仓库把它们写入 `relation_edge`。第二张表 `relation_event` 像流水账，每次点击保存时间、状态和真实请求。重复提取哈希相同的证据不会多写边，核验事件可以保留多次结果。PDF 引用依赖版本、SHA-256 和物理页，无需重新从公网取全文。
+
+Crossref 的 `/works/{doi}` 做精确身份查找。`/works?query.title=…` 和 `query.bibliographic` 使用相关度排序。查到 DOI、查到平台登记的引用以及发现主题候选分别提供三种不同证据。把引用与发布声明分开，才能解释为何一条证据可以支持导航，以及核验结论的范围。
+
 ## V0.4.5 · 从一条仓库线索追到两次观察
 
 在「科研资源」里点开一次运行，展开请求和分页，可以看到应用筛选的词、实际请求数、每页条数与平台总数。一条 GitHub 搜索分别限定 `created` 或 `pushed`。仓库有三个不同的时钟：创建、平台记录最近更新、最近推送。雷达另行记录自己第一次和最近一次看到它的时间。比较这些时钟时要先确定正在研究的事件。[GitHub 仓库搜索限定符](https://docs.github.com/en/search-github/searching-on-github/searching-for-repositories)

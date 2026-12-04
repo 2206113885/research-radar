@@ -58,7 +58,7 @@ class ResourceStoreIT extends PostgresTestSchema {
         var history=new CandidateHistoryStore(file).load();
         database.importHistory(history);
         try(var ddl=connection.createStatement()) {
-            ddl.execute("DROP TABLE resource_observation,resource_identity,resource_run");
+            ddl.execute("DROP TABLE relation_event,relation_edge,resource_observation,resource_identity,resource_run");
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             ddl.execute("UPDATE migration_state SET format_version=5");
             ddl.execute("ALTER TABLE migration_state ADD CHECK(format_version=5)");
