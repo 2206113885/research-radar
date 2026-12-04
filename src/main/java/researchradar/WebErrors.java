@@ -30,6 +30,7 @@ final class WebErrors {
         if (failure instanceof SQLException sql) {
             // JDBC 用 SQLSTATE 表达类别。格式前提与网络故障可分别处理，其他 SQL 缺陷走 500。
             String state = sql.getSQLState();
+            if ("P0048".equals(state)) return error(503,"RESEARCH_SCHEMA_NOT_READY","科研机会需要显式升级至关系模型 9");
             if ("P0047".equals(state)) return error(503,"EDA_SCHEMA_NOT_READY","数据分析需要显式升级至关系模型 8");
             if ("P0046".equals(state)) return error(503,"RELATION_SCHEMA_NOT_READY","科研资源关联需要显式升级至关系模型 7");
             if ("P0045".equals(state)) return error(503,"RESOURCE_SCHEMA_NOT_READY","科研资源需要显式升级至关系模型 6");
@@ -38,7 +39,7 @@ final class WebErrors {
             if ("P0042".equals(state))
                 return error(503, "PAPER_SCHEMA_NOT_READY", "论文雷达需要关系模型 3，请在备份后显式升级");
             if ("55000".equals(state) || "42P01".equals(state) || "42703".equals(state) || "3F000".equals(state))
-                return error(503, "SCHEMA_NOT_READY", "需要已显式初始化并导入历史的关系模型 2 至 8");
+                return error(503, "SCHEMA_NOT_READY", "需要已显式初始化并导入历史的关系模型 2 至 9");
             if (state == null || state.startsWith("08") || state.startsWith("28") || state.startsWith("53")
                     || state.startsWith("57") || state.startsWith("58") || state.equals("3D000")
                     || state.equals("42501") || state.equals("55P03"))

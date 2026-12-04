@@ -71,7 +71,8 @@ final class LocalFixture implements AutoCloseable {
                             "error",error,"usage",Map.of("input_tokens",42))));
             PlanFixture.text(x,200,failed); return;
         }
-        String answer=PlanFixture.reportText(PlanHttp.JSON.createObjectNode().put("input",received));
+        String answer=mode.equals("research")?ResearchEvaluationTest.answer(received).toString():
+                PlanFixture.reportText(PlanHttp.JSON.createObjectNode().put("input",received));
         String model="served-"+id.name();
         if(ollama) {
             String first=line(Map.of("model",model,"done",false,"message",Map.of("role","assistant","thinking","PRIVATE THINK","content",answer)));

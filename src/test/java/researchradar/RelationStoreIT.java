@@ -115,7 +115,7 @@ class RelationStoreIT extends PostgresTestSchema {
         var before=businessTables();
         try (var sql=connection.createStatement()) {
             sql.execute("DROP TABLE relation_event,relation_edge");
-            sql.execute("DROP TABLE data_profile,data_file,data_inspection");
+            sql.execute("DROP TABLE research_evaluation,data_profile,data_file,data_inspection");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=6");
             sql.execute("ALTER TABLE migration_state ADD CHECK(format_version=6)");

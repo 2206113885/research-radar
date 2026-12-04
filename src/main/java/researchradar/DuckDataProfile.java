@@ -179,6 +179,11 @@ public final class DuckDataProfile {
             result.put("nulls",missing);
             ratio(result,"nullRatio",missing,rows);
             boolean nested=type.startsWith("STRUCT(")||type.startsWith("MAP(")||type.startsWith("UNION(")||type.endsWith("]");
+            // LIST 的聚合只展开长度，不读取元素明细。分组统计仅给出频数分布，不显示标识值。
+            if (type.endsWith("[]")) {
+                lengthStats(statement,"length("+field+")",result);
+                return result.put("statistics","LIST 长度统计；嵌套元素内容未计算");
+            }
             if (nested) return result.put("statistics","不适用：保留嵌套结构");
             if (type.equals("JSON")) {
                 result.put("statistics","保留 JSON 原生类型分布");
@@ -194,6 +199,8 @@ public final class DuckDataProfile {
             boolean numeric=type.matches("(U?(TINY|SMALL|BIG|HUGE)?INT(EGER)?|FLOAT|DOUBLE|DECIMAL\\(.*\\))");
             boolean string=type.equals("VARCHAR");
             result.put("distinct",scalar(statement,"SELECT count(DISTINCT "+field+") FROM sample"));
+            if ((string || numeric) && name.toLowerCase(Locale.ROOT).matches("(task|group|project|repository|repo|run|session)(_?id)"))
+                groupSizes(statement,field,result);
             if (numeric) {
                 // 最值保留原解析精度。转换为双精度后只汇总有限数，分位数使用线性插值。
                 String input=field+"::DOUBLE";
@@ -244,6 +251,48 @@ public final class DuckDataProfile {
         }
     }
 
+    /** 汇总同一统计范围的列表长度。全空列的长度界限保留 null，空列表记为长度零。 */
+    private static void lengthStats(Statement sql,String size,ObjectNode result) throws SQLException {
+        var summary=result.putObject("list");
+        try (var r=sql.executeQuery("SELECT coalesce(sum("+size+"),0), count(*) FILTER(WHERE "+size+"=0),"
+                +"min("+size+"),max("+size+") FROM sample")) {
+            r.next();
+            summary.put("elements",r.getLong(1)).put("empty",r.getLong(2));
+            for (int i=3;i<=4;i++) {
+                String key=i==3?"minLength":"maxLength";
+                if (r.getObject(i)==null) summary.putNull(key);
+                else summary.put(key,r.getLong(i));
+            }
+        }
+        var counts=summary.putObject("lengthCounts");
+        try (var r=sql.executeQuery("SELECT least("+size+",65),count("+size+") FROM sample WHERE "+size
+                +" IS NOT NULL GROUP BY 1 ORDER BY 1")) {
+            while (r.next()) counts.put(r.getInt(1)==65?"65+":r.getString(1),r.getLong(2));
+        }
+    }
+
+    /** 分组规模分布涵盖全部已读行。供本机复核的逐组记录受展示预算限制。 */
+    private static void groupSizes(Statement sql,String field,ObjectNode result) throws SQLException {
+        var summary=result.putObject("groupSizeCounts");
+        String groups=" FROM sample WHERE "+field+" IS NOT NULL GROUP BY "+field;
+        long distinct=0;
+        try (var r=sql.executeQuery("SELECT least(n,65),count(*) FROM (SELECT count(*) n"+groups+") GROUP BY 1 ORDER BY 1")) {
+            while (r.next()) {
+                long count=r.getLong(2);
+                distinct+=count;
+                summary.put(r.getInt(1)==65?"65+":r.getString(1),count);
+            }
+        }
+        // 逐组值属于本机 EDA 原始研究数据，ResearchEvidence 的白名单不包含这一数组。
+        int groupLimit=100;
+        var entries=result.putArray("localGroupRecords");
+        try (var r=sql.executeQuery("SELECT left("+field+"::VARCHAR,160),count(*),length("+field+"::VARCHAR)>160"
+                +groups+" ORDER BY 2 DESC,"+field+" ASC LIMIT "+groupLimit)) {
+            while (r.next()) entries.addObject().put("value",r.getString(1)).put("rows",r.getLong(2)).put("truncated",r.getBoolean(3));
+        }
+        result.put("groupsOutsideLocalDetail",distinct-entries.size());
+    }
+
     /** 分母为零时明确记录不适用；类别比例的分母为非空行。 */
     private static void ratio(ObjectNode target,String name,long numerator,long denominator) {
         if (denominator==0) target.putNull(name);
@@ -261,7 +310,7 @@ public final class DuckDataProfile {
     static ObjectNode failed(String message) { return base("failed").put("error",message); }
 
     private static ObjectNode base(String status) {
-        var result=HistoryDatabase.JSON.createObjectNode().put("status",status).put("analyzer",DRIVER);
+        var result=HistoryDatabase.JSON.createObjectNode().put("status",status).put("analyzer",DRIVER).put("reportVersion",2);
         result.putObject("configuration").put("maxRows",ROWS).put("maxColumns",COLUMNS).put("previewRows",PREVIEW)
                 .put("topValues",TOP).put("timeoutSeconds",SECONDS).put("duckMemory",MEMORY).put("threads",1)
                 .put("javaHeap","128 MiB").put("spill","disabled").put("maxOutputBytes",OUTPUT_BYTES);

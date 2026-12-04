@@ -35,6 +35,21 @@ class WorkbenchBrowserIT extends WebJarTestServer {
         }
     }
 
+    /** 最终 Web JAR 把确定性 EDA、双步确认、回环推理、历史筛选和两种导出串起来。 */
+    @Test void researchOpportunityWorkbench() throws Exception {
+        database.importHistory(new CandidateHistoryStore(file).load());
+        ResearchOpportunityIT.seed(env,directory);
+        try (var local=new LocalFixture(ProviderId.OLLAMA,"")) {
+            local.mode="research";
+            env.put("FIXTURE_RADAR_OLLAMA_BASE_URL",local.address);
+            start(local.server.getAddress().getPort());
+            browser("科研机会评价与导出");
+            assertEquals(1,local.calls.get());
+            assertEquals(0,local.badRequests.get());
+            assertFalse(local.received.contains("PRIVATE_CELL"));
+        }
+    }
+
     /** 未导入的独立 schema 触发真实 503，并同时验证默认关闭的写开关。 */
     @Test void unavailableReadOnly() throws Exception {
         start();

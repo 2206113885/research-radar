@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.8 · 证据、推理、校验及历史
+
+1. `ResearchEvidenceStore` 在 PostgreSQL 可重复读事务读取一个版本的元数据及用户勾选的证据。文件报告按资源键、文件主键、清单版本及 SHA-256 核对。论文分析保留原快照及引文状态。Viewer 的平台缓存独立于仓库修订。关联继续使用双向视图，声明主体和核验状态分别保留。
+2. `ResearchEvidence` 白名单投影保留字段及聚合。按选择顺序生成 E001 等编号，将序列化 UTF-8 字节及 SHA-256 固定为不可变值。未经绑定的手工文件只在独立的数据范围内使用。
+3. `ResearchJobs` 预览绑定 `ProviderRegistry` 的不可变 `Choice`，并颁发十分钟一次性确认编号。处理空 POST 时复核模型与账户选择，取得和 `AnalysisJobs` 共用的 `Semaphore(1)`，提交输入历史，再由后台线程发送一次。失败、超时和结构非法均可登记。
+4. `ResearchEvaluation` 核对资源、版本、指纹及输出形状。每条 RQ 的本地文件字段逐项匹配，事实使用 JSON Pointer 引用聚合值。可行性还需核对分析单位、混杂与抽样设计。
+5. `ResearchOpportunityStore` 在短事务中追加模型 9 历史。重启后的历史保留证据文本和输出，任务状态表明完成或待确认。Web 使用原有本机 API 边界与 React 文本渲染。[模型 SQL](../src/main/resources/researchradar/db/research-opportunities.sql) · [开发与验收报告](reports/V0.4.8.md)
+
 ## V0.4.7 · 版本文件、私有缓存与 EDA
 
 1. `WebDataAnalysisController` 从详情页的内部编号和已保存证据接受显式操作。空 POST 经过既有回环、Host、Origin、控制头和写开关校验。一个进程只接纳一个数据分析任务，获取或分析期间不占用数据库事务。

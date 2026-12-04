@@ -15,21 +15,35 @@ final class AnalysisJobs implements AutoCloseable {
     private final LlmProvider provider;
     private final FullTextStore full;
     private final AnalysisHistory history;
+    /** 与科研机会任务共享。许可覆盖准备、单次请求和结果登记。 */
+    private final Semaphore inference;
     private volatile Task task;
     AnalysisJobs(LlmProvider provider,FullTextStore full,AnalysisHistory history) {
-        this.provider=provider; this.full=full; this.history=history;
+        this(provider,full,history,new Semaphore(1));
+    }
+    AnalysisJobs(LlmProvider provider,FullTextStore full,AnalysisHistory history,Semaphore inference) {
+        this.provider=provider; this.full=full; this.history=history; this.inference=inference;
     }
     Task task() { return task; }
     synchronized Task start(String base,int version,String mode,int first,int last,boolean test,String confirmedChoice) throws IOException,SQLException {
         if(task!=null && task.active()) throw new PlanHttp.Failure("已有活跃推理任务");
         var choice=provider.selected();
         if(!choice.fingerprint().equals(confirmedChoice)) throw new PlanHttp.Failure("服务商、账户或模型已改变，请重新确认");
-        UUID id=UUID.randomUUID();
-        if(!test) history.begin(id,base,version,mode,choice);
-        var accepted=new Task(id,choice.provider().label,choice.model(),base,version,"已接纳",true,0,0,null,null,Map.of());
-        task=accepted;
-        worker.submit(()->run(accepted,choice,mode,first,last,test));
-        return accepted;
+        if (!inference.tryAcquire()) throw new PlanHttp.Failure("已有活跃推理任务");
+        try {
+            UUID id=UUID.randomUUID();
+            if(!test) history.begin(id,base,version,mode,choice);
+            var accepted=new Task(id,choice.provider().label,choice.model(),base,version,"已接纳",true,0,0,null,null,Map.of());
+            task=accepted;
+            worker.submit(()->{
+                try { run(accepted,choice,mode,first,last,test); }
+                finally { inference.release(); }
+            });
+            return accepted;
+        } catch(SQLException | RuntimeException failure) {
+            inference.release();
+            throw failure;
+        }
     }
     private void stage(Task t,String state) {
         task=new Task(t.id(),t.provider(),t.requestedModel(),t.baseId(),t.version(),state,true,0,0,null,null,Map.of());

@@ -187,40 +187,43 @@ final class RelationStore {
 
     /** 同一方向保存一次；终点详情按真实别名反查并显示原始声明者。 */
     View list(RelationSources.Node node,int page,boolean active,boolean enabled) throws SQLException,IOException {
-        try (var c=open(true)) {
-            var sources=new RelationSources(c);
-            var input=sources.read(node,false);
-            var aliases=input.aliases().stream().map(RelationIdentity::key).toArray(String[]::new);
-            var rows=new ArrayList<Row>();
-            try (var q=c.prepareStatement("""
-                    SELECT id,source_key,evidence::text,extracted_at FROM relation_edge
-                    WHERE source_key=? OR target_key=ANY(?) ORDER BY id DESC LIMIT 21 OFFSET ?
-                    """)) {
-                q.setString(1,node.key()); q.setArray(2,c.createArrayOf("text",aliases)); q.setLong(3,(long)page*20);
-                try (var r=q.executeQuery()) {
-                    while (r.next()) {
-                        var edge=edge(r);
-                        var verification=latest(c,edge.id());
-                        var evidence=edge.evidence();
-                        var targets=sources.resolve(evidence.target());
-                        var target=targets.size()==1 ? targets.getFirst() : null;
-                        var state=evidence.target()==null ? INVALID : targets.size()>1 ? CONFLICT
-                                : target!=null && !target.formerPath() ? TARGET_FOUND : UNVERIFIED;
-                        if (evidence.type()==RelationEvidence.Type.CLUE && state==UNVERIFIED) state=EXTRACTED;
-                        if (verification!=null && state!=CONFLICT) state=verification.result().state();
-                        if (target!=null && target.formerPath()
-                                && (verification==null || verification.result().works().stream().noneMatch(
-                                        work -> !target.stableId().isEmpty() && target.stableId().equals(work.stableId())))) {
-                            rows.add(new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
-                                    null,state,verification,evidence.target()==null ? null : evidence.target().url()));
-                        } else rows.add(new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
-                                target,state,verification,evidence.target()==null ? null : evidence.target().url()));
-                    }
+        try (var c=open(true)) { return list(c,node,page,active,enabled); }
+    }
+
+    /** 在调用方的只读快照中解析边及核验状态，避免科研证据跨读取时点拼接。 */
+    static View list(Connection c,RelationSources.Node node,int page,boolean active,boolean enabled) throws SQLException,IOException {
+        var sources=new RelationSources(c);
+        var input=sources.read(node,false);
+        var aliases=input.aliases().stream().map(RelationIdentity::key).toArray(String[]::new);
+        var rows=new ArrayList<Row>();
+        try (var q=c.prepareStatement("""
+                SELECT id,source_key,evidence::text,extracted_at FROM relation_edge
+                WHERE source_key=? OR target_key=ANY(?) ORDER BY id DESC LIMIT 21 OFFSET ?
+                """)) {
+            q.setString(1,node.key()); q.setArray(2,c.createArrayOf("text",aliases)); q.setLong(3,(long)page*20);
+            try (var r=q.executeQuery()) {
+                while (r.next()) {
+                    var edge=edge(r);
+                    var verification=latest(c,edge.id());
+                    var evidence=edge.evidence();
+                    var targets=sources.resolve(evidence.target());
+                    var target=targets.size()==1 ? targets.getFirst() : null;
+                    var state=evidence.target()==null ? INVALID : targets.size()>1 ? CONFLICT
+                            : target!=null && !target.formerPath() ? TARGET_FOUND : UNVERIFIED;
+                    if (evidence.type()==RelationEvidence.Type.CLUE && state==UNVERIFIED) state=EXTRACTED;
+                    if (verification!=null && state!=CONFLICT) state=verification.result().state();
+                    if (target!=null && target.formerPath()
+                            && (verification==null || verification.result().works().stream().noneMatch(
+                                    work -> !target.stableId().isEmpty() && target.stableId().equals(work.stableId())))) {
+                        rows.add(new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
+                                null,state,verification,evidence.target()==null ? null : evidence.target().url()));
+                    } else rows.add(new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
+                            target,state,verification,evidence.target()==null ? null : evidence.target().url()));
                 }
             }
-            return new View(List.copyOf(rows.subList(0,Math.min(rows.size(),20))),rows.size()>20,input.benchmark(),
-                    input.official()==null ? null : input.official().url(),active,enabled);
         }
+        return new View(List.copyOf(rows.subList(0,Math.min(rows.size(),20))),rows.size()>20,input.benchmark(),
+                input.official()==null ? null : input.official().url(),active,enabled);
     }
 
     /** 读取可跨进程重启追踪的任务结果。 */

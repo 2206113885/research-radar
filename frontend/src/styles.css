@@ -688,3 +688,14 @@ summary {
 .analysis-claim h4 { font-weight: 700; }
 .analysis-claim small { margin-inline-start: .5rem; color: var(--muted); font-weight: 400; }
 .analysis-claim blockquote { white-space: pre-wrap; border-left: 3px solid var(--teal); padding: .5rem 1rem; background: #eff4ef; }
+
+/* 科研评价中的资料列表及快照长文本保持可滚动，报告按研究问题展开。 */
+.research-panel { margin-block: 1rem; }
+.research-options { max-height: 21rem; overflow: auto; margin-block: .75rem; }
+.research-options label { display: flex; gap: .6rem; align-items: start; padding: .45rem; }
+.research-options small { display: block; }
+.research-text { max-height: 24rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.research-opportunity { border-block-start: 1px solid currentColor; padding-block: .75rem; }
+.research-opportunity dt { font-weight: 600; }
+.research-opportunity dd { margin: 0 0 .5rem; }
+.research-opportunity details { margin-block: .5rem; }

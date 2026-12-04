@@ -2,9 +2,19 @@
 
 Research Radar 在本机工作台跟踪 Zenodo 与 DataCite 数据集、arXiv 预印本，以及 GitHub 和 Hugging Face 上的科研资源。数据集扫描生成跨轮简报；论文可按具体版本读取 PDF 和逐页证据；仓库保留每次观察的元数据与查询依据。
 
+## 评价科研价值与生成研究机会
+
+工作台的「科研机会」需要 PostgreSQL 模型 9。先在隔离数据库完成升级验证。正式库的备份、恢复与启用须经项目作者确认。
+
+1. 在数据集候选或科研资源详情点击「评价科研价值」，选择一个元数据版本。额外勾选已有的关联、具体版本论文摘要、论文分析、清单、Dataset Viewer、本地 EDA 或文献查询中的单个条目。
+2. 选择已连接的模型，打开「预览待发送证据」。检查接收方、模型、数据版本、统计范围、SHA-256、许可与实际输入。确认后只发起一次推理。论文分析、连接测试与科研评价共用一个活跃推理位置。
+3. 在「科研评价历史」查看资源分类、七项价值维度和潜在选题。展开每项 RQ 核对文件字段、缺失字段、分析单位和证据编号。报告可按方向、类型和可行性筛选，并导出 JSON 或 Markdown。
+
+本地 EDA 的新报告增加 LIST 元素总数、空数组、长度分布与标识的组大小分布。模型证据只读取结构和白名单聚合，原始行及高频值留在本机。证据不足时报告可保留零项选题。结构校验能核对编号、字段和填写在事实字段中的精确统计，研究设计及新颖性需人工复核。[V0.4.8 开发与复现报告](docs/reports/V0.4.8.md)
+
 ## 检查数据集结构与统计
 
-数据集候选及科研资源详情中的「数据分析」区域需要 PostgreSQL 模型 8。用 `java -jar target/research-radar-0.4.7-web.jar --radar.web.scan-enabled=true` 启动后可以创建清单、登记文件及运行分析。已保存的报告可以在只读模式查阅。
+数据集候选及科研资源详情中的「数据分析」区域适用于 PostgreSQL 模型 8 和 9。用 `java -jar target/research-radar-0.4.8-web.jar --radar.web.scan-enabled=true` 启动后可以创建清单、登记文件及运行分析。已保存的报告可以在只读模式查阅。
 
 1. 主动查询文件清单。Zenodo 按具体记录 DOI，GitHub 按数字仓库 ID 和选定的 commit，Hugging Face 按入库 revision 或查询时确认的 commit。查看清单的版本、校验值、覆盖限制和原始响应。
 2. Hub 数据集可以另查 Dataset Viewer 并选择 Config 与 Split。其大小、字段和预计算统计由平台提供。工作台会标明 Viewer 结果缺少原仓库 revision 绑定。
@@ -335,7 +345,7 @@ pg_dump --schema="$rr_schema" --format=custom --file="$rr_backup/history.dump" &
   pg_restore --list "$rr_backup/history.dump" > "$rr_backup/contents.txt"
 ~~~
 
-V0.4.7 的 `--db-init` 创建模型 8。已有模型 1 至 7 通过显式 `--db-upgrade` 在单事务内补齐缺少的模块并回读历史。先停写、备份，在独立库恢复并核对，正式库需作者确认后才执行升级。正式启用与回退步骤见 [V0.4.7 报告](docs/reports/V0.4.7.md)。
+V0.4.8 的 `--db-init` 创建模型 9。已有模型 1 至 8 通过显式 `--db-upgrade` 在单事务内补齐缺少的模块并回读历史。先停写、备份，在独立库恢复并核对，正式库需作者确认后才执行升级。正式启用与回退步骤见 [V0.4.8 报告](docs/reports/V0.4.8.md)。
 
 ### 模型 1 正式启用操作单（等待确认）
 

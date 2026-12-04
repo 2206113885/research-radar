@@ -219,10 +219,10 @@ class PostgresIncrementIT extends PostgresTestSchema {
         assertEquals(original, HistoryDatabase.JSON.valueToTree(database.read()));
     }
 
-    /** 新建库直接采用版本 2；运行事件写入出错或读回被改写都会撤销当轮候选增量。 */
+    /** 新建库直接采用当前版本；运行事件写入出错或读回被改写都会撤销当轮候选增量。 */
     @ParameterizedTest @ValueSource(booleans = {false,true})
     void eventFailureRollsBackHistory(boolean rewrite) throws Exception {
-        assertEquals(List.of("8"), strings("SELECT format_version FROM migration_state"));
+        assertEquals(List.of(Integer.toString(HistoryDatabase.MODEL_VERSION)), strings("SELECT format_version FROM migration_state"));
         database.importHistory(CandidateHistory.empty());
         save("a", "首次", 1);
         var before = HistoryDatabase.JSON.valueToTree(database.read());

@@ -52,7 +52,7 @@ abstract class WebJarTestServer extends PostgresTestSchema {
         var args = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin/java").toString(),
                 "-Duser.home=" + directory, "-Dhttps.proxyHost=127.0.0.1", "-Dhttp.proxyHost=127.0.0.1",
                 "-Dhttps.proxyPort=" + proxy.getLocalPort(), "-Dhttp.proxyPort=" + proxy.getLocalPort()));
-        String jar = Path.of("target/research-radar-0.4.7-web.jar").toAbsolutePath().toString();
+        String jar = Path.of("target/research-radar-0.4.8-web.jar").toAbsolutePath().toString();
         if (relativeJar) jar=directory.toRealPath().relativize(Path.of(jar).toRealPath()).toString();
         if (fixturePort == 0) args.addAll(List.of("-jar", jar));
         else {

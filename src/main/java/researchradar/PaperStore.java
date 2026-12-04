@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
-/** 操作关系模型 3 至 8 的论文表，连接按操作取得并关闭。 */
+/** 操作关系模型 3 至 9 的论文表，连接按操作取得并关闭。 */
 final class PaperStore {
     /** 来自进程的固定数据库环境，绝不接受浏览器指定目标。 */
     private final Map<String, String> env;

@@ -19,7 +19,7 @@ class DataAnalysisIT extends WebJarTestServer {
         var previous=new CandidateHistoryStore(file).load();
         database.importHistory(previous);
         try (var sql=connection.createStatement()) {
-            sql.execute("DROP TABLE data_profile,data_file,data_inspection");
+            sql.execute("DROP TABLE research_evaluation,data_profile,data_file,data_inspection");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=7");
             sql.execute("ALTER TABLE migration_state ADD CHECK(format_version=7)");
@@ -47,7 +47,7 @@ class DataAnalysisIT extends WebJarTestServer {
         var rows=new TreeMap<String,String>();
         try (var sql=connection.createStatement(); var names=sql.executeQuery("""
                 SELECT tablename FROM pg_tables WHERE schemaname=current_schema()
-                AND tablename NOT LIKE 'data_%' AND tablename<>'migration_state'
+                AND tablename NOT LIKE 'data_%' AND tablename NOT IN ('migration_state','research_evaluation')
                 """); var values=connection.createStatement()) {
             while (names.next()) {
                 String table=names.getString(1);

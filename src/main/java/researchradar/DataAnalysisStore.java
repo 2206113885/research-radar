@@ -93,7 +93,7 @@ final class DataAnalysisStore {
                 sql.execute("SET LOCAL lock_timeout='3s'");
                 sql.execute("SET LOCAL statement_timeout='30s'");
                 try (var rows=sql.executeQuery("SELECT format_version FROM migration_state WHERE singleton")) {
-                    if (!rows.next() || rows.getInt(1)!=8)
+                    if (!rows.next() || rows.getInt(1)<8 || rows.getInt(1)>HistoryDatabase.MODEL_VERSION)
                         throw new SQLException("数据分析需要模型 8","P0047");
                 }
             }

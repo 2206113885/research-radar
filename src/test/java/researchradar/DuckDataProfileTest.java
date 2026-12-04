@@ -61,6 +61,33 @@ class DuckDataProfileTest {
         assertTrue(report.at("/columns/1/distinct").isMissingNode());
     }
 
+    /** 相同解析规则下，前缀与完整文件分别核对数组、行、标识和空数组。 */
+    @Test void listAndTaskGroupsUseTheActualProfileScope() throws Exception {
+        Path data=Files.writeString(directory.resolve("groups.jsonl"),"""
+                {"task_id":"private-a","clarifications":["x","y"]}
+                {"task_id":"private-a","clarifications":[]}
+                {"task_id":"private-b","clarifications":["z"]}
+                {"task_id":"private-c","clarifications":null}
+                """);
+        var full=DuckDataProfile.profile(data,"jsonl",4);
+        assertEquals(2,full.path("reportVersion").asInt());
+        assertEquals(3,full.at("/columns/0/distinct").asInt());
+        assertEquals(2,full.at("/columns/0/groupSizeCounts/1").asInt());
+        assertEquals(1,full.at("/columns/0/groupSizeCounts/2").asInt());
+        assertEquals("private-a",full.at("/columns/0/localGroupRecords/0/value").asText());
+        assertEquals(2,full.at("/columns/0/localGroupRecords/0/rows").asInt());
+        assertEquals(0,full.at("/columns/0/groupsOutsideLocalDetail").asInt());
+        assertEquals(3,full.at("/columns/1/list/elements").asInt());
+        assertEquals(1,full.at("/columns/1/list/empty").asInt());
+        assertEquals(2,full.at("/columns/1/list/maxLength").asInt());
+        assertEquals(1,full.at("/columns/1/list/lengthCounts/0").asInt());
+        var prefix=DuckDataProfile.profile(data,"jsonl",2);
+        assertEquals("limited",prefix.path("status").asText());
+        assertEquals(1,prefix.at("/columns/0/distinct").asInt());
+        assertEquals(2,prefix.at("/columns/1/list/elements").asInt());
+        assertFalse(ResearchEvidence.profile(full).toString().contains("private-a"));
+    }
+
     @Test void jsonLinesReportsMixedPrimitiveTypes() throws Exception {
         Path data=Files.writeString(directory.resolve("input.jsonl"),"""
                 {"task":7,"text":""}

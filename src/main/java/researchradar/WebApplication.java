@@ -18,7 +18,7 @@ import org.springframework.context.annotation.Import;
 /** 自动配置提供 MVC、Tomcat 和 Jackson 3。显式导入查询和受控扫描业务类，便于核对服务能执行哪些操作。 */
 @SpringBootConfiguration(proxyBeanMethods = false)
 @EnableAutoConfiguration
-@Import({WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class,
+@Import({WebResearchController.class, WebDataAnalysisController.class, WebRelationController.class, WebResourceController.class, WebController.class, WebService.class, WebErrors.class, WebScanController.class,
         WebPaperController.class, WebFullTextController.class, WebAnalysisController.class, WebLocalRequestFilter.class, WebConfigController.class, WebReportController.class, WebWorkbench.class})
 public class WebApplication {
     /** 本进程固定的运行产物目录；扫描与恢复共享，HTTP 参数无法改写。 */
@@ -88,8 +88,17 @@ public class WebApplication {
                 new LocalProvider(ProviderId.VLLM,System.getenv("RADAR_VLLM_BASE_URL"),System.getenv(ProviderId.VLLM.variable),http));
     }
     @Bean AnalysisHistory analysisHistory() { return new AnalysisHistory(databaseEnvironment()); }
-    @Bean AnalysisJobs analysisJobs(ProviderRegistry provider,FullTextStore full,AnalysisHistory history) {
-        return new AnalysisJobs(provider,full,history);
+    /** 两类 AI 任务共用单一许可，设置页的推理测试同样占用它。 */
+    @Bean java.util.concurrent.Semaphore inferenceAdmission() { return new java.util.concurrent.Semaphore(1); }
+    @Bean AnalysisJobs analysisJobs(ProviderRegistry provider,FullTextStore full,AnalysisHistory history,
+                                    java.util.concurrent.Semaphore inferenceAdmission) {
+        return new AnalysisJobs(provider,full,history,inferenceAdmission);
+    }
+    @Bean ResearchOpportunityStore researchOpportunityStore() { return new ResearchOpportunityStore(databaseEnvironment()); }
+    @Bean ResearchEvidenceStore researchEvidenceStore(ResearchOpportunityStore store) { return new ResearchEvidenceStore(store); }
+    @Bean ResearchJobs researchJobs(ProviderRegistry provider,ResearchOpportunityStore store,
+                                    java.util.concurrent.Semaphore inferenceAdmission,Clock clock) {
+        return new ResearchJobs(provider,store,inferenceAdmission,clock);
     }
 
     /** 论文端点和真实 UTC 时钟在测试装配时可独立替换。 */

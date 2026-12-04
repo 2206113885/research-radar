@@ -106,7 +106,7 @@ class FullTextStoreIT extends PostgresTestSchema {
         var old=full.detail(id,1).paper();
         try (var sql=connection.createStatement()) {
             sql.execute("DROP TABLE relation_event,relation_edge,resource_observation,resource_identity,resource_run,paper_analysis,paper_text_page,paper_fulltext");
-            sql.execute("DROP TABLE data_profile,data_file,data_inspection");
+            sql.execute("DROP TABLE research_evaluation,data_profile,data_file,data_inspection");
             sql.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             sql.execute("UPDATE migration_state SET format_version=3");
             sql.execute("ALTER TABLE migration_state ADD CHECK(format_version=3)");
@@ -131,7 +131,7 @@ class FullTextStoreIT extends PostgresTestSchema {
                     +server.getAddress().getPort()+"/pdf/"),directory.resolve("lock"),Duration.ofSeconds(3),10000));
             store.fetch(id,1,stage->{});
             ddl.execute("DROP TABLE relation_event,relation_edge,resource_observation,resource_identity,resource_run,paper_analysis");
-            ddl.execute("DROP TABLE data_profile,data_file,data_inspection");
+            ddl.execute("DROP TABLE research_evaluation,data_profile,data_file,data_inspection");
             ddl.execute("ALTER TABLE migration_state DROP CONSTRAINT migration_state_format_version_check");
             ddl.execute("UPDATE migration_state SET format_version=4");
             ddl.execute("ALTER TABLE migration_state ADD CHECK(format_version=4)");
