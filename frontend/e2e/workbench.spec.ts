@@ -10,8 +10,12 @@ async function capture(page: Page, name: string) {
 }
 test('只读服务与数据库未就绪', async ({ page }) => {
   await page.goto('/')
+  await page.getByText('旧版采集入口',{exact:true}).click()
   await expect(page.getByRole('button', { name: '发起扫描' })).toBeDisabled()
-  await expect(page.getByText(/SCHEMA_NOT_READY/).first()).toBeVisible()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  const diagnostic = page.locator('details').filter({hasText:/SCHEMA_NOT_READY/}).first()
+  await diagnostic.locator('summary').click()
+  await expect(diagnostic.getByText(/SCHEMA_NOT_READY/)).toBeVisible()
   await expect(page.getByText(/启动 Web JAR 时加入/)).toBeVisible()
   await expect(page.locator('.total strong')).toHaveCount(0)
   await page.goto('/ai')
@@ -42,7 +46,8 @@ test('工作台跨页采集、历史与证据', async ({ page, request, context 
   const observer = await context.newPage()
   await observer.goto('/candidates')
   await expect(observer.getByText('2 个身份')).toBeVisible()
-  await page.getByRole('link', { name: '扫描任务', exact: true }).click()
+  await page.goto('/scan-console')
+  await page.getByRole('link', { name: '查看原双源扫描入口', exact: true }).click()
   const admission = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/scans'))
   await page.getByRole('button', { name: '发起扫描' }).click()
   const response = await admission
@@ -62,7 +67,7 @@ test('工作台跨页采集、历史与证据', async ({ page, request, context 
   await ledger.bringToFront()
   await expect(ledger.getByText('Run ID　' + id)).toBeVisible({timeout:20000})
   await ledger.close()
-  await page.getByRole('link', { name: '监控总览' }).click()
+  await page.getByRole('navigation', { name: '工作台导航' }).getByRole('link', { name: '科研工作台' }).click()
   await expect(page.locator('.total strong')).toHaveText('15')
   await expect(page.getByRole('link', { name: '持续集成中的构建失败与修复' })).toBeVisible()
   await capture(page, 'overview')
@@ -209,9 +214,13 @@ test('提交核对保留原 Run ID', async ({ page }) => {
 // 独立进程的 JDBC 目标未监听；任务会在连接采集端点之前结束。
 test('数据库断开时的诊断和失败任务', async ({ page }) => {
   await page.goto('/')
-  await expect(page.getByText(/DATABASE_UNAVAILABLE/).first()).toBeVisible()
+  await expect(page.getByRole('alert').first()).toBeVisible()
+  const diagnostic = page.locator('details').filter({hasText:/DATABASE_UNAVAILABLE/}).first()
+  await diagnostic.locator('summary').click()
+  await expect(diagnostic.getByText(/DATABASE_UNAVAILABLE/)).toBeVisible()
   await expect(page.locator('.total strong')).toHaveCount(0)
-  await page.getByRole('link', { name: '扫描任务', exact: true }).click()
+  await page.goto('/scan-console')
+  await page.getByRole('link', { name: '查看原双源扫描入口', exact: true }).click()
   await page.getByRole('button', { name: '发起扫描' }).click()
   await expect(page.getByRole('heading', { name: /FAILED/ })).toBeVisible({timeout:15000})
   await expect(page.getByText('数据库前置检查', { exact: true })).toBeVisible()
@@ -220,7 +229,11 @@ test('数据库断开时的诊断和失败任务', async ({ page }) => {
 // 通过最终 Web JAR 发起采集，跨刷新查询数据库里的作者、分类、版本与实际链接。
 test('论文雷达采集与检索', async ({page}) => {
   await page.goto('/')
-  await page.getByRole('link',{name:'论文雷达'}).click()
+  await page.getByRole('navigation',{name:'工作台导航'}).getByRole('link',{name:'科研资源库'}).click()
+  await expect(page.getByRole('heading',{name:'科研资源库'})).toBeVisible()
+  await expect(page.getByRole('heading',{name:'代码与数据仓库'})).toBeVisible()
+  await page.getByRole('link',{name:'论文雷达',exact:true}).click()
+  await page.getByText('旧版 arXiv 扫描与运行记录',{exact:true}).click()
   await page.getByRole('button',{name:'扫描 arXiv'}).click()
   await expect(page.getByText(/新发现 1/)).toBeVisible({timeout:20000})
   await page.getByLabel('学科类别').selectOption('cs.HC')
@@ -237,7 +250,7 @@ test('论文雷达采集与检索', async ({page}) => {
   await expect(page.getByRole('link',{name:'已核验版本 PDF'})).toHaveAttribute('href','https://arxiv.org/pdf/2612.01234v1')
   // 打开精确版本后显式获取，刷新并切页仍能读回相同证据。
   await page.getByRole('link',{name:'查看 v1'}).click()
-  await expect(page.getByText('尚未获取',{exact:true})).toBeVisible()
+  await expect(page.getByRole('region',{name:'全文获取与解析'}).getByText('尚未获取',{exact:true})).toBeVisible()
   await page.getByRole('button',{name:'获取全文'}).click()
   await expect(page.getByText('Synthetic first page',{exact:true})).toBeVisible({timeout:25000})
   await page.getByLabel('物理页码').selectOption('2')
@@ -262,7 +275,7 @@ test('切换指定论文版本', async ({page}) => {
   await page.getByRole('link',{name:'返回该论文的版本列表'}).click()
   await page.getByRole('link',{name:'查看 v2'}).click()
   await expect(page.getByRole('heading',{name:'Version two metadata'})).toBeVisible()
-  await expect(page.getByText('尚未获取',{exact:true})).toBeVisible()
+  await expect(page.getByRole('region',{name:'全文获取与解析'}).getByText('尚未获取',{exact:true})).toBeVisible()
 })
 
 // OAuth、模型目录、推理流、事务和报告均走真实 Web JAR；服务端签发者与论文内容为回环合成样本。
@@ -302,13 +315,18 @@ test('会员模型与科研分析', async ({page})=>{
   page.once('dialog',d=>d.accept())
   await page.getByRole('button',{name:'分析摘要'}).click()
   await expect(page.getByRole('button',{name:/摘要 · 分析成功/})).toBeVisible()
+  await expect(page).toHaveURL(/analysis=[0-9a-f-]{36}/)
+  await expect(page.locator('.analysis-report')).toBeVisible()
   await page.getByLabel('选择部分正文').check()
   await page.getByLabel('起始页').fill('2')
   await page.getByLabel('结束页').fill('2')
   page.once('dialog',d=>d.accept())
   await page.getByRole('button',{name:'分析全文'}).click()
-  await page.getByRole('button',{name:/正文 · 分析成功/}).click()
   await expect(page.getByRole('heading',{name:/部分正文 · 物理页 2–2/})).toBeVisible()
+  const opened = page.url()
+  await page.reload()
+  await expect(page.getByRole('heading',{name:/部分正文 · 物理页 2–2/})).toBeVisible()
+  await expect(page).toHaveURL(opened)
   if(process.env.RADAR_CAPTURE_AI==='1') {
     await page.locator('article').scrollIntoViewIfNeeded()
     await page.screenshot({path:resolve(screenshots,'paper-report.png')})
@@ -466,6 +484,7 @@ test('科研资源扫描、分页与卡片证据',async ({page,request})=>{
   await page.goto('/resources')
   await expect(page.getByText('当前条件下没有科研资源。')).toBeVisible()
   expect((await request.post('/api/v1/resource-scans/huggingface')).status()).toBe(403)
+  await page.getByText('旧版仓库扫描与运行记录',{exact:true}).click()
   await page.getByRole('button',{name:'扫描 Hugging Face'}).click()
   await expect(page.getByText(/正在采集 ·/)).toBeVisible()
   expect((await request.post('/api/v1/resource-scans/github',{headers:{'X-Radar-Scan':'1'}})).status()).toBe(409)
@@ -485,6 +504,9 @@ test('科研资源扫描、分页与卡片证据',async ({page,request})=>{
   await expect(page.getByText('数据集仓库创建 · 标签 · bench')).toBeVisible()
   await page.getByRole('link',{name:'返回仓库检索'}).click()
   await expect(page.getByLabel('关键词')).toHaveValue('bench-12')
+  await page.goto('/library?q=bench-12')
+  const shelf=page.locator('.library-shelf').filter({has:page.getByRole('heading',{name:'代码与数据仓库'})})
+  await expect(shelf.getByRole('link',{name:'fixture/bench-12',exact:true})).toBeVisible()
 })
 
 // 从摘要 DOI 提取可导航的双向证据，并验证普通提及在核验后仍保留原类型。
@@ -512,10 +534,15 @@ test('关联科研资源的证据与双向导航', async ({page,request}) => {
 test('数据分析与双格式导出', async ({page}) => {
   await page.goto('/candidates/0')
   await page.getByRole('button', {name:'打开数据分析'}).click()
+  await page.getByText('从本机导入数据文件',{exact:true}).click()
   await page.getByLabel('导入文件', {exact:true}).selectOption('fixture.csv')
   await page.getByRole('button', {name:'登记本地文件'}).click()
   await page.getByRole('button', {name:'启动 EDA'}).click()
+  // 后台终态应自动写入报告 URL。刷新恢复到同一个结果。
   await expect(page.getByText('完整文件 · 5 行 · 3 列 · 重复行 1')).toBeVisible({timeout:20_000})
+  await expect(page).toHaveURL(/data=reports%3A[0-9a-f-]{36}/)
+  await page.reload()
+  await expect(page.getByText('完整文件 · 5 行 · 3 列 · 重复行 1')).toBeVisible()
   await page.getByText('前 5 行预览（每格至多 160 字符）').click()
   await expect(page.getByRole('cell',{name:'空字符串', exact:true})).toBeVisible()
   for (const format of ['JSON','Markdown']) {

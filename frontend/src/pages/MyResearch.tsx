@@ -154,7 +154,7 @@ function Detail({area,id,enabled,open,close}:{area:string,id:string,enabled:bool
     const targets=data.targets?knowledgeChildren(data.targets):null, changes=data.changes?knowledgeChildren(data.changes):null
     const scope=area==='projects'?'project':area==='favorites'?'target':'opportunity'
     const exportPath='/api/v1/knowledge/'+area+'/'+id+'/export?format='
-    return <section className="panel"><div className="section-head"><h2>{cell(item,'title')}</h2><button type="button" onClick={close}>返回列表</button></div>
+    return <section className="panel knowledge-detail"><div className="section-head"><h2>{cell(item,'title')}</h2><button type="button" onClick={close}>返回列表</button></div>
       {area!=='favorites' && <div className="actions"><a download href={exportPath+'json'}>导出 JSON</a>
         <a download href={exportPath+'markdown'}>导出 Markdown</a></div>}
       {area==='projects' && <ProjectEditor row={item} enabled={enabled} open={open} close={close}/>}
@@ -166,8 +166,13 @@ function Detail({area,id,enabled,open,close}:{area:string,id:string,enabled:bool
           {cell(change,'previous')} → {cell(change,'current')} · {cell(change,'reason')||'未填写原因'}</p>)}</details>}
       </>}
       {targets && <section><h3>关联资料</h3>{!targets.items.length && <p>可以从资料详情加入此项目。</p>}
-        {targets.items.map(t=><div className="knowledge-entry" key={cell(t,'id')}>
-          <RecordLink row={t}/> · {types[cell(t,'kind')]} · {cell(t,'target_key')}{' '}
+        {targets.items.map(t=><div className="knowledge-entry project-reference" key={cell(t,'id')}>
+          <div><RecordLink row={t} title={cell(t,'kind')==='EVALUATION'?'科研评价报告':undefined}/>
+            <small>{types[cell(t,'kind')]}</small>
+            <details><summary>证据身份</summary><code>{cell(t,'target_key')}</code>
+              {cell(t,'kind')==='EVALUATION'&&<p>{cell(t,'title')}</p>}
+            </details>
+          </div>
           <button type="button" disabled={!enabled||edit.isPending} onClick={()=>edit.mutate({
             action:'project-link',id,kind:cell(t,'kind'),key:cell(t,'target_key'),value:false
           })}>移出项目</button>

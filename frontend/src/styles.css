@@ -743,3 +743,87 @@ summary {
 .knowledge-form textarea { min-height:5rem; width:100%; border:1px solid var(--line); padding:.5rem; border-radius:.3rem; }
 .knowledge-entry { border-top:1px solid var(--line); margin-top:.8rem; padding-top:.65rem; overflow-wrap:anywhere; }
 .knowledge-tag { display:inline-flex; gap:.35rem; margin-right:.7rem; }
+
+/* 本机研究工作台。以墨蓝导航、纸白阅读面和橙色定位信号区分行动、数据与证据。 */
+:root {
+  --ink: #132a3b;
+  --teal: #006963;
+  --line: #d9e0e4;
+  --muted: #556773;
+  --paper: #fffefa;
+  --chrome: #122838;
+  --accent: #f6b672;
+  color: var(--ink);
+  background: #f3f5f5;
+  font-family: "Aptos", "Avenir Next", "PingFang SC", "Microsoft Yahei", sans-serif;
+}
+.shell { grid-template-columns: 224px minmax(0, 1fr); }
+.sidebar { background: var(--chrome); padding: 27px 15px 16px; }
+.brand { color: #f5faf9; text-decoration: none; align-items: center; gap: 11px; font-size: 23px; letter-spacing: -.06em; }
+.brand:hover { text-decoration: none; }
+.radar-mark { width: 34px; height: 34px; border-color: #b6d8d1; background: repeating-radial-gradient(circle,transparent 0 5px,#83b4a8 6px 7px,transparent 8px 9px); }
+.radar-mark:after { background: var(--accent); }
+.sidebar nav { display: grid; gap: 4px; }
+.sidebar nav a { padding: .62rem .72rem; border-radius: 6px; text-decoration: none; }
+.sidebar nav a.active { color: #fff; background: #263e50; box-shadow: inset 3px 0 var(--accent); }
+.sidebar nav a:hover { background: #263e50; }
+.sidebar .nav-icon { width: 13px; height: 13px; border: 1px solid #a8c6d3; border-radius: 3px; margin-right: .58rem; flex: none; transform: none; }
+.sidebar .glyph-discover { border-radius: 50%; }
+.sidebar .glyph-library { border-inline-width: 3px; }
+.sidebar .glyph-research { border-radius: 2px; transform: rotate(45deg) scale(.74); }
+.sidebar .glyph-projects { border-radius: 0 0 5px 5px; }
+.sidebar .glyph-settings { border-radius: 50%; border-width: 3px; }
+.topbar { background: #f9fbfb; border-color: var(--line); color: var(--muted); font-size: .86rem; }
+.header-search { font-weight: 650; color: var(--teal); }
+main { max-width: 1500px; }
+.page-head h1 { color: var(--ink); font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.2; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.panel, .identity { background: var(--paper); box-shadow: none; border: 1px solid var(--line); border-radius: 9px; }
+.notice > p, .operation p { margin: .28rem 0; }
+.subnav { display: flex; flex-wrap: wrap; gap: .25rem 1.15rem; border-bottom: 1px solid var(--line); margin-bottom: 1.25rem; }
+.subnav a { color: var(--muted); padding: .46rem .08rem; border-radius: 0; text-decoration: none; }
+.subnav a.active { color: var(--teal); background: transparent; box-shadow: none; border-bottom: 2px solid var(--teal); font-weight: 650; }
+.home-actions, .library-grid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .9rem; margin: .85rem 0 1.3rem; }
+.home-actions a, .library-shelf { display: flex; flex-direction: column; gap: .24rem; min-width: 0; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; color: var(--ink); padding: 1.1rem; }
+.home-actions a:hover, .library-shelf a:hover { color: var(--teal); }
+.home-actions span, .library-shelf small, .library-shelf header span { color: var(--muted); font-size: .85rem; }
+.library-search { border-top: 2px solid var(--teal); border-bottom: 1px solid var(--line); padding: 1rem 0; }
+.library-search label { display: block; font-weight: 650; }
+.library-search input { flex: 1 1 18rem; max-width: 36rem; }
+.library-shelf header { display: flex; flex-wrap: wrap; gap: .3rem .6rem; align-items: baseline; }
+.library-shelf header h2 { margin: 0; }
+.library-shelf ul { display: grid; gap: .68rem; padding: 0; list-style: none; margin: .45rem 0 1rem; }
+.library-shelf li { display: grid; min-width: 0; padding-bottom: .52rem; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.library-shelf > a { margin-top: auto; }
+.investigation-nav { display: flex; flex-wrap: wrap; gap: .45rem; margin: .75rem 0 1.3rem; padding: .6rem 0; }
+.investigation-nav a { flex: 1 1 8rem; color: var(--muted); background: #e8edef; border: 1px solid #dfe5e8; border-radius: 6px; }
+.investigation-nav a[aria-current="step"] { background: var(--paper); color: var(--teal); border-color: var(--teal); text-decoration: none; }
+.investigation-nav small { display: block; margin-top: .2rem; }
+[id^="investigation-"], #paper-analysis-result { scroll-margin-block-start: 1rem; }
+.step-card, .resource-intro { border-inline-start: 3px solid #86b7ad; }
+.step-card h2, .resource-intro h2 { overflow-wrap: anywhere; }
+.operation { border-inline-start: 3px solid #98aab5; padding: .65rem .88rem; background: #eff3f5; border-radius: 4px; margin: .65rem 0; }
+.operation-active { border-color: #12877e; }
+.operation-summary { display: flex; flex-wrap: wrap; gap: .3rem 1rem; justify-content: space-between; }
+.file-actions { display: grid; justify-items: start; gap: .3rem; }
+.import-help, .evidence-group, .legacy-tools { padding-block: .55rem; }
+.evidence-preview { display: grid; padding-left: 0; list-style: none; gap: .55rem; }
+.evidence-preview li { display: grid; border-bottom: 1px solid var(--line); padding-block: .45rem; }
+.evidence-preview small { color: var(--muted); }
+.research-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.primary-action { background: var(--teal); color: #fff; border-color: var(--teal); }
+@media (max-width: 980px) {
+  .home-actions, .library-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,14rem),1fr)); }
+}
+@media (max-width: 760px) {
+  .sidebar { padding: .7rem .9rem; }
+  .sidebar nav { display: flex; gap: .2rem; }
+  .sidebar nav a { padding: .36rem .5rem; }
+  .home-actions, .library-grid { gap: .5rem; }
+  .investigation-nav { gap: .3rem; }
+  .investigation-nav a { flex-basis: 7rem; }
+  .page-head { align-items: start; }
+}
+.knowledge-detail > :not(.section-head) { margin-inline: clamp(.8rem,2vw,1.35rem); }
+.project-reference { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: .6rem; }
+.project-reference > div { min-width: 0; overflow-wrap: anywhere; }
+.project-reference small { display: block; color: var(--muted); }

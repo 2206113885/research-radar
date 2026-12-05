@@ -1,12 +1,12 @@
 // 数据集与资源详情共用分析区域。平台证据和本地统计沿独立查询键读取，单元格按文本渲染。
-import { useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { uuid } from '../api/knowledge'
 import { KnowledgeActions } from '../components/KnowledgeActions'
 import { useEffect, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { request } from '../api/client'
+import { ApiError, request } from '../api/client'
 import { bool, list, nullable, num, object, shape, str } from '../api/decode'
-import { Problem, time } from '../components/Common'
+import { External, Operation, Problem, time } from '../components/Common'
 
 const target = shape({ platform: str, id: str, path: str, revision: str, doi: str })
 const summary = shape({ id: str, kind: str, at: str, status: nullable(str), fileId: nullable(str) })
@@ -21,48 +21,97 @@ const viewer = shape({ repository: str, fetchedAt: str, binding: str, config: st
 const file = shape({ id: str, at: str, data: shape({ name: str, format: str, bytes: num, sha256: str,
   acquisition: str, revision: str, original: str, verification: str, license: str, platform: str }) })
 const importOptions = list(shape({ name: str, bytes: num }))
-const task = shape({ active: bool, action: str, failure: str })
+const task = shape({ active: bool, action: str, failure: str, elapsedMillis: nullable(num) })
 const statusLabels: Record<string,string> = { complete: '完整文件', limited: '有限分析', failed: '分析失败' }
+const actionLabels: Record<string,string> = { profile: '运行 EDA', file: '获取及核验文件', viewer: '查询 Dataset Viewer', manifest: '查询文件清单' }
+type Selection = { section: 'inspections' | 'files' | 'reports', id: string }
+
+/** 只恢复同资源、同事件类型的内部 UUID，历史 URL 无效时保留普通入口。 */
+function selectionKey(value: string | null): Selection | null {
+  const [section, id, extra] = (value ?? '').split(':')
+  return extra === undefined && (section === 'inspections' || section === 'files' || section === 'reports')
+    && id && uuid(id) ? { section, id } : null
+}
+
+function jobSection(action: string): Selection['section'] {
+  if (action.startsWith('analyze/')) return 'reports'
+  if (action.startsWith('download/') || action.startsWith('import/')) return 'files'
+  return 'inspections'
+}
 
 /** 明确操作后再挂载查询，保留两个详情页各自的加载周期。 */
 export function DataAnalysisPanel({kind, id}: {kind: 'resource' | 'candidate', id: string}) {
   const [params]=useSearchParams()
-  const [section,selectedId,extra]=(params.get('data')??'').split(':')
-  const linked=extra===undefined && (section==='files'||section==='reports') && selectedId && uuid(selectedId)
-    ? {section,id:selectedId} as Selection : null
-  const [open, setOpen] = useState(!!linked)
-  return <section className="panel">
+  const linked = selectionKey(params.get('data'))
+  const pending = selectionKey(params.get('dataJob'))
+  const [expanded, setExpanded] = useState<boolean | null>(null)
+  const open = expanded ?? (!!linked || !!pending || params.get('step') === 'data')
+  return <section className="panel" id="investigation-data">
     <h2>数据分析</h2>
-    <button aria-expanded={open} onClick={() => setOpen(!open)}>{open ? '收起数据分析' : '打开数据分析'}</button>
-    {open && <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} linked={linked}/>}
+    {!open && <p className="hint">查看固定版本的文件、字段和分析报告。可先从文件清单开始。</p>}
+    <button aria-expanded={open} onClick={() => setExpanded(!open)}>{open ? '收起数据分析' : '打开数据分析'}</button>
+    {open && <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} owner={kind + ':' + id}
+      linked={linked} pending={pending}/>}
   </section>
 }
 
-type Selection = { section: 'inspections' | 'files' | 'reports', id: string }
-
-/** 详情项按事件编号读取。终态只刷新历史，启动写请求不重试。 */
-function DataAnalysis({path,linked}: {path: string,linked:Selection|null}) {
+/** URL 同时记录上一个已打开的证据和已接纳的任务。服务重启后仍可按该编号核对持久记录。 */
+function DataAnalysis({path, owner, linked, pending}: {path: string, owner: string, linked:Selection|null, pending:Selection|null}) {
   const cache = useQueryClient()
   const [page, setPage] = useState(0)
-  const [selection, setSelection] = useState<Selection | null>(linked)
-  const [jobId, setJobId] = useState('')
+  const [, setParams] = useSearchParams()
+  const [submitted, setSubmitted] = useState('')
+  const jobId = pending?.id ?? ''
+  function setSelection(selected: Selection) {
+    setParams(previous => {
+      const next = new URLSearchParams(previous)
+      next.set('data', selected.section + ':' + selected.id)
+      next.delete('dataJob')
+      return next
+    }, { preventScrollReset: true })
+  }
   const data = useQuery({ queryKey: ['data-analysis', path, page],
     queryFn: ({signal}) => request(path + '?page=' + page, overview, {signal}),
     refetchInterval: query => query.state.data?.busy ? 1000 : false })
   const job = useQuery({ queryKey: ['eda-job', jobId], enabled: !!jobId,
     queryFn: ({signal}) => request('data-analysis/jobs/' + jobId, task, {signal}),
     refetchInterval: query => query.state.data?.active ? 800 : false })
-  const finished = job.data && !job.data.active
+  // 进程任务登记过期后，仍用相同 ID 请求持久化结果。只有能读到记录才视为完成。
+  const lostJob = job.error instanceof ApiError && job.error.status === 404
+  const checkRecord = !!pending && (!!job.data && !job.data.active && !job.data.failure || lostJob)
+  const recorded = useQuery({ queryKey: ['eda-detail', path, pending?.section, pending?.id], enabled: checkRecord,
+    queryFn: ({signal}) => request(path + '/' + pending?.section + '/' + pending?.id, object, {signal}) })
   const start = useMutation({ mutationFn: (action: string) =>
     request(path + '/' + action, shape({id: str}), {method: 'POST', status: 202}),
-    retry: false, onSuccess: next => { setJobId(next.id); setSelection(null); setPage(0) } })
-  useEffect(() => { if (finished) void cache.invalidateQueries({queryKey: ['data-analysis', path]}) },
-    [cache, finished, jobId, path])
-  const run = (action: string) => start.mutate(action)
-  const committed = finished && !job.data?.failure
-  const area = job.data?.action === 'profile' ? 'reports' : job.data?.action === 'file' ? 'files' : 'inspections'
-  const selected = selection ?? (committed ? {section: area, id: jobId} as const : null)
-  const detail = useQuery({ queryKey: ['eda-detail', path, selected], enabled: !!selected,
+    retry: false, onSuccess: (next, action) => {
+      setPage(0)
+      setParams(previous => {
+        const params = new URLSearchParams(previous)
+        params.set('dataJob', jobSection(action) + ':' + next.id)
+        return params
+      }, { replace: true, preventScrollReset: true })
+    } })
+  const section = pending?.section
+  const committed = recorded.isSuccess
+  useEffect(() => {
+    if (!committed || !jobId || !section) return
+    void cache.invalidateQueries({queryKey: ['data-analysis', path]})
+    void cache.invalidateQueries({queryKey: ['research/sources/' + owner.replace(':', '/')]})
+    // 使用当前 URL 核对任务仍是用户最后选择的任务，旧响应不能覆盖新的证据。
+    setParams(previous => {
+      if (previous.get('dataJob') !== section + ':' + jobId) return previous
+      const next = new URLSearchParams(previous)
+      next.set('data', section + ':' + jobId)
+      next.delete('dataJob')
+      return next
+    }, { replace: true, preventScrollReset: true })
+  }, [cache, committed, jobId, owner, path, section, setParams])
+  const run = (action: string) => {
+    setSubmitted(action.split('/')[0] ?? '')
+    start.mutate(action)
+  }
+  const selected = linked
+  const detail = useQuery({ queryKey: ['eda-detail', path, selected?.section, selected?.id], enabled: !!selected,
     queryFn: ({signal}) => request(path + '/' + selected?.section + '/' + selected?.id, object, {signal}) })
   const imports = useQuery({ queryKey: ['eda-imports'],
     queryFn: ({signal}) => request('data-analysis/imports', importOptions, {signal}) })
@@ -71,6 +120,7 @@ function DataAnalysis({path,linked}: {path: string,linked:Selection|null}) {
   const {enabled, busy, history, importDirectory} = data.data
   const working = busy || start.isPending || !!job.data?.active || (!!jobId && job.isPending && !job.isError)
   const disabled = !enabled || working
+  const action = job.data?.action ?? (submitted === 'analyze' ? 'profile' : submitted === 'import' || submitted === 'download' ? 'file' : submitted)
   return <>
     {!enabled && <p>工作台当前以只读模式运行。</p>}
     <div className="actions">
@@ -79,16 +129,23 @@ function DataAnalysis({path,linked}: {path: string,linked:Selection|null}) {
       {history.targets.some(source => source.platform === 'Hugging Face') &&
         <button disabled={disabled} onClick={() => run('viewer')}>查询 Dataset Viewer</button>}
     </div>
-    <p>本地导入目录 <code>{importDirectory}</code>。在启动目录创建此目录并将 <code>private/datasets</code> 和导入目录的权限设为 0700。
-      放入 CSV、JSONL、JSON 或 Parquet 后刷新列表。每次只选择一个文件，最大 100 MiB。</p>
-    <button onClick={() => { void imports.refetch() }}>刷新导入列表</button>
-    {imports.isError && <Problem error={imports.error}/>}
-    <ImportPicker options={imports.data ?? []} disabled={disabled} run={run}/>
-    {working && <p role="status">{job.data?.action === 'profile' ? '正在校验文件并执行 EDA…' :
-      job.data?.action === 'file' ? '正在获取和核验文件…' : '正在处理数据分析任务…'}</p>}
+    <details className="import-help">
+      <summary>从本机导入数据文件</summary>
+      <p>将单个 CSV、JSONL、JSON 或 Parquet 普通文件放入启动目录下的 <code>{importDirectory}</code>，最大 100 MiB。
+        目录使用 0700 权限。符号链接和多重硬链接不会列出。</p>
+      <button onClick={() => { void imports.refetch() }}>刷新导入列表</button>
+      {imports.isError && <Problem error={imports.error}/>}
+      <ImportPicker options={imports.data ?? []} disabled={disabled} run={run}/>
+    </details>
+    {(working || job.data?.failure || recorded.isPending && checkRecord) &&
+      <Operation action={actionLabels[action] ?? '数据分析'} stage={job.data?.failure ? '执行失败' : '正在处理'}
+        active={working} id={jobId} elapsed={job.data?.elapsedMillis}>
+        {job.data?.failure && <p role="alert">{job.data.failure}</p>}
+        {busy && !jobId && <p>有其他资源正在处理，请等待该任务完成。</p>}
+      </Operation>}
     {start.isError && <Problem error={start.error}/>}
-    {job.isError && <Problem error={job.error}/>}
-    {job.data?.failure && <p role="alert">{job.data.failure} · {jobId}</p>}
+    {job.isError && !lostJob && <Problem error={job.error}/>}
+    {recorded.isError && <Problem error={recorded.error}/>}
     <h3>数据分析历史</h3>
     <div className="actions">
       {(['inspections', 'files', 'reports'] as const).flatMap(section =>
@@ -105,7 +162,7 @@ function DataAnalysis({path,linked}: {path: string,linked:Selection|null}) {
     </div>}
     {detail.isError && <Problem error={detail.error}/>}
     {detail.data && selected && <DataDetail key={selected.id} selected={selected} payload={detail.data}
-      path={path} disabled={disabled} run={run} options={imports.data ?? []}/>}
+      path={path} owner={owner} disabled={disabled} run={run} options={imports.data ?? []}/>}
   </>
 }
 
@@ -115,7 +172,7 @@ function ImportPicker({options, disabled, run, proof}: {
 }) {
   const [name, setName] = useState('')
   const selectId = useId()
-  if (!options.length) return null
+  if (!options.length) return <p className="hint">目录中暂无符合格式及链接要求的普通文件。</p>
   const valid = options.some(item => item.name === name && item.bytes <= 100 * 1024 * 1024)
   return <div className="actions">
     <label htmlFor={selectId}>导入文件</label>
@@ -133,13 +190,16 @@ function ImportPicker({options, disabled, run, proof}: {
 }
 
 /** 原始响应只显示为文本。尺寸、字段、字面值、HTML 和 URL 都不会创建媒体或链接。 */
-function DataDetail({selected, payload, path, disabled, run, options}: {
-  selected: Selection, payload: Record<string,unknown>, path: string,
+function DataDetail({selected, payload, path, owner, disabled, run, options}: {
+  selected: Selection, payload: Record<string,unknown>, path: string, owner: string,
   disabled: boolean, run: (action: string) => void, options: ReturnType<typeof importOptions>
 }) {
   try {
     if (selected.section === 'reports') return <>
       <KnowledgeActions kind="EDA" identity={selected.id} label="EDA 报告"/>
+      <Link className="button" to={'/research?' + new URLSearchParams({ resource: owner, evidence: 'd' + selected.id })}>
+        将此报告用于科研评价
+      </Link>
       <Profile payload={payload} url={'/api/v1/' + path + '/reports/' + selected.id}/>
     </>
     if (selected.section === 'files') {
@@ -165,29 +225,58 @@ function FileManifest({data, id, disabled, run, options}: {
 }) {
   const [page, setPage] = useState(0)
   const [bind, setBind] = useState<number | null>(null)
+  const [filter, setFilter] = useState('')
+  const [dataOnly, setDataOnly] = useState(false)
+  // 筛选仅改变显示位置，下载和绑定继续发送原始清单序号。
+  const matches = data.files.map((row, index) => ({ row, index })).filter(({row}) =>
+    (!dataOnly || !!row.format) && row.path.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   return <section>
     <h3>{data.target.platform} 文件清单</h3>
     <p>版本 {data.revision || '未核对'} · 获取时间 {time(data.fetchedAt)} · 许可证 {data.license || '未报告'} · {data.files.length} 个条目</p>
     {data.limits.map(line => <p key={line}>{line}</p>)}
+    <div className="actions">
+      <label>查找文件 <input type="search" value={filter} placeholder="路径或文件名"
+        onChange={event => { setFilter(event.target.value); setPage(0) }}/></label>
+      <label><input type="checkbox" checked={dataOnly}
+        onChange={event => { setDataOnly(event.target.checked); setPage(0) }}/> 仅可分析格式</label>
+      <span className="hint">{matches.length} 个匹配</span>
+    </div>
+    {!matches.length && <p className="notice">没有匹配的文件。可缩短关键词或清除格式筛选。</p>}
     <div className="overflow-auto"><table><thead><tr><th>文件</th><th>类型</th><th>字节</th><th>平台校验</th><th>操作</th></tr></thead>
-      <tbody>{data.files.slice(page * 25, (page + 1) * 25).map((row, i) => {
-        const index = page * 25 + i
+      <tbody>{matches.slice(page * 25, (page + 1) * 25).map(({row, index}) => {
+        const fixedHub = hubFile(data, row)
         return <tr key={row.path}><td>{row.path}</td><td>{row.type}{row.format && ' · ' + row.format}</td><td>{row.bytes ?? '未提供'}</td>
           <td><code>{row.checksum || row.objectSha || '未提供'}</code></td><td>
-            {row.downloadable && <button disabled={disabled} onClick={() => run('download/' + id + '/' + index)}>获取此文件</button>}
-            {row.bytes !== null && !['directory','submodule','symlink','unknown'].includes(row.type) &&
-              <button disabled={disabled} onClick={() => setBind(index)}>绑定本地文件</button>}
+            <div className="file-actions">
+              {row.downloadable && <button disabled={disabled} onClick={() => run('download/' + id + '/' + index)}>获取此文件</button>}
+              {fixedHub && <External url={fixedHub} label="打开固定版本"/>}
+              {row.format && row.bytes !== null && !['directory','submodule','symlink','unknown'].includes(row.type) &&
+                <button disabled={disabled || row.bytes > 100 * 1024 * 1024} onClick={() => setBind(index)}>绑定本地文件</button>}
+              {row.format && row.bytes !== null && row.bytes > 100 * 1024 * 1024 && <small>超出 100 MiB 导入限制</small>}
+            </div>
           </td></tr>
       })}</tbody>
     </table></div>
-    {data.files.length > 25 && <div className="actions">
+    {matches.length > 25 && <div className="actions">
       <button disabled={!page} onClick={() => setPage(page - 1)}>上一页文件</button>
-      <button disabled={(page + 1) * 25 >= data.files.length} onClick={() => setPage(page + 1)}>下一页文件</button>
+      <button disabled={(page + 1) * 25 >= matches.length} onClick={() => setPage(page + 1)}>下一页文件</button>
     </div>}
     {bind !== null && <div><p>绑定目标 {data.files[bind]?.path}</p>
+      <p className="hint">取得对应版本文件后，在本机导入区登记并与该清单对照。</p>
       <ImportPicker key={bind} options={options} disabled={disabled} run={run} proof={id + '/' + bind}/></div>}
     <Evidence data={data.evidence}/>
   </section>
+}
+
+/** 仅为可信 Hub 仓库、固定修订和普通文件重建浏览器链接。 */
+function hubFile(data: ReturnType<typeof manifest>, entry: ReturnType<typeof manifest>['files'][number]) {
+  if (data.target.platform !== 'Hugging Face' || !/^[a-z\d_.-]+\/[a-z\d_.-]+$/i.test(data.target.path)
+    || data.target.path.split('/').some(part => part === '.' || part === '..')
+    || !/^[a-f\d]{40}$/i.test(data.revision) || !['file', 'lfs'].includes(entry.type)) return null
+  const parts = entry.path.split('/')
+  if (parts.some(part => !part || part === '.' || part === '..' || part.includes('\\'))) return null
+  return 'https://huggingface.co/datasets/' + data.target.path + '/resolve/' + data.revision + '/' +
+    parts.map(encodeURIComponent).join('/')
 }
 
 function ViewerDetails({data, id, disabled, run}: {
@@ -268,7 +357,7 @@ function Profile({payload, url}: {payload: Record<string,unknown>, url: string})
       <tbody>{columns.map((column,i) => <tr key={i}><td>{str(column.name)}{column.researchFieldHint === true && ' · 研究字段线索'}</td>
         <td>{str(column.type)}</td><td>{num(column.nulls)}{typeof column.nullRatio === 'number' && ' · ' + (column.nullRatio*100).toFixed(2)+'%'}</td>
         <td>{column.distinct == null ? '未计算' : num(column.distinct)}</td>
-        <td><details><summary>查看列统计</summary><pre className="whitespace-pre-wrap">{JSON.stringify(column,null,2)}</pre></details></td></tr>)}</tbody>
+        <td><ColumnStatistics column={column}/></td></tr>)}</tbody>
     </table></div>}
     {rows.length > 0 && <details><summary>前 {rows.length} 行预览（每格至多 160 字符）</summary>
       <div className="overflow-auto"><table><thead><tr>{columns.map((col,i) => <th key={i}>{str(col.name)}</th>)}</tr></thead>
@@ -277,4 +366,17 @@ function Profile({payload, url}: {payload: Record<string,unknown>, url: string})
       </table></div>
     </details>}
   </section>
+}
+
+/** 常见聚合与缺失率直接可读。高级详情保留分析引擎返回的原始统计。 */
+function ColumnStatistics({column}: {column: Record<string,unknown>}) {
+  const numeric = column.numeric && typeof column.numeric === 'object' ? object(column.numeric) : {}
+  const arrays = column.list && typeof column.list === 'object' ? object(column.list) : {}
+  const measures = [['均值', numeric.mean], ['中位数', numeric.median], ['总体标准差', numeric.populationStddev],
+    ['数组元素', arrays.elements], ['空数组', arrays.empty]] as const
+  const ratio = typeof column.nullRatio === 'number' ? column.nullRatio : 0
+  return <><dl className="column-statistics">{measures.filter(([, value]) => typeof value === 'number')
+    .map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{Number(value).toLocaleString(undefined, {maximumFractionDigits:6})}</dd></div>)}</dl>
+    {ratio > 0 && <meter min={0} max={1} value={ratio} aria-label="字段缺失率"/>}
+    <details><summary>核对列统计原文</summary><pre className="whitespace-pre-wrap">{JSON.stringify(column,null,2)}</pre></details></>
 }

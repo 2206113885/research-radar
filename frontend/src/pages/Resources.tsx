@@ -1,4 +1,5 @@
 // 科研资源页。检索条件随 URL 保存，服务器分页，平台正文和卡片始终作为纯文本显示。
+import { Investigation } from '../components/Investigation'
 import { KnowledgeActions } from '../components/KnowledgeActions'
 import { ResearchLink } from './Research'
 import { RelationPanel } from './Relations'
@@ -68,7 +69,7 @@ export function Resources() {
     setParams(next)
   }
   const data = useRead('resources?' + new URLSearchParams({q,source,sort,page:String(page)}),pageData)
-  return <><Heading title="科研资源"/><p className="hint">按仓库元数据发现软件工程研究线索。科研用途和数据内容变化仍需查阅原始材料。</p>
+  return <><Heading title="科研资源"><Link className="button" to="/scan-console?source=GITHUB%2CHUGGINGFACE">发现仓库</Link></Heading><p className="hint">按仓库元数据发现软件工程研究线索。科研用途和数据内容变化仍需查阅原始材料。</p>
     <section className="panel"><h2>仓库检索</h2>
       <form className="paper-filters" onSubmit={e=>{e.preventDefault();change('q',draft.trim())}}>
         <label>关键词<input value={draft} maxLength={200} onChange={e=>setDraft(e.target.value)} placeholder="仓库路径、描述或标签"/></label>
@@ -81,7 +82,7 @@ export function Resources() {
         <p>创建 {time(r.created)} · 修改 {time(r.modified)}</p><p>首次发现 {time(r.firstSeen)} · 最近发现 {time(r.lastSeen)}</p>
       </article>)}{!d.items.length && <p>当前条件下没有科研资源。</p>}
         <Pager page={page} size={10} total={d.total} onPage={n=>change('page',String(n))}/></>}</Result>
-    </section><ResourceScans/></>
+    </section><details className="legacy-tools"><summary>旧版仓库扫描与运行记录</summary><ResourceScans/></details></>
 }
 
 /** Hub 的多个配置可以声明不同的字段和拆分。保留配置名，避免将其合并成一个推断出的模式。 */
@@ -107,8 +108,7 @@ export function ResourceDetail() {
   const data = useRead('resources/'+id+'?'+new URLSearchParams({page:String(page),...(fixed?{observation:fixed}:{})}),detail)
   function turn(n:number) { const next = new URLSearchParams(params); next.set('historyPage',String(n)); setParams(next) }
   const back = new URLSearchParams(location.search)
-  back.delete('historyPage')
-  back.delete('observation')
+  for (const field of ['historyPage','observation','step','data','dataJob']) back.delete(field)
   return <><Heading title="资源详情"/><Link to={'/resources?'+back}>返回仓库检索</Link>
     <Result query={data}>{d=>{
       const r=d.latest, f=r.fields, hf=d.source==='HF_DATASET'
@@ -120,7 +120,7 @@ export function ResourceDetail() {
       const safeUrl = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?$/.test(r.path)
         && r.path.split('/').every(part=>part!=='.' && part!=='..') && official===r.url
       const license = card.license ?? f.license ?? tags.find(t=>t.startsWith('license:'))
-      return <><section className="panel"><small>{label(d.source)}</small><h2>{r.path}</h2><p>{show(f.description)}</p>
+      return <><Investigation kind="resource" id={id ?? ''}/><section className="panel resource-intro" id="investigation-overview"><small>{label(d.source)}</small><h2>{r.path}</h2><p>{show(f.description)}</p>
         <External url={safeUrl ? official : null} label="查看原始仓库"/><Fields rows={[[ '身份依据',r.stableId],['创建时间',time(r.created)],
           ['平台修改时间',time(r.modified)],['首次发现',time(d.firstSeen)],['最近发现',time(d.lastSeen)],
           ['许可证声明',show(license)],['访问状态',hf ? '公开 · 无 gated 限制' : '公开 · 非 Fork'],
@@ -128,10 +128,16 @@ export function ResourceDetail() {
             ['样本规模',show(cardValues(card,'splits') ?? card.size_categories ?? tags.find(t=>t.startsWith('size_categories:')))],['数据字段',show(cardValues(card,'features'))],['论文及 DOI 线索',references.join('、') || '未知']] as [string,string][] : [])]}/>
         {hf && <details><summary>数据集卡片元数据</summary><pre className="paper-summary">{show(f.cardData)}</pre></details>}
         <details><summary>平台元数据原文</summary><pre className="paper-summary">{show(f)}</pre></details></section>
-        {id&&<KnowledgeActions kind="RESOURCE" identity={id} label="科研资源"/>}
-        <div className="actions"><ResearchLink kind="resource" id={id ?? ''}/></div>
+        <RelationPanel key={id} kind="resource" id={id ?? ''} title={r.path}/>
         <DataAnalysisPanel key={'data-' + id} kind="resource" id={id ?? ''}/>
-        <RelationPanel key={id} kind="resource" id={id ?? ''}/>
+        <section className="panel step-card" id="investigation-value"><h2>科研价值评价</h2>
+          <p>从此仓库的固定观察和已有分析准备证据。</p>
+          <ResearchLink kind="resource" id={id ?? ''}/>
+        </section>
+        <section className="panel step-card" id="investigation-plan"><h2>研究计划</h2>
+          {id&&<KnowledgeActions kind="RESOURCE" identity={id} label="科研资源"/>}
+          <Link to="/my-research?tab=projects">打开研究项目</Link>
+        </section>
         <section className="panel"><h2>{fixed?'固定仓库观察 ' + fixed:'观察与变化历史'}</h2>{d.history.map(h=><details key={h.runId} open={fixed?true:undefined}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
           {id&&<KnowledgeActions kind="OBSERVATION" identity={id+':'+h.seq} label="仓库观察"/>}
           <p>{h.matches.join('；')}</p><p>运行编号 {h.runId}</p><pre className="paper-summary">{show(h.snapshot.fields)}</pre></details>)}

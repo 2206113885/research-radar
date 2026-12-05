@@ -55,6 +55,8 @@ final class ScanRun {
     private HistoryComparison.Counts counts;
     /** 单源控制台读取锁内分类结果，为重复和变化的身份提供明细。 */
     List<HistoryComparison.Change> consoleChanges = List.of();
+    /** 提交时的组位置是候选详情的稳定键，避免在网页用题名推测历史身份。 */
+    Map<CandidateGroups.Identity,Integer> consolePositions = Map.of();
     /** 仅统一账本保留每次实际尝试的 GET 参数。 */
     final List<String> consoleRequests = new java.util.ArrayList<>();
     /** 业务历史、Markdown 各自的提交状态及定位信息。 */
@@ -143,7 +145,13 @@ final class ScanRun {
     void committed(HistoryComparison result) {
         historyStatus = "已提交";
         counts = result.counts();
-        if (sources.size() == 1) consoleChanges = result.changes();
+        if (sources.size() == 1) {
+            consoleChanges = result.changes();
+            var positions = new java.util.HashMap<CandidateGroups.Identity,Integer>();
+            var entries = result.history().candidates();
+            for (int i = 0; i < entries.size(); i++) positions.put(entries.get(i).identity(), i);
+            consolePositions = Map.copyOf(positions);
+        }
         step(Stage.REPORT);
     }
 

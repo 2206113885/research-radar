@@ -1,5 +1,13 @@
 # Research Radar 架构
 
+## V0.4.10 · 资源调查与状态恢复
+
+- `Library` 使用三组既有分页 API。数据集候选号、arXiv 版本和仓库号保持独立业务身份，检索聚合只组织页面。
+- 数据调查 URL 用 `dataJob` 记录已接纳的工作，用 `data` 定位已核对的持久结果。后台登记过期时用相同 UUID 读取所属对象的记录。论文的 `analysisJob` 与 `analysis` 区分进程工作和已保存报告，`page` 独立绑定原文。
+- `ScanRun` 从提交时的有序历史映射候选号。`ScanConsole` 持久化明确的详情链接，旧账本条目可回到检索。
+- 科研评价的全局文献是人工选项，资源关系中的论文及本地 EDA 优先展示。模板 `research-opportunity-2` 描述 `known`、`missing` 与整体可行性的约束，确认及校验保留原边界。旧报告和失败记录沿既有格式读取。
+- 新版 Web JAR 延用 PostgreSQL 模型 11 和同源 HTTP 安全边界。 [产品审计](reports/V0.4.10-product-audit.md)
+
 ## V0.4.9.1 · 本地个人科研知识库
 
 1. `KnowledgeTarget` 按类型解析并验证既有资料。规范业务键决定内部链接，生成列将固定键映射至论文、快照、仓库或报告外键。标题只作展示。

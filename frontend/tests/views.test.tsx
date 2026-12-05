@@ -90,8 +90,10 @@ it.each([
   expect(container.querySelector('.brief')?.textContent).toBe(report)
   expect(container.querySelector('.brief script')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '恢复发布' }))
-  expect((await screen.findByRole('alert')).textContent).toContain(code)
-  expect(screen.getByRole('alert').textContent).toContain(message)
+  expect((await screen.findByRole('alert')).textContent).toContain(message)
+  expect(screen.getByText(new RegExp(code)).closest('details')?.open).toBe(false)
+  fireEvent.click(screen.getByText('技术诊断'))
+  expect(screen.getByText(new RegExp(code)).closest('details')?.open).toBe(true)
 })
 
 // 渲染器只生成文本、排版和显式 HTTP(S) 入口，图片甚至不会创建 DOM 节点。

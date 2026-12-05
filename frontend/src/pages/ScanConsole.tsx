@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request } from '../api/client'
 import { bool, list, nullable, num, shape, str } from '../api/decode'
-import { Badge, Fields, Heading, Problem, Result, time } from '../components/Common'
+import { Badge, Fields, Heading, Operation, Problem, Result, time } from '../components/Common'
 import { refreshHistory } from '../api/queries'
 
 const sources = {
@@ -80,7 +80,7 @@ function SourceResult({ step, backfill, current }: { step: Step, backfill: () =>
   const route = sources[step.source as keyof typeof sources]?.[1]
   const dataset = step.source === 'ZENODO' || step.source === 'DATACITE'
   // 历史只链接到服务生成的同源详情，未知路径仍可按身份阅读。
-  const safe = (link: string | null) => link && /^\/(resources\/\d+|papers\/[a-z0-9.~_-]+\/\d+)$/i.test(link)
+  const safe = (link: string | null) => link && /^\/((resources|candidates)\/\d+|papers\/[a-z0-9.~_-]+\/\d+)$/i.test(link)
   return <article className="scan-strategy">
     <div className="section-head">
       <h3>{step.label} <Badge good={step.state === 'COMPLETE'}>{step.state === 'ACCEPTED' ? '等待执行' : states[step.state] ?? step.state}</Badge></h3>
@@ -105,6 +105,7 @@ function SourceResult({ step, backfill, current }: { step: Step, backfill: () =>
         <ul>{result.items.map((item, i) => <li key={i}>
           <b>{item.kind}</b> · {safe(item.link) && item.link
             ? <Link to={item.link}>{item.summary}</Link> : item.summary} · {item.identity}
+          {!safe(item.link) && dataset && <>{' · '}<Link to={'/candidates?' + new URLSearchParams({q:item.summary.slice(0,120)})}>在库内查找</Link></>}
         </li>)}</ul>
       </details>}
       {result.requests.length > 0 && <details><summary>实际请求参数</summary>
@@ -118,12 +119,15 @@ const active = (task?: Task) => task?.state === 'ACCEPTED' || task?.state === 'R
 
 /** 界面由预览与持久任务两个操作组成。历史补采只回填，再由用户预览和确认。 */
 export function ScanConsole() {
-  const [sourcesChosen, setSources] = useState<string[]>(['ZENODO', 'DATACITE'])
+  const [location, navigate] = useSearchParams()
+  const [sourcesChosen, setSources] = useState<string[]>(()=>{
+    const requested=(location.get('source')??'').split(',').filter(value=>Object.hasOwn(sources,value))
+    return requested.length?Array.from(new Set(requested)):['ZENODO','DATACITE']
+  })
   const [mode, setMode] = useState('7')
   const [start, setStart] = useState(''), [end, setEnd] = useState('')
   const [zone, setZone] = useState(Intl.DateTimeFormat().resolvedOptions().timeZone)
   const [historyPage, setHistoryPage] = useState(0)
-  const [location, navigate] = useSearchParams()
   const form = useRef<HTMLFormElement>(null)
   const cache = useQueryClient()
   const raw = new URLSearchParams({ sources: sourcesChosen.join(',') })
@@ -227,6 +231,7 @@ export function ScanConsole() {
       <h2>本次预览</h2>
       <Strategy plan={confirmed.plan} />
       {!confirmed.scanEnabled && <p className="notice">当前为只读模式。启动服务时启用写开关后可开始扫描。</p>}
+      {!!current && <p className="notice">已有采集任务，待它完成后可开始本次预览。</p>}
       <button disabled={!confirmed.scanEnabled || !!current || launch.isPending || launch.isError}
         type="button" onClick={() => launch.mutate(confirmed.id)}>主动开始扫描</button>
       {launch.isError && <Problem error={launch.error} />}
@@ -238,6 +243,9 @@ export function ScanConsole() {
       </div>
       <p className="mono">{data.id} · {data.triggerKind === 'WEB_MANUAL' ? '工作台手动接纳' : 'CLI 手动接纳'} {time(data.acceptedAt)}</p>
       <p>实际开始 {time(data.startedAt)} · 实际结束 {time(data.endedAt)}</p>
+      <Operation action="自主扫描" stage={states[data.state]??data.state} active={active(data)}
+        target={data.steps.map(step=>step.label).join('、')}
+        elapsed={data.startedAt&&data.endedAt?Math.max(0,Date.parse(data.endedAt)-Date.parse(data.startedAt)):null}/>
       <div aria-live="polite">{data.steps.map(step => <SourceResult key={step.source} step={step} current={active(data)}
         backfill={() => backfill(data.plan, [step.source])} />)}</div>
       <details><summary>查看本次窗口、关键词与查询条件</summary><Strategy plan={data.plan} /></details>

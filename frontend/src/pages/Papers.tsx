@@ -44,9 +44,12 @@ export function Papers() {
   const start = useMutation({mutationFn:() => request('paper-scans', shape({id:str}), {method:'POST', status:202}),
     retry:false, onSuccess:() => scans.refetch()})
   return <>
-    <Heading title="论文雷达"><button disabled={!scans.data?.scanEnabled || !scans.isSuccess || !!scans.data.active || start.isPending}
-      onClick={() => start.mutate()}>扫描 arXiv</button></Heading>
-    <p className="hint">按最近 7 天的首次提交时间发现预印本。窗口外旧论文的修订需另行查阅。</p>
+    <Heading title="论文雷达"><Link className="button" to="/scan-console?source=ARXIV">发现论文</Link></Heading>
+    <p className="hint">论文列表按已收录版本展示，首次提交和修订日期分别记录。</p>
+    <details className="legacy-tools"><summary>旧版 arXiv 扫描与运行记录</summary>
+    <p className="hint">旧入口按过去七天首次提交采集。更精确的时间窗可在自主扫描预览。</p>
+    <button disabled={!scans.data?.scanEnabled || !scans.isSuccess || !!scans.data.active || start.isPending}
+      onClick={() => start.mutate()}>扫描 arXiv</button>
     {scans.data && !scans.data.scanEnabled && <p>本机只读模式。扫描需以 --radar.web.scan-enabled=true 启动。</p>}
     {start.isError && <Problem error={start.error}/>}
     <Result query={scans}>{s => <section className="panel">
@@ -66,7 +69,7 @@ export function Papers() {
           <ul>{r.versionObservations.map(v => <li key={v.baseId + 'v' + v.version}>{v.baseId}v{v.version} · {v.kind}</li>)}</ul>
         </details>}
         <p>运行编号 {r.id}</p>
-      </details>)}</section>}</Result>
+      </details>)}</section>}</Result></details>
     <section className="panel"><h2>论文检索</h2>
       <form className="paper-filters" onSubmit={event => {event.preventDefault(); change('q',draft.trim())}}>
         <label>检索词<input value={draft} maxLength={200} onChange={e=>setDraft(e.target.value)} placeholder="题名、摘要或 arXiv 编号"/></label>

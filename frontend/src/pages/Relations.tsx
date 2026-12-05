@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request } from '../api/client'
 import { bool, list, nullable, num, shape, str, type Reader } from '../api/decode'
-import { External, Heading, Problem, Result, time } from '../components/Common'
+import { External, Heading, Operation, Problem, Result, time } from '../components/Common'
 
 /** 明确检查从本机服务取得的结构，保留未找到目标时的可空字段。 */
 const attempt = shape({ url: str, status: str })
@@ -62,7 +62,10 @@ function useRelationJob() {
   })
   const done = status.data && !status.data.active
   useEffect(() => { if (done) void cache.invalidateQueries({queryKey: ['relations']}) }, [cache, done, id])
-  return { start, status, busy: start.isPending || (!!id && !status.data && !status.isError) || !!status.data?.active }
+  const action = start.variables?.split('/').at(-1)
+  const title = action==='extract' ? '提取关联' : action==='enrich' ? '查询官方元数据'
+    : action==='verify' ? '核验关联' : '查询相关文献'
+  return { start, status, title, id, busy: start.isPending || (!!id && !status.data && !status.isError) || !!status.data?.active }
 }
 
 /** 证据中保存的 URL 由 External 按 HTTP(S) 规则展示，错误诊断只作为普通文本。 */
@@ -70,7 +73,8 @@ function Outcome({entry}: {entry: ReturnType<typeof event>}) {
   const {result: r} = entry
   return <div>
     <p>{states[r.state] ?? r.state} · {r.message} · {time(entry.finishedAt)}{r.added ? ' · 新增证据 ' + r.added : ''}</p>
-    {r.attempts.length > 0 && <ul>{r.attempts.map(a => <li key={a.url}>{a.status} · {a.url}</li>)}</ul>}
+    {r.attempts.length > 0 && <details><summary>平台请求诊断（{r.attempts.length}）</summary>
+      <ul>{r.attempts.map((a,i) => <li key={i}>{a.status} · {a.url}</li>)}</ul></details>}
     {r.works.length > 0 && <ul>{r.works.map((item,i) => <li key={item.identifier + i}>
       {works[item.kind] ?? item.kind} · {item.kind === 'LOCAL_TARGET' ?
         <Link to={item.url}>{item.identifier}</Link> : <External url={item.url} label={item.title || item.identifier}/>}
@@ -82,7 +86,7 @@ function JobStatus({job}: {job: ReturnType<typeof useRelationJob>}) {
   return <>
     {job.start.isError && <Problem error={job.start.error}/>}
     {job.status.isError && <Problem error={job.status.error}/>}
-    {job.busy && <p role="status">关联任务执行中</p>}
+    {job.busy && <Operation action={job.title} stage="正在执行" active id={job.id}/>}
     {job.status.data?.failure && <p role="alert">{job.status.data.failure}</p>}
     {job.status.data?.event && <div role="status"><Outcome entry={job.status.data.event}/></div>}
   </>
@@ -105,12 +109,12 @@ export function RelationPanel({kind, id, version = 0, title}: {
   const path = 'relations/nodes/' + kind + '/' + encodeURIComponent(id) + '/' + version
   const data = useRelationView(path + '?page=' + page, view)
   const job = useRelationJob()
-  return <section className="panel">
+  return <section className="panel" id="investigation-studies">
     <h2>关联科研资源</h2>
     <Link to={'/literature' + (title ? '?' + new URLSearchParams({title}) : '')}>查询相关文献</Link>
     <Result query={data}>{d => <>
       {d.benchmark && <p>仓库带有基准相关标签。</p>}
-      {!d.enabled && <p>本机只读模式。</p>}
+      {!d.enabled && <p>本机只读模式。启用写入后可以提取和核验关联。</p>}
       <div className="pager">
         <button disabled={!d.enabled || d.active || job.busy} onClick={()=>job.start.mutate(path + '/extract')}>查找关联</button>
         {d.official && <button disabled={!d.enabled || d.active || job.busy} onClick={()=>job.start.mutate(path + '/enrich')}>查询官方补充元数据</button>}
@@ -132,7 +136,8 @@ export function RelationPanel({kind, id, version = 0, title}: {
             <p>提取时间 {time(r.edge.extractedAt)}</p>
             {r.verification && <Outcome entry={r.verification}/>}
           </details>
-          {r.official && !r.target && <small>核验目标 {endpointLabel(r.official)}</small>}
+          {r.official && !r.target && <small>库内尚无对应记录。核验使用 {endpointLabel(r.official)}。</small>}
+          {!e.target && <p className="hint">原文未提供可核验的标识。可阅读出处后手动查询。</p>}
           <button disabled={!d.enabled || d.active || job.busy || !e.target}
             onClick={()=>job.start.mutate('relations/edges/' + r.edge.id + '/verify')}>核验关联</button>
         </article>

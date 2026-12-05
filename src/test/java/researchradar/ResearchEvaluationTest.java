@@ -119,4 +119,20 @@ class ResearchEvaluationTest {
         fact.put("path","/columns/0/absent");
         assertThrows(PlanHttp.Failure.class,()->ResearchEvaluation.validate(source,changed.toString()));
     }
+
+    /** 真实审计曾见有缺字段的 RQ 被标为可行。降为有条件可行时还须修正整体等级。 */
+    @Test void feasibilityRequiresEmptyMissingAndConsistentParent() throws Exception {
+        var source=snapshot();
+        var changed=answer(source.input());
+        var opportunity=((ObjectNode)changed.at("/opportunities/0")).put("feasibility","feasible");
+        var question=((ObjectNode)opportunity.at("/questions/0")).put("feasibility","feasible");
+        ((ObjectNode)question.at("/files/0")).putArray("missing").add("control_group");
+        var failure=assertThrows(PlanHttp.Failure.class,()->ResearchEvaluation.validate(source,changed.toString()));
+        assertEquals("所需字段缺失的 RQ 不能标为可行",failure.getMessage());
+        question.put("feasibility","conditional");
+        assertThrows(PlanHttp.Failure.class,()->ResearchEvaluation.validate(source,changed.toString()));
+        opportunity.put("feasibility","conditional");
+        assertDoesNotThrow(()->ResearchEvaluation.validate(source,changed.toString()));
+        assertTrue(ResearchEvaluation.instructions(source).contains("所有 files[].missing 均为 []"));
+    }
 }

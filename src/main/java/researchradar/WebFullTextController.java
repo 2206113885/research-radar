@@ -20,7 +20,7 @@ final class WebFullTextController implements AutoCloseable {
     /** 本进程最多一个在途任务。状态只对同一身份显示，重启后从库内证据恢复。 */
     private volatile Task task;
     /** 活跃状态用于轮询，终态诊断与已提交证据分别表示。 */
-    record Task(String id, int version, String stage, boolean active) {}
+    record Task(String id, int version, String stage, boolean active, Long elapsedMillis) {}
     /** 一个具体版本的同源 HTTP 投影。 */
     record View(FullTextStore.Detail detail, boolean enabled, Task task) {}
 
@@ -63,7 +63,7 @@ final class WebFullTextController implements AutoCloseable {
         if (d.verifiedPdfUrl()==null || !d.integrity().isEmpty())
             return ResponseEntity.status(409).body(new WebDto.Error("FULLTEXT_CONFLICT",
                     d.integrity().isEmpty() ? "该版本没有可信 PDF" : d.integrity()));
-        var accepted = new Task(id,v,"正在获取",true);
+        var accepted = new Task(id,v,"正在获取",true,null);
         task = accepted;
         worker.submit(() -> execute(id,v));
         return ResponseEntity.accepted().body(accepted);
@@ -71,11 +71,12 @@ final class WebFullTextController implements AutoCloseable {
 
     /** 完成后以数据库证据为准；未获得事务确认时引导重新核对。 */
     private void execute(String id,int v) {
+        long started = System.nanoTime();
         String message = "";
-        try { store.fetch(id,v,stage -> task = new Task(id,v,stage,true)); }
+        try { store.fetch(id,v,stage -> task = new Task(id,v,stage,true,null)); }
         catch (SQLException failure) { message = "全文数据库操作未确认，请核对缓存及数据库"; }
         catch (IOException | RuntimeException failure) { message = "全文处理失败，请核对缓存、版本和访问锁"; }
-        finally { task = new Task(id,v,message,false); }
+        finally { task = new Task(id,v,message,false,java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started)); }
     }
 
     /** 停机时中断工作，解析子进程由父任务负责终止。 */

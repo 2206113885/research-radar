@@ -48,6 +48,7 @@ class ScanConsoleIT extends PostgresTestSchema {
             assertEquals(ScanConsole.State.COMPLETE, zenodo.state());
             assertEquals(1, zenodo.result().added());
             assertEquals(1, zenodo.result().items().size());
+            assertEquals("/candidates/0", zenodo.result().items().getFirst().link(), "已提交来源应定位库内稳定候选号");
             assertEquals(plan.sources().getFirst().queries(), zenodo.result().requests());
             assertEquals(List.of("平台返回 HTTP 400"), first.steps().getLast().result().limits().stream()
                     .filter(s -> s.contains("HTTP")).toList());
@@ -216,7 +217,7 @@ class ScanConsoleIT extends PostgresTestSchema {
     /** 通过生产 all JAR 运行预览，核对不携带 Web 类也能启动统一 CLI。 */
     @Test void packagedCliPreviewsCustomIntervalWithoutDatabase() throws Exception {
         var javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var jar = Path.of("target/research-radar-0.4.9.1-all.jar").toAbsolutePath().toString();
+        var jar = Path.of("target/research-radar-0.4.10-all.jar").toAbsolutePath().toString();
         var log = directory.resolve("cli-preview.json");
         var builder = new ProcessBuilder(javaExecutable, "-jar", jar, "--scan-console", "--preview", "--sources",
                 "DATACITE,ARXIV", "--start", "2024-02-28T00:00:00Z", "--end", "2024-03-01T00:00:00Z")

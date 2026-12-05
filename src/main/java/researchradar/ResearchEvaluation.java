@@ -8,7 +8,7 @@ import java.util.*;
 
 /** 固定模板与程序化校验使用同一组枚举。通过校验只代表字段、引用和声明的精确值一致。 */
 final class ResearchEvaluation {
-    static final String TEMPLATE="research-opportunity-1";
+    static final String TEMPLATE="research-opportunity-2";
     static final Set<String> TYPES=Set.of("original_dataset","derived_dataset","benchmark","agent_trace","experiment_result",
             "replication","tool","infrastructure","outside_se","unknown");
     static final Set<String> DIRECTIONS=Set.of("empirical_se","msr","ai4se","agentic_se","testing","maintenance","evolution",
@@ -49,13 +49,20 @@ final class ResearchEvaluation {
                 }
                 classification.type: %s.
                 dimension 必须各一次: %s. level: %s. direction: %s. feasibility: %s.
-                每个选题含 2–4 个递进 RQ。RQ 的 refs 应包含所用 files 与 facts 的编号。files 只引用 LOCAL_EDA，
-                known 在该文件字段中按原拼写核对，missing 填该文件确实缺少的字段。可行 RQ 必须有实际支持的字段；
-                缺文件或缺关键字段的 RQ 用 conditional 或 unsuitable。允许把未来补充数据写在 risks。
+                每个选题含 2–4 个递进 RQ。优先写一个有证据支持的选题。先逐问核对字段，再确定选题的整体可行性。
+                RQ 的 refs 必须包含所用 files 和 facts 的编号。files 只引用 LOCAL_EDA；known 必须是该文件中原样出现的列名。
+                files[].missing 只列回答此 RQ 必需、当前文件确实缺少的字段。可选协变量写在 risks。
+                严格执行以下三个机械条件：
+                1. 单个 RQ 只有在至少一个 files[].known 非空且所有 files[].missing 均为 [] 时才能标为 feasible。
+                2. 任一 files[].missing 非空，或没有实际字段证据，则该 RQ 必须标为 conditional 或 unsuitable。
+                3. 只有每个 RQ 都是 feasible，选题才能标为 feasible。任一 RQ 是 conditional，整体不得为 feasible。
+                例如：已登记字段能够描述该分片时，用 "feasibility":"feasible" 和 "missing":[]；
+                比较依赖缺失的独立对照组时，用 "feasibility":"conditional" 和 "missing":["对照组标识"]。
                 对当前资料的精确数量只填写于 facts，每条 path 为证据 value 下的 JSON Pointer，
                 value 是该位置实际的数字（未知时 null）。不要把行、标识和数组元素等同于独立样本。
                 区分作者事实、资料提及、合理解释、待验证假设及平台缓存，保留估计的不确定性。
                 切勿声称已验证创新、接受概率或把没有结果字段的观察资料用于直接因果推断。
+                完成 JSON 后在返回前再逐项检查所有 feasible 的 RQ 的 missing 与 known，以及选题的整体可行性。
                 抽样或随机设计均记录种子 42。每项引用必须来自本次输入。inputHash 原样返回 %s。
                 """.formatted(sorted(TYPES),sorted(DIMENSIONS),sorted(LEVELS),sorted(DIRECTIONS),sorted(FEASIBILITY),source.hash());
     }

@@ -2,6 +2,7 @@
 import { ApiError } from '../api/client'
 import { Link } from 'react-router'
 import { candidate, health, page, run, runDetail } from '../api/contract'
+import { list, num, shape, str } from '../api/decode'
 import { useConfig, useRead } from '../api/queries'
 import { Badge, Heading, Refresh, Result, time } from '../components/Common'
 import { Metrics, StartScan, TaskView, useRegistry } from '../components/Monitoring'
@@ -13,10 +14,19 @@ export function Overview() {
   const newest = latest.data?.items[0]
   const id = newest?.startedAt ? newest.runId : undefined
   const event = useRead('runs/' + encodeURIComponent(id ?? ''), runDetail, !!id)
+  const paperCount = useRead('papers?size=1', shape({total:num}))
+  const repoCount = useRead('resources?size=1', shape({total:num}))
+  const recentScan = useRead('scan-console', shape({items:list(shape({id:str,state:str,acceptedAt:str}))}))
+  const lastScan = recentScan.data?.items[0]
   return <>
-    <Heading title="科研监控总览">
-      <div className="actions"><Refresh roots={['candidates','runs','health','config','scans']} /><StartScan /></div>
+    <Heading title="科研工作台">
+      <Link className="button primary-action" to="/scan-console">开始资源发现</Link>
     </Heading>
+    <nav className="home-actions" aria-label="研究入口">
+      <Link to="/library"><strong>查阅科研资料</strong><span>{paperCount.data?.total ?? '—'} 篇论文 · {repoCount.data?.total ?? '—'} 个仓库</span></Link>
+      <Link to="/research"><strong>查看研究机会</strong><span>复查评价报告与证据</span></Link>
+      <Link to="/my-research?tab=projects"><strong>继续研究项目</strong><span>打开收藏、资料与验证事项</span></Link>
+    </nav>
     <section className="summary-band">
       <div className="total">
         <h2>累计候选身份</h2>
@@ -63,7 +73,9 @@ export function Overview() {
           </div>}</Result>
         </section>
         <section className="panel padded">
-          <h2>监控来源</h2>
+          <h2>采集记录</h2>
+          {lastScan && <p><Link to={'/scan-console?task='+lastScan.id}>查看最近自主扫描</Link>
+            <br/><small>{time(lastScan.acceptedAt)}</small></p>}
           <Result query={config}>{c => <>
             {c.sources.map(s => <div key={s.channel} className="status-line">
               <b>{s.channel}</b>
@@ -74,5 +86,8 @@ export function Overview() {
         </section>
       </aside>
     </div>
+    <details className="legacy-tools"><summary>旧版采集入口</summary><Link to="/scans">扫描任务</Link>
+      <Refresh roots={['candidates','runs','health','config','scans','scan-console']}/><StartScan/>
+    </details>
   </>
 }

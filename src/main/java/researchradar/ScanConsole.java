@@ -183,8 +183,10 @@ final class ScanConsole {
                 && observed.valid() == observed.received();
         var items = run.consoleChanges.stream().map(change -> {
             var first = change.group().rows().getFirst().row();
+            var position = run.consolePositions.get(change.group().identity());
             return new Item(CandidateHistoryReport.name(change.group().identity()), first.titles().getFirst(),
-                    change.added() ? "新增" : change.unchanged() ? "重复" : "变化", null);
+                    change.added() ? "新增" : change.unchanged() ? "重复" : "变化",
+                    position == null ? null : "/candidates/" + position);
         }).toList();
         var result = new Result(observed.pages(), observed.attempts(), observed.received(),
                 counts == null ? null : counts.added(), counts == null ? null : counts.duplicates() + counts.trackedConfirmed(),

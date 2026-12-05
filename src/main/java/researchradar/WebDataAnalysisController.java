@@ -31,8 +31,8 @@ final class WebDataAnalysisController implements AutoCloseable {
         this.store=store; this.platforms=platforms; this.files=files; this.clock=clock; this.enabled=enabled;
     }
 
-    /** 完成状态携带可重查的事件类型，避免在轮询响应中反复发送数据。 */
-    record Job(String action,boolean active,String failure) {}
+    /** 完成状态携带可重查的事件类型与服务端实测耗时，避免在轮询响应中反复发送数据。 */
+    record Job(String action,boolean active,String failure,Long elapsedMillis) {}
     record Overview(boolean enabled,boolean busy,String importDirectory,DataAnalysisStore.View history) {}
 
     @GetMapping("/{kind}/{key}")
@@ -188,8 +188,9 @@ final class WebDataAnalysisController implements AutoCloseable {
     private synchronized boolean busy() { return active!=null; }
     private ResponseEntity<Map<String,UUID>> submit(String action,Work work) {
         UUID id=UUID.randomUUID();
+        long accepted=System.nanoTime();
         active=id;
-        recent.put(id,new Job(action,true,""));
+        recent.put(id,new Job(action,true,"",null));
         if (recent.size()>100) recent.remove(recent.keySet().iterator().next());
         worker.submit(() -> {
             String failure="";
@@ -198,7 +199,8 @@ final class WebDataAnalysisController implements AutoCloseable {
             catch (IOException issue) { failure=DataPlatforms.diagnosis(issue); }
             catch (SQLException | RuntimeException issue) { failure="任务或持久化结果未确认，请按编号核对历史"; }
             finally {
-                synchronized (this) { recent.put(id,new Job(action,false,failure)); active=null; }
+                long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-accepted);
+                synchronized (this) { recent.put(id,new Job(action,false,failure,elapsed)); active=null; }
             }
         });
         return ResponseEntity.accepted().body(Map.of("id",id));

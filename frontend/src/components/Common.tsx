@@ -4,7 +4,36 @@ import { useIsFetching, useQueryClient, type UseQueryResult } from '@tanstack/re
 import { ApiError } from '../api/client'
 import type { Identity } from '../api/contract'
 export function Problem({ error }: { error: Error }) {
-  return <p role="alert" className="notice error">{error instanceof ApiError && <b>{error.code} · </b>}{error.message}</p>
+  const code = error instanceof ApiError ? error.code : ''
+  const help = code === 'DATABASE_UNAVAILABLE' ? '确认本机 PostgreSQL 已启动，再重新读取。'
+    : code.endsWith('SCHEMA_NOT_READY') ? '请核对当前所连接的数据库和关系模型。'
+    : code === 'WRITE_FORBIDDEN' ? '确认工作台启用了本机写入，并从当前页面重新操作。'
+    : code === 'NOT_FOUND' ? '从所属资源的历史中核对记录、版本和编号。'
+    : code === 'PLAN_ERROR' ? '在设置中核对当前模型、连接和接收方。'
+    : code.endsWith('_ACTIVE') || code === 'ACTIVE' ? '等待当前任务完成后再提交。'
+    : undefined
+  return <div className="notice error">
+    <p role="alert">{error.message}</p>
+    {help && <p>{help}</p>}
+    {error instanceof ApiError && <details><summary>技术诊断</summary>
+      <code>{error.code} · HTTP {error.status}</code>
+    </details>}
+  </div>
+}
+
+/** 后台动作共享阶段反馈。只有已知时长才显示耗时，诊断编号留在展开区。 */
+export function Operation({ action, target, stage, active = false, elapsed, id, children }: {
+  action: string, target?: string, stage: string, active?: boolean, elapsed?: number | null,
+  id?: string, children?: ReactNode
+}) {
+  return <section className={'operation' + (active ? ' operation-active' : '')} aria-label={action}>
+    <div role="status" className="operation-summary"><strong>{action}</strong>
+      <span>{stage}{elapsed != null && ' · ' + (elapsed / 1000).toFixed(1) + ' 秒'}</span>
+    </div>
+    {target && <p>{target}</p>}
+    {children}
+    {id && <details><summary>任务编号</summary><code>{id}</code></details>}
+  </section>
 }
 export function Result<T>({ query, children }: { query: UseQueryResult<T, Error>, children: (data: T) => ReactNode }) {
   return <>
