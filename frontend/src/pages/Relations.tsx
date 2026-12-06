@@ -1,16 +1,15 @@
 // 详情页共用关联区域。提交时才发起本机任务，远端目标由服务根据标识构造。
 import { useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { request } from '../api/client'
+import { ApiError, request } from '../api/client'
 import { bool, list, nullable, num, shape, str, type Reader } from '../api/decode'
 import { External, Heading, Operation, Problem, Result, time } from '../components/Common'
+import { relationEvent as event, relationJob as job, relationOutcome } from '../api/relationJobs'
+import { trackTask } from '../components/WorkTasks'
+import { uuid } from '../api/knowledge'
 
 /** 明确检查从本机服务取得的结构，保留未找到目标时的可空字段。 */
-const attempt = shape({ url: str, status: str })
-const work = shape({ kind: str, identifier: str, title: str, url: str, stableId: str })
-const result = shape({ state: str, message: str, query: str, attempts: list(attempt), works: list(work), added: num })
-const event = shape({ id: str, action: str, source: str, edgeId: nullable(num), finishedAt: str, result })
 const origin = shape({ field: str, snapshot: str, pdfSha256: nullable(str), page: nullable(num) })
 const evidence = shape({ type: str, statement: str, raw: str, excerpt: str,
   target: nullable(shape({ kind: str, value: str, version: nullable(num) })), origin })
@@ -19,7 +18,6 @@ const row = shape({ edge: shape({ id: num, source: str, extractedAt: str, eviden
   state: str, verification: nullable(event), official: nullable(str) })
 const view = shape({ rows: list(row), hasNext: bool, benchmark: bool, official: nullable(str), active: bool, enabled: bool })
 const literature = shape({ events: list(event), active: bool, enabled: bool })
-const job = shape({ active: bool, event: nullable(event), failure: str })
 
 const types: Record<string,string> = {
   DATASET: '数据集关联声明', REPRODUCTION: '复现材料声明', HUB_DATASET: 'Hub 数据集关联声明',
@@ -48,24 +46,39 @@ function useRelationView<T extends {active: boolean}>(path: string, read: Reader
 }
 
 /** 轮询只读取已有任务。终态刷新关系列表和查询历史，POST 本身不自动重试。 */
-function useRelationJob() {
-  const [id, setId] = useState('')
+function useRelationJob(target:string) {
+  const [params,setParams]=useSearchParams()
+  const location=useLocation()
+  const linked=params.get('relationJob')??''
+  const id=uuid(linked)?linked:''
   const cache = useQueryClient()
   const status = useQuery({
     queryKey: ['relation-job', id], enabled: !!id,
     queryFn: ({signal}) => request('relations/jobs/' + id, job, {signal}),
-    refetchInterval: query => query.state.data?.active ? 800 : false
+    refetchInterval: query => query.state.data?.active ? 800 : false, retry:false
   })
   const start = useMutation({
     mutationFn: (path: string) => request(path, shape({id: str}), {method: 'POST', status: 202}),
-    retry: false, onSuccess: task => setId(task.id)
+    retry:false, onSuccess:(task,path)=>{
+      const next=new URLSearchParams(location.search);next.set('relationJob',task.id)
+      if(location.pathname!=='/literature') next.set('step','studies')
+      trackTask({kind:'relation',id:task.id,action:actionTitle(path),target,
+        href:location.pathname+'?'+next,record:'relations/jobs/'+task.id})
+      setParams(next,{replace:true,preventScrollReset:true})
+    }
   })
   const done = status.data && !status.data.active
   useEffect(() => { if (done) void cache.invalidateQueries({queryKey: ['relations']}) }, [cache, done, id])
-  const action = start.variables?.split('/').at(-1)
-  const title = action==='extract' ? '提取关联' : action==='enrich' ? '查询官方元数据'
-    : action==='verify' ? '核验关联' : '查询相关文献'
-  return { start, status, title, id, busy: start.isPending || (!!id && !status.data && !status.isError) || !!status.data?.active }
+  const title=actionTitle(start.variables??status.data?.event?.action??'')
+  const uncertain=status.error instanceof ApiError&&status.error.status===404
+  return {start,status,title,id,uncertain,busy:start.isPending||!!id&&!status.data&&!status.isError||!!status.data?.active}
+}
+
+/** 由操作路径或登记事件决定动作名称，查询文字和平台参数无需保存进任务中心。 */
+function actionTitle(path:string) {
+  const action=path.split('/').at(-1)
+  return action==='extract'?'提取关联':action==='enrich'?'查询官方元数据':
+    action==='verify'?'核验关联':action==='literature'||path.startsWith('relations/literature/')?'查询相关文献':'关联与文献任务'
 }
 
 /** 证据中保存的 URL 由 External 按 HTTP(S) 规则展示，错误诊断只作为普通文本。 */
@@ -85,10 +98,13 @@ function Outcome({entry}: {entry: ReturnType<typeof event>}) {
 function JobStatus({job}: {job: ReturnType<typeof useRelationJob>}) {
   return <>
     {job.start.isError && <Problem error={job.start.error}/>}
-    {job.status.isError && <Problem error={job.status.error}/>}
+    {job.status.isError&&!job.uncertain && <Problem error={job.status.error}/>}
+    {job.uncertain&&<p role="status">结果待确认。暂未查到已登记结果，可以重新读取此任务。</p>}
+    {job.uncertain&&<button onClick={()=>void job.status.refetch()}>重新读取任务</button>}
     {job.busy && <Operation action={job.title} stage="正在执行" active id={job.id}/>}
-    {job.status.data?.failure && <p role="alert">{job.status.data.failure}</p>}
-    {job.status.data?.event && <div role="status"><Outcome entry={job.status.data.event}/></div>}
+    {job.status.data?.failure && <p role="alert">结果待确认 · {job.status.data.failure}</p>}
+    {job.status.data?.event && <div role="status"><strong>{relationOutcome(job.status.data)} · 持久记录已登记</strong>
+      <Outcome entry={job.status.data.event}/></div>}
   </>
 }
 
@@ -114,7 +130,7 @@ export function RelationPanel({kind, id, version = 0, title}: {
   const [page, setPage] = useState(0)
   const path = 'relations/nodes/' + kind + '/' + encodeURIComponent(id) + '/' + version
   const data = useRelationView(path + '?page=' + page, view)
-  const job = useRelationJob()
+  const job = useRelationJob(title??kind+':'+id)
   return <section className="panel" id="investigation-studies">
     <h2>关联科研资源</h2>
     <Link to={'/literature' + (title ? '?' + new URLSearchParams({title}) : '')}>查询相关文献</Link>
@@ -166,7 +182,7 @@ export function Literature() {
   const [mode, setMode] = useState(params.has('title') ? 'title' : 'keywords')
   const [term, setTerm] = useState(params.get('title') ?? '')
   const history = useRelationView('relations/literature', literature)
-  const task = useRelationJob()
+  const task = useRelationJob('Crossref')
   return <>
     <Heading title="相关文献查询"/>
     <section className="panel">

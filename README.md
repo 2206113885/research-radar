@@ -1,20 +1,20 @@
 # Research Radar 科研雷达
 
-## V0.4.10.1 科研调查工作空间
+## V0.4.10.2 固定版本与任务回读
 
-从「科研资源库」打开论文、数据集或仓库。调查页面按概览、关联研究、全文或数据分析、评价与研究计划分阶段展示。切换阶段和刷新时，当前对象、固定观察、报告及任务通过地址恢复。点击报告中的证据编号可展开实际发送的内容，有可定位的历史时可以打开原登记记录。
+从资料详情选择「固定此快照」或「固定此观察」，再进入数据与分析。Zenodo 按快照中的记录号、具体 DOI 和版本标签核对当前公开清单。DataCite 核对 DOI 元数据，并提示其文件边界。数据分析历史可跨版本查看，步骤摘要分别显示当前、其他或无法确认版本的分析。
 
-打开 EDA 后可以直接用该报告准备评价。工作台按登记文件查原清单，依据平台字段匹配元数据，推荐有明确对应关系的论文证据。核对后自主选择。Hugging Face 的固定观察能查询对应提交的清单。GitHub 旧观察缺少提交 SHA 时，可查既有报告，也可以回到当前仓库获取新的清单。
+切换版本会清理前一版本在页面中的报告和评价选择。已接纳的文件、分析与关联任务仍可由「任务中心」打开。相关文献查询的候选和核验状态分开显示，失败记录可以回读。
 
 使用关系模型 11，并确认数据库环境变量指向预期库后，在项目工作目录启动。
 
 ```sh
-java -jar target/research-radar-0.4.10.1-web.jar
-# 已获批准启用本机写入时才追加下面的参数。
-java -jar target/research-radar-0.4.10.1-web.jar --radar.web.scan-enabled=true
+java -jar target/research-radar-0.4.10.2-web.jar
+# 已获批准启用该运行环境的写入时才追加参数。
+java -jar target/research-radar-0.4.10.2-web.jar --radar.web.scan-enabled=true
 ```
 
-默认访问 `http://127.0.0.1:8080/`。在「任务中心」可以查看自主扫描及本浏览器接纳的调查任务。抓取、分析和推理由用户主动发起。旧路由仍可直接访问。 [问题修复记录](docs/reports/V0.4.10.1-product-audit.md) · [工作流和截图](docs/reports/V0.4.10.1-workflow-review.md) · [开发报告](docs/reports/V0.4.10.1.md)
+默认访问 `http://127.0.0.1:8080/`。正式启用须先经过项目作者确认，具体步骤见本地操作单。 [开发报告、截图与切换摘要](docs/reports/V0.4.10.2.md)
 
 Research Radar 在本机工作台跟踪 Zenodo 与 DataCite 数据集、arXiv 预印本，以及 GitHub 和 Hugging Face 上的科研资源。数据集扫描生成跨轮简报；论文可按具体版本读取 PDF 和逐页证据；仓库保留每次观察的元数据与查询依据。
 
@@ -35,9 +35,9 @@ Research Radar 在本机工作台跟踪 Zenodo 与 DataCite 数据集、arXiv �
 点击「预览扫描策略」，核对词表、平台时间字段、查询数和每查询页数上限。点击「主动开始扫描」后，来源依次运行并独立记录执行结果。来源列表显示新增、重复和变化的身份明细，数据集来源可沿旧运行编号打开简报。对失败或有限覆盖的来源，可点击「补采此来源」回填窗口和来源，缩小区间后再次预览并主动确认。范围历史记录已执行的查询及其限制，预览不会发出平台请求。
 
 ```sh
-java -jar target/research-radar-0.4.10.1-web.jar --radar.web.scan-enabled=true
-java -jar target/research-radar-0.4.10.1-all.jar --scan-console --preview --sources ZENODO,DATACITE --days 7
-java -jar target/research-radar-0.4.10.1-all.jar --scan-console --execute --sources DATACITE \
+java -jar target/research-radar-0.4.10.2-web.jar --radar.web.scan-enabled=true
+java -jar target/research-radar-0.4.10.2-all.jar --scan-console --preview --sources ZENODO,DATACITE --days 7
+java -jar target/research-radar-0.4.10.2-all.jar --scan-console --execute --sources DATACITE \
   --start 2026-11-25T00:00:00.000Z --end 2026-12-01T23:59:59.999Z
 ```
 
@@ -62,7 +62,7 @@ CLI 的 `--start` 和 `--end` 也可传日期，并同时指定 `--zone Asia/Sha
 
 ## 检查数据集结构与统计
 
-数据集候选及科研资源详情中的「数据分析」区域适用于 PostgreSQL 模型 8 至 11。用 `java -jar target/research-radar-0.4.10.1-web.jar --radar.web.scan-enabled=true` 启动后可以创建清单、登记文件及运行分析。已保存的报告可以在只读模式查阅。
+数据集候选及科研资源详情中的「数据分析」区域适用于 PostgreSQL 模型 8 至 11。用 `java -jar target/research-radar-0.4.10.2-web.jar --radar.web.scan-enabled=true` 启动后可以创建清单、登记文件及运行分析。已保存的报告可以在只读模式查阅。
 
 1. 主动查询文件清单。Zenodo 按具体记录 DOI，GitHub 按数字仓库 ID 和选定的 commit，Hugging Face 按入库 revision 或查询时确认的 commit。查看清单的版本、校验值、覆盖限制和原始响应。
 2. Hub 数据集可以另查 Dataset Viewer 并选择 Config 与 Split。其大小、字段和预计算统计由平台提供。工作台会标明 Viewer 结果缺少原仓库 revision 绑定。

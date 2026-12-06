@@ -102,6 +102,9 @@ class DataPlatformsTest {
                 "files":[{"key":"metrics.csv","size":17,"checksum":"md5:original"}]}
                 """));
         var record=new DataPlatforms.Target(DataPlatforms.ZENODO,"11","","","10.5281/zenodo.11");
+        assertEquals(record,HistoryDatabase.JSON.readValue("""
+                {"platform":"Zenodo","id":"11","path":"","revision":"","doi":"10.5281/zenodo.11"}
+                """,DataPlatforms.Target.class));
         var result=platforms.inventory(record);
         assertTrue(result.revision().contains("v2"));
         assertEquals("cc-by-4.0",result.license());
@@ -109,6 +112,33 @@ class DataPlatformsTest {
         assertEquals("csv",result.files().getFirst().format());
         assertTrue(platforms.inventory(new DataPlatforms.Target(DataPlatforms.ZENODO,"11","","",
                 "10.5281/zenodo.10")).files().isEmpty());
+        var fixed=platforms.inventory(new DataPlatforms.Target(DataPlatforms.ZENODO,"11","","","10.5281/zenodo.11","0:0","v2"));
+        assertEquals(fixed.target(),HistoryDatabase.JSON.readValue(
+                HistoryDatabase.JSON.writeValueAsString(fixed.target()),DataPlatforms.Target.class));
+        assertEquals(1,fixed.files().size());
+        assertTrue(fixed.limits().stream().anyMatch(limit->limit.contains("采集当日")));
+        var wrong=platforms.inventory(new DataPlatforms.Target(DataPlatforms.ZENODO,"11","","","10.5281/zenodo.11","0:0","v1"));
+        assertEquals("",wrong.revision());
+        assertTrue(wrong.files().isEmpty());
+        assertTrue(wrong.limits().stream().anyMatch(limit->limit.contains("版本标签")));
+        assertEquals(200,wrong.evidence().getFirst().httpStatus());
+    }
+
+    /** DataCite 只核对选定 DOI 的元数据版本。查到了版本也没有可绑定的文件。 */
+    @Test void fixedDataCiteChecksDoiAndVersionWithoutProducingFileProof() throws Exception {
+        server.createContext("/dois/10.1234/abc",ex->reply(ex,200,"""
+                {"data":{"id":"10.1234/abc","attributes":{"doi":"10.1234/ABC","version":"v1"}}}
+                """));
+        var target=new DataPlatforms.Target(DataPlatforms.DATACITE,"10.1234/ABC","","","10.1234/ABC","1:2","v1");
+        var result=platforms.inventory(target);
+        assertEquals(200,result.evidence().getFirst().httpStatus());
+        assertTrue(result.files().isEmpty());
+        assertEquals("",result.revision());
+        assertTrue(result.limits().stream().anyMatch(limit->limit.contains("已核对")));
+        var mismatch=platforms.inventory(new DataPlatforms.Target(
+                DataPlatforms.DATACITE,target.id(),"","",target.doi(),"1:2","v2"));
+        assertTrue(mismatch.limits().stream().anyMatch(limit->limit.contains("不一致")));
+        assertTrue(mismatch.files().isEmpty());
     }
 
     @Test void viewerRetainsPartialPendingAndFailureAndBlocksGatedAccess() throws Exception {

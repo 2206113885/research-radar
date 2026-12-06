@@ -354,6 +354,7 @@ test('会员模型与科研分析', async ({page})=>{
   const wrong=new URL(opened).searchParams.get('analysis')
   await page.goto('/papers/2612.01234/2?step=analysis&analysis='+wrong)
   await expect(page.getByRole('alert')).toContainText('此报告不属于当前论文版本')
+  await expect(page.getByRole('navigation',{name:'调查步骤'})).toContainText('其他版本已有分析')
   await expect(page.getByRole('button',{name:/查看第 .* 页原文/})).toHaveCount(0)
 })
 
@@ -507,6 +508,15 @@ test('科研资源扫描、分页与卡片证据',async ({page,request})=>{
   await page.getByRole('button',{name:'检索',exact:true}).click()
   await expect(page.getByText('共 1 条 · 第 1 页')).toBeVisible()
   await page.getByRole('link',{name:'fixture/bench-12'}).click()
+  const detailPath=new URL(page.url()).pathname
+  // 固定仓库观察时清理仅属于先前观察的报告和评价草稿。
+  await page.goto(detailPath+'?step=overview&q=bench-12&report=borrowed&evidenceKeys=stale&evidenceVersion=m123')
+  await page.getByText(/· 首次发现$/).click()
+  await page.getByRole('link',{name:'固定此观察'}).click()
+  const pinned=new URL(page.url()).searchParams
+  expect(pinned.has('observation')).toBeTruthy()
+  for(const field of ['report','evidenceKeys','evidenceVersion']) expect(pinned.has(field)).toBeFalsy()
+  await page.getByRole('link',{name:'返回最新观察'}).click()
   await page.getByText('数据集卡片元数据',{exact:true}).click()
   await expect(page.locator('pre').first()).toContainText('<script>fixture</script>')
   await expect(page.getByRole('link',{name:'查看原始仓库'})).toHaveAttribute('href','https://huggingface.co/datasets/fixture/bench-12')
@@ -530,6 +540,13 @@ test('关联科研资源的证据与双向导航', async ({page,request}) => {
   await mention.getByText('查看原始证据').click()
   await expect(mention.getByText('原始标识 https://doi.org/10.2/ÄA')).toBeVisible()
   await mention.getByRole('button',{name:'核验关联'}).click()
+  await expect(page.getByRole('status').getByText(/本机目标身份已找到/)).toBeVisible()
+  // 从无关页面打开已登记核验，重新进入原论文的关联阶段。
+  await page.getByRole('link',{name:'科研工作台',exact:true}).click()
+  await page.locator('.work-tasks>summary').click()
+  const verification=page.locator('.work-tasks').getByRole('link',{name:/核验关联/})
+  await expect(verification).toContainText('持久记录已登记')
+  await verification.click()
   await expect(page.getByRole('status').getByText(/本机目标身份已找到/)).toBeVisible()
   await mention.getByRole('link',{name:'查看库内目标'}).click()
   await expect(page.getByText(/入向.*paper:2612.01234:1/)).toBeVisible()
@@ -563,6 +580,17 @@ test('数据分析与双格式导出', async ({page}) => {
     const download = await pending
     expect(await download.failure()).toBeNull()
   }
+  // 登记一个无法解析的本机文件。已保存失败报告必须保留失败终态。
+  await writeFile(resolve(process.env.RADAR_BROWSER_DIRECTORY!,'private/datasets/import/bad-profile.jsonl'),'not JSON\n')
+  await page.goto('/candidates/0?snapshot=0%3A0&step=data')
+  await page.getByText('从本机导入数据文件',{exact:true}).click()
+  await page.getByLabel('导入文件',{exact:true}).selectOption('bad-profile.jsonl')
+  await page.getByRole('button',{name:'登记本地文件'}).click()
+  await page.getByRole('button',{name:'启动 EDA'}).click()
+  await expect(page.getByText('这次分析未生成可用统计。')).toBeVisible({timeout:20_000})
+  await page.getByRole('link',{name:'科研工作台',exact:true}).click()
+  await page.locator('.work-tasks>summary').click()
+  await expect(page.locator('.work-tasks').getByRole('link',{name:/运行 EDA/}).first()).toContainText('分析失败 · 持久记录已登记')
 })
 
 // 真实浏览器通过同一 Web JAR 提交一次推理，等待数据库中的结构化终态并复查导出。

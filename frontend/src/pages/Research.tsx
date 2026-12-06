@@ -8,9 +8,11 @@ import { useAi, settings } from '../api/analysis'
 import { bool, list, nullable, num, object, shape, str } from '../api/decode'
 import { Heading, Operation, Problem, Result, shortFingerprint } from '../components/Common'
 import { trackTask } from '../components/WorkTasks'
+import { versionScope } from '../api/investigationScope'
 
 const option=shape({key:str,type:str,title:str,version:str,limit:str})
-const catalog=shape({versions:list(option),options:list(option),recommendedVersion:nullable(str),recommended:list(str),notice:str})
+const catalog=shape({versions:list(option),options:list(option),recommendedVersion:nullable(str),recommended:list(str),
+  incompatible:list(str),notice:str})
 const preview=shape({id:str,evidence:str,sha256:str,provider:str,recipient:str,model:str,protocol:str,template:str,instructions:str,expiresAt:str})
 const task=shape({id:str,active:bool,stage:str})
 const entry=shape({id:str,resource:str,version:str,provider:str,recipient:str,requestedModel:str,actualModel:nullable(str),
@@ -72,18 +74,16 @@ function EvidenceChoices({options, selected, busy, choose}: {
 }
 
 /** 确认证据生成后只能提交该预览，选择变化时清除旧预览。 */
-function Prepare({owner,evidence,onHistory}:{owner:string,evidence:string,onHistory:(id:string)=>void}) {
+function Prepare({owner,evidence,fixed='',onHistory}:{owner:string,evidence:string,fixed?:string,onHistory:(id:string)=>void}) {
   const path='research/sources/'+owner.replace(':','/')
   const ai=useAi(),client=useQueryClient()
   const location=useLocation()
   const [params,setParams]=useSearchParams()
   const initial=params.get('evidenceVersion')??''
-  const observation=params.get('observation'), snapshot=params.get('snapshot')
-  const fixed=observation&&/^[0-9]+$/.test(observation)?'m'+observation:
-    snapshot&&/^[0-9]+:[0-9]+$/.test(snapshot)?'m'+snapshot.replace(':','-'):''
-  // 固定 EDA 优先按原清单定位，避免详情页恰好打开的观察覆盖报告归属。
+  // 作用域显式固定时，先让报告证据接受其中的版本校验，无作用域时沿用 EDA 锚点推荐。
   const draft=params.get('evidenceKeys')
-  const [version,updateVersion]=useState(/^m[0-9]+(?:-[0-9]+)?$/.test(initial)?initial:evidence?'':fixed)
+  const [chosenVersion,updateVersion]=useState(/^m[0-9]+(?:-[0-9]+)?$/.test(initial)?initial:'')
+  const version=fixed||chosenVersion
   const [selected,updateSelected]=useState(draft===null?(evidence?[evidence]:[]):draft===''?[]:draft.split(','))
   function setDraft(key:string,value:string) {
     setParams(previous=>{const next=new URLSearchParams(previous);next.set(key,value);return next},
@@ -122,20 +122,26 @@ function Prepare({owner,evidence,onHistory}:{owner:string,evidence:string,onHist
     <Result query={options}>{data=>{
       const effective=version || data.recommendedVersion || (evidence?'':data.versions[0]?.key) || ''
       const unresolved=selected.filter(key=>!data.options.some(item=>item.key===key))
+      const incompatible=selected.filter(key=>data.incompatible.includes(key))
       const recommended=data.recommended.filter(key=>!selected.includes(key))
       return <>
       {data.notice && <p className="notice">{data.notice}</p>}
       {!!version&&!data.versions.some(item=>item.key===version)&&<p className="notice error" role="alert">指定的元数据历史不存在，请选择当前对象的有效快照。</p>}
-      <label>资源元数据版本 <select aria-label="资源元数据版本" disabled={busy} value={effective}
+      <label>资源元数据版本 <select aria-label="资源元数据版本" disabled={busy||!!fixed} value={effective}
         onChange={e=>{setVersion(e.target.value);setCurrent(null)}}>
         <option value="" disabled>请选择对应的元数据版本</option>
         {data.versions.map(v=><option key={v.key} value={v.key}>{v.title} · {shortFingerprint(v.version)}</option>)}
       </select></label>
+      {fixed&&<p className="hint">当前调查固定了元数据版本。可以回到资源标题切换版本。</p>}
       <h3>选择已有证据</h3>
       <p>已选 {selected.length} 项。逐项核对版本、范围和使用许可。</p>
       {unresolved.map(key=><div className="notice error" key={key} role="alert">
         无法在当前资源中核实证据 <code>{key}</code>。请核对历史来源，或明确移除后再预览。{' '}
         <button disabled={busy} onClick={()=>{setSelected(selected.filter(value=>value!==key));setCurrent(null)}}>移除此选择</button>
+      </div>)}
+      {incompatible.map(key=><div className="notice error" key={key} role="alert">
+        {data.options.find(item=>item.key===key)?.title} 的文件修订与当前元数据不符。可查阅原报告，或在预览前移除。{' '}
+        <button disabled={busy} onClick={()=>setSelected(selected.filter(value=>value!==key))}>移除不匹配证据</button>
       </div>)}
       {recommended.length>0 && <div className="evidence-recommendations"><h4>与当前版本相关的已登记证据</h4>
         {data.options.filter(option=>recommended.includes(option.key)).map(o=><div key={o.key}>
@@ -156,7 +162,7 @@ function Prepare({owner,evidence,onHistory}:{owner:string,evidence:string,onHist
         </select></label>
         <Link to="/ai">连接账户及加载模型目录</Link>
       </div>}
-      <button className="primary-action" disabled={!ready||busy||options.isPlaceholderData||!data.versions.some(item=>item.key===effective)||unresolved.length>0} onClick={()=>prepare.mutate(new URLSearchParams({
+      <button className="primary-action" disabled={!ready||busy||options.isPlaceholderData||!data.versions.some(item=>item.key===effective)||unresolved.length>0||incompatible.length>0} onClick={()=>prepare.mutate(new URLSearchParams({
         version:effective,selection:selected.join(','),
       }))}>预览待发送证据</button>
       {!ready && <p>{reason} <Link to="/ai">打开模型设置</Link></p>}
@@ -257,7 +263,7 @@ function ReportEvidence({raw}:{raw:string}) {
   </section>
 }
 
-function Review({id,owner}:{id:string,owner?:string}) {
+function Review({id,owner,fixed=''}:{id:string,owner?:string,fixed?:string}) {
   const client=useQueryClient()
   const data=useQuery({queryKey:['research-report',id],queryFn:({signal})=>request('research/history/'+id,report,{signal})})
   const status=useQuery({queryKey:['research-job',id],queryFn:({signal})=>request('research/jobs/'+id,task,{signal}),retry:false,
@@ -274,6 +280,8 @@ function Review({id,owner}:{id:string,owner?:string}) {
     : <article className="evaluation-document">
     <header className="document-header"><small>{label(status.data?.active?status.data.stage:r.entry.status)}</small>
       <h2>科研价值报告</h2><p>{r.entry.actualModel ?? r.entry.requestedModel} · {new Date(r.entry.startedAt).toLocaleString()}</p>
+      {fixed&&<p className="hint">{reportScope(r.evidence)===fixed?'报告使用当前固定的元数据。':
+        '正在查阅历史评价。其原始元数据版本与当前固定选择不同或无法确认。'}</p>}
       {r.evaluation&&<div className="verdict"><h3>核心判断</h3><p>{r.evaluation.decision}</p></div>}
       <div className="actions"><a download={id+'.md'} href={'/api/v1/research/history/'+id+'?format=markdown'}>导出 Markdown</a>
         <KnowledgeActions kind="EVALUATION" identity={id} label="科研评价报告"/></div>
@@ -329,12 +337,22 @@ function Review({id,owner}:{id:string,owner?:string}) {
   </article>}</Result>
 }
 
+/** 快照键按实际发送证据恢复，避免从可读标题比较版本。 */
+function reportScope(evidence:string) {
+  try {
+    const saved=list(evidenceRow)(object(JSON.parse(evidence)).evidence).find(row=>row.type==='METADATA')
+    const match=saved?.record.match(/^(?:resource_observation|metadata_snapshot):\d+\/(\d+(?:-\d+)?)$/)
+    return match?'m'+match[1]:''
+  } catch { return '' }
+}
+
 /** 数据、评价、研究计划留在同一对象的 URL 下。保留原独立的评价历史入口供跨资源检索。 */
 export function InvestigationEvaluation({kind,id}:{kind:'resource'|'candidate',id:string}) {
   const [params,setParams]=useSearchParams()
   const owner=kind+':'+id
   const selected=params.get('report')??''
   const evidence=fixedEda(params.get('evidence'))
+  const fixed=versionScope(kind,params).metadata
   const filter=new URLSearchParams({owner,page:params.get('evaluationPage')??'0'}).toString()
   const entries=useQuery({queryKey:['research-history',filter],queryFn:({signal})=>request('research/history?'+filter,history,{signal})})
   function change(key:string,value:string) {
@@ -347,8 +365,9 @@ export function InvestigationEvaluation({kind,id}:{kind:'resource'|'candidate',i
   return <>
     {selected ? <>
       <button onClick={()=>change('report','')}>返回证据准备</button>
-      <Review key={selected} id={selected} owner={owner}/>
-    </> : <Prepare key={owner+evidence} owner={owner} evidence={evidence} onHistory={report=>change('report',report)}/>}
+      <Review key={selected} id={selected} owner={owner} fixed={fixed}/>
+    </> : <Prepare key={owner+':'+fixed+':'+evidence} owner={owner} evidence={evidence} fixed={fixed}
+      onHistory={report=>change('report',report)}/>}
     <details className="panel research-history" open={selected?undefined:true}>
       <summary>当前对象的评价历史</summary>
       <Result query={entries}>{data=>data.entries.length?<ul>{data.entries.map(row=><li key={row.id}>

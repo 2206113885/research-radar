@@ -38,9 +38,12 @@ final class WebDataAnalysisController implements AutoCloseable {
     @GetMapping("/{kind}/{key}")
     Overview list(@PathVariable("kind") String kind,@PathVariable("key") String key,
                   @RequestParam(name="page",defaultValue="0") String page,
-                  @RequestParam(name="observation",defaultValue="") String observation) throws SQLException,IOException {
+                  @RequestParam(name="observation",defaultValue="") String observation,
+                  @RequestParam(name="snapshot",defaultValue="") String snapshot,
+                  @RequestParam(name="report",required=false) UUID report) throws SQLException,IOException {
         return new Overview(enabled,busy(),DataFiles.IMPORT_DIRECTORY,
-                store.view(owner(kind,key),WebService.number(page),observation.isEmpty()?null:observationSequence(observation)));
+                store.view(owner(kind,key),WebService.number(page),observation.isEmpty()?null:observationSequence(observation),
+                        snapshot.isEmpty()?null:DataAnalysisStore.Snapshot.parse(snapshot),report));
     }
 
     @GetMapping("/imports")
@@ -86,7 +89,20 @@ final class WebDataAnalysisController implements AutoCloseable {
             throws SQLException,IOException {
         if (active!=null) return conflict();
         var owner=owner(kind,key);
-        var target=at(observation==null?store.targets(owner):store.fixedTargets(owner,observationSequence(observation)),index);
+        return inventory(owner,at(observation==null?store.targets(owner):store.fixedTargets(owner,observationSequence(observation)),index));
+    }
+
+    /** 固定快照只使用库内记录号、具体 DOI 和版本标签，沿用同一空 POST 写入边界。 */
+    @PostMapping("/{kind}/{key}/manifest/{index}/snapshot/{source}/{number}")
+    synchronized ResponseEntity<?> snapshotManifest(@PathVariable("kind") String kind,@PathVariable("key") String key,
+            @PathVariable("index") int index,@PathVariable("source") String source,@PathVariable("number") String number)
+            throws SQLException,IOException {
+        if (active!=null) return conflict();
+        var owner=owner(kind,key);
+        return inventory(owner,at(store.fixedTargets(owner,DataAnalysisStore.Snapshot.parse(source+":"+number)),index));
+    }
+
+    private ResponseEntity<?> inventory(RelationSources.Node owner,DataPlatforms.Target target) {
         return submit("manifest",id -> store.inspection(owner.key(),id,"manifest",clock.instant(),platforms.inventory(target)));
     }
 

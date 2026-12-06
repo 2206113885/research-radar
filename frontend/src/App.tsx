@@ -62,7 +62,7 @@ function Layout() {
       </Link>)}</nav>
       <div className="side-foot">
         <span className="dot" /> 本机工作台
-        <small>V0.4.10.1</small>
+        <small>V0.4.10.2</small>
       </div>
     </aside>
     <div className="workspace">

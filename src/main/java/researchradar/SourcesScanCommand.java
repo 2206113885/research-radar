@@ -87,7 +87,7 @@ record SourcesScanCommand(DatasetSource first, DatasetSource second, Path keywor
     /** 配置由入口固定，逐页采集与事务处理不再读取词表。 */
     private static int scanConfigured(ScanWindow window, PrintStream out, PrintStream err, HistoryRepository store,
                                       Clock clock, ScanRun run, List<DatasetSource> selected, KeywordConfig config) {
-        out.println("Research Radar V0.4.10.1 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
+        out.println("Research Radar V0.4.10.2 | " + (store == null ? "双源有界分页只读预览" : "双源推荐候选扫描"));
         out.println("UTC 闭区间：" + window.start() + " 至 " + window.end());
         out.println("关键词配置来源：" + config.source());
         var keywords = config.filter().keywords();

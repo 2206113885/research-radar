@@ -18,7 +18,8 @@ final class ResearchEvidenceStore {
     ResearchEvidenceStore(ResearchOpportunityStore store) { this.store=store; }
 
     /** 元数据独立选择；可选证据包含本机关系及研究者主动加入的文献条目。 */
-    record Catalog(List<Option> versions,List<Option> options,String recommendedVersion,List<String> recommended,String notice) {}
+    record Catalog(List<Option> versions,List<Option> options,String recommendedVersion,List<String> recommended,
+                   List<String> incompatible,String notice) {}
     private record Material(List<Item> metadata,Map<String,Item> options) {}
     private record Binding(String inspection,ManifestData manifest) {}
 
@@ -41,6 +42,7 @@ final class ResearchEvidenceStore {
             String notice=anchor.isEmpty()?"":!material.options().containsKey(anchor)?"找不到属于当前资源的可用 EDA 报告。":
                     binding==null?"该文件未绑定平台清单。请人工选择对应元数据并核对来源。":
                     recommended==null?"已定位固定清单。当前历史没有可自动核实的元数据版本，请核对后选择。":
+                    !version.isEmpty()&&!version.equals(recommended)?"已找到报告对应的历史观察，请核对与当前元数据的版本关系。":
                     "已按固定文件及清单定位对应元数据。关联论文仍需核对其研究范围。";
             String current=version.isEmpty()?anchor.isEmpty()?material.metadata().getFirst().option().key():recommended:version;
             String origin=current==null?"":snapshotOrigin(node,current);
@@ -63,8 +65,12 @@ final class ResearchEvidenceStore {
                     || item.owner().matches(java.util.regex.Pattern.quote(paper)+":[0-9]+")))
                 if (suggestions.size()<4 && Set.of("PAPER_ABSTRACT","PAPER_ANALYSIS").contains(item.option().type()))
                     suggestions.add(item.option().key());
+            var incompatible=selected.map(meta->selections.stream().filter(key->{
+                var item=material.options().get(key);
+                return item!=null && !compatible(meta,item);
+            }).toList()).orElse(List.of());
             return new Catalog(material.metadata().stream().map(Item::option).toList(),
-                    material.options().values().stream().map(Item::option).toList(),recommended,List.copyOf(suggestions),notice);
+                    material.options().values().stream().map(Item::option).toList(),recommended,List.copyOf(suggestions),incompatible,notice);
         }
     }
 
@@ -91,15 +97,19 @@ final class ResearchEvidenceStore {
             for (String key:selections) {
                 var item=material.options().get(key);
                 if (item==null) throw new NoSuchElementException();
-                String revision=item.revisionKey();
-                boolean userCheckedGitHub=revision!=null && revision.startsWith(
-                        DataPlatforms.GITHUB+":"+metadata.value().path("stableId").asText()+":");
-                if (revision!=null && !revision.startsWith("未绑定:") && !userCheckedGitHub && !fixedMatch(metadata,item))
+                if (!compatible(metadata,item))
                     throw invalid("清单或 EDA 的来源及固定版本与所选元数据不一致");
                 chosen.add(item);
             }
             return snapshot(node.key(),metadata,chosen);
         }
+    }
+
+    /** 目录预检与实际预览共用校验，候选版本未知的资料仍保留自己的证据说明。 */
+    private static boolean compatible(Item metadata,Item item) {
+        String revision=item.revisionKey();
+        return revision==null || revision.startsWith("未绑定:") || fixedMatch(metadata,item)
+                || revision.startsWith(DataPlatforms.GITHUB+":"+metadata.value().path("stableId").asText()+":");
     }
 
     /** 平台键保留完整记录标识，避免把带分隔符的 DOI 拆成两段。 */
@@ -123,7 +133,7 @@ final class ResearchEvidenceStore {
         if (manifest.id().isBlank() || !platform.equals(manifest.platform()) || !value.path("recordId").asText().equals(manifest.id())) return false;
         String[] parts=manifest.revision().split(" · ",3);
         return parts.length==1 || DoiIdentity.same(parts[1],value.path("doi").asText()) &&
-                (parts.length<3 || parts[2].equals(value.path("version").asText()));
+                (parts.length==3?parts[2]:"").equals(value.path("version").asText());
     }
 
     /** EDA 的清单由已登记文件的复合外键确定，不能拿同一资源的另一份清单代替。 */

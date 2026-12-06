@@ -14,21 +14,58 @@ final class DataAnalysisStore {
 
     /** 浏览历史使用轻量索引，原始响应和统计通过单条证据入口读取。 */
     record Summary(UUID id,String kind,String at,String status,UUID fileId) {}
-    record View(List<DataPlatforms.Target> targets,List<Summary> inspections,List<Summary> files,List<Summary> reports) {}
+    record View(List<DataPlatforms.Target> targets,List<Summary> inspections,List<Summary> files,List<Summary> reports,
+                AnalysisVersion analysisVersion,Map<UUID,AnalysisVersion> reportVersions) {}
     record FileRef(UUID id,UUID inspectionId,String at,DataFiles.Stored data) {}
+    /** 多份报告的摘要优先显示已确认的当前版本，其次显示已确认的其他版本。 */
+    enum AnalysisVersion { CURRENT, OTHER, UNKNOWN, NONE }
+
+    /** 位置与候选组共同构成快照身份。零基序号来自原历史, 不接受外部平台参数。 */
+    record Snapshot(int source,int number) {
+        static Snapshot parse(String raw) {
+            if (!raw.matches("(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9})"))
+                throw new WebCandidateQuery.InvalidParameter("候选快照编号无效");
+            var parts=raw.split(":");
+            return new Snapshot(WebService.number(parts[0]),WebService.number(parts[1]));
+        }
+        String key() { return source+":"+number; }
+    }
 
     /** @param owner 已验证的候选或科研资源键 @param page 历史页码 */
     View view(RelationSources.Node owner,int page) throws SQLException,IOException {
-        return view(owner,page,null);
+        return view(owner,page,null,null);
     }
 
-    /** 资源的已登记观察可以固定清单目标，历史文件和分析仍按原归属查阅。 */
-    View view(RelationSources.Node owner,int page,Long observation) throws SQLException,IOException {
+    /** 清单使用选定版本。分析历史仍按资源查阅，当前版本状态从全部有效报告判断。 */
+    View view(RelationSources.Node owner,int page,Long observation,Snapshot snapshot) throws SQLException,IOException {
+        return view(owner,page,observation,snapshot,null);
+    }
+
+    /** 深链接中的报告可能比当前页更早，同一只读快照也给它计算版本归属。 */
+    View view(RelationSources.Node owner,int page,Long observation,Snapshot snapshot,UUID report) throws SQLException,IOException {
+        if (observation!=null && snapshot!=null) throw new WebCandidateQuery.InvalidParameter("只能指定一种版本身份");
         try (var c=connection(true)) {
-            return new View(observation==null?targets(c,owner):fixedTargets(c,owner,observation),
+            var targets=snapshot!=null?fixedTargets(c,owner,snapshot):observation!=null
+                    ?fixedTargets(c,owner,observation):targets(c,owner);
+            var reports=summaries(c,owner.key(),"data_profile","'profile'","finished_at","status","file_id",page);
+            var visible=new ArrayList<>(reports);
+            if (report!=null && visible.stream().noneMatch(row->report.equals(row.id())))
+                selectedReport(c,owner.key(),report).ifPresent(visible::add);
+            var versions=reportVersions(c,owner.key(),targets,visible);
+            return new View(targets,
                     summaries(c,owner.key(),"data_inspection","kind","created_at","NULL","NULL::uuid",page),
                     summaries(c,owner.key(),"data_file","'file'","created_at","NULL","NULL::uuid",page),
-                    summaries(c,owner.key(),"data_profile","'profile'","finished_at","status","file_id",page));
+                    reports,versions.aggregate(),versions.onPage());
+        }
+    }
+
+    private static Optional<Summary> selectedReport(Connection c,String owner,UUID report) throws SQLException {
+        try(var q=c.prepareStatement("SELECT file_id,status,finished_at FROM data_profile WHERE owner_key=? AND id=?")) {
+            q.setString(1,owner);q.setObject(2,report);
+            try(var rows=q.executeQuery()) {
+                return rows.next()?Optional.of(new Summary(report,"profile",rows.getTimestamp(3).toInstant().toString(),
+                        rows.getString(2),rows.getObject(1,UUID.class))):Optional.empty();
+            }
         }
     }
 
@@ -39,6 +76,29 @@ final class DataAnalysisStore {
     /** 通过资源 ID 与观察 ID 一起限定。旧 GitHub 观察没有提交 SHA，所以不推断固定清单。 */
     List<DataPlatforms.Target> fixedTargets(RelationSources.Node owner,long observation) throws SQLException,IOException {
         try (var c=connection(true)) { return fixedTargets(c,owner,observation); }
+    }
+
+    List<DataPlatforms.Target> fixedTargets(RelationSources.Node owner,Snapshot snapshot) throws SQLException,IOException {
+        try (var c=connection(true)) { return fixedTargets(c,owner,snapshot); }
+    }
+
+    /** 必须读到当前组内具体来源与快照，缺少时直接返回未找到。 */
+    private static List<DataPlatforms.Target> fixedTargets(Connection c,RelationSources.Node owner,Snapshot snapshot)
+            throws SQLException,IOException {
+        if (!owner.kind().equals("candidate")) throw new WebCandidateQuery.InvalidParameter("只有数据集候选有元数据快照");
+        try (var q=c.prepareStatement("""
+                SELECT m.metadata::text,e.channel,e.raw_id FROM metadata_snapshot m JOIN source_evidence e USING(g,s)
+                WHERE m.g=? AND m.s=? AND m.n=?
+                """)) {
+            q.setLong(1,Long.parseLong(owner.id())); q.setInt(2,snapshot.source()); q.setInt(3,snapshot.number());
+            try (var rows=q.executeQuery()) {
+                if (!rows.next()) throw new NoSuchElementException();
+                var item=HistoryDatabase.JSON.readValue(rows.getString(1),DatasetCandidate.class);
+                if (!item.channel().name().equals(rows.getString(2)) || !item.recordId().equals(rows.getString(3)))
+                    throw new IOException("候选快照与存档来源身份不一致");
+                return List.of(candidateTarget(item,snapshot.key()));
+            }
+        }
     }
 
     private static List<DataPlatforms.Target> fixedTargets(Connection c,RelationSources.Node owner,long observation)
@@ -75,9 +135,7 @@ final class DataAnalysisStore {
                 try (var rows=q.executeQuery()) {
                     while (rows.next()) {
                         var item=HistoryDatabase.JSON.readValue(rows.getString(1),DatasetCandidate.class);
-                        boolean zenodo=item.channel()==DatasetCandidate.Channel.ZENODO;
-                        targets.add(new DataPlatforms.Target(zenodo?DataPlatforms.ZENODO:DataPlatforms.DATACITE,
-                                item.recordId(),"","",item.doi()));
+                        targets.add(candidateTarget(item,""));
                     }
                 }
             }
@@ -96,6 +154,85 @@ final class DataAnalysisStore {
                         github?"":fields.path("sha").asText(""),""));
             }
         }
+    }
+
+    private static DataPlatforms.Target candidateTarget(DatasetCandidate item,String snapshot) {
+        return new DataPlatforms.Target(item.channel()==DatasetCandidate.Channel.ZENODO?DataPlatforms.ZENODO:DataPlatforms.DATACITE,
+                item.recordId(),"","",item.doi(),snapshot,item.version());
+    }
+
+    private record Versions(AnalysisVersion aggregate,Map<UUID,AnalysisVersion> onPage) {}
+    private record FileVersion(String platform,String id,String revision) {}
+
+    /** 失败报告可查阅。只有完成或有限分析且文件与清单有平台校验时，才能归属某个版本。 */
+    private static Versions reportVersions(Connection c,String owner,List<DataPlatforms.Target> targets,List<Summary> page)
+            throws SQLException,IOException {
+        var byFile=new HashMap<UUID,AnalysisVersion>();
+        var manifests=new HashMap<UUID,FileVersion>();
+        var visible=new HashSet<>(page.stream().map(Summary::fileId).toList());
+        var aggregate=AnalysisVersion.NONE;
+        try (var q=c.prepareStatement("""
+                SELECT f.id,f.payload,f.inspection_id FROM data_file f WHERE f.owner_key=? AND EXISTS (
+                    SELECT 1 FROM data_profile p WHERE (p.owner_key,p.file_id)=(f.owner_key,f.id)
+                      AND p.status IN ('complete','limited'))
+                """); var inspection=c.prepareStatement("""
+                SELECT payload FROM data_inspection WHERE owner_key=? AND id=? AND kind='manifest'
+                """)) {
+            q.setString(1,owner);q.setFetchSize(100);inspection.setString(1,owner);
+            try (var rows=q.executeQuery()) {
+                while (rows.next()) {
+                    var file=HistoryDatabase.JSON.readValue(rows.getString(2),DataFiles.Stored.class);
+                    var manifest=rows.getObject(3,UUID.class);
+                    var result=AnalysisVersion.UNKNOWN;
+                    if (manifest!=null && file.verification().startsWith("平台校验通过（") && !file.revision().isBlank()) {
+                        if (!manifests.containsKey(manifest)) manifests.put(manifest,fileVersion(inspection,manifest));
+                        var observed=manifests.get(manifest);
+                        if (observed!=null && file.revision().equals(observed.revision()))
+                            result=compare(targets,observed,file.platform(),file.revision());
+                    }
+                    var id=rows.getObject(1,UUID.class);
+                    if (visible.contains(id)) byFile.put(id,result);
+                    if (result.ordinal()<aggregate.ordinal()) aggregate=result;
+                }
+            }
+        }
+        var summaries=new HashMap<UUID,AnalysisVersion>();
+        for (var report:page) if (!"failed".equals(report.status()) && byFile.containsKey(report.fileId()))
+            summaries.put(report.id(),byFile.get(report.fileId()));
+        return new Versions(aggregate,Map.copyOf(summaries));
+    }
+
+    /** 原 HTTP 文本可能含 PostgreSQL JSONB 不允许的转义。按旧 TEXT 格式解码，不强制转换整份响应。 */
+    private static FileVersion fileVersion(PreparedStatement query,UUID id) throws SQLException,IOException {
+        query.setObject(2,id);
+        try (var rows=query.executeQuery()) {
+            if (!rows.next()) return null;
+            var value=HistoryDatabase.JSON.readTree(rows.getString(1));
+            return new FileVersion(value.at("/target/platform").asText(""),value.at("/target/id").asText(""),
+                    value.path("revision").asText(""));
+        }
+    }
+
+    /** GitHub 观察不带提交；Zenodo 匹配具体记录和已知标签；Hub 匹配内部仓库与提交。 */
+    private static AnalysisVersion compare(List<DataPlatforms.Target> targets,FileVersion source,String platform,String revision) {
+        if (source.id().isBlank() || !source.platform().equals(platform)) return AnalysisVersion.UNKNOWN;
+        boolean comparable=false;
+        for (var target:targets) {
+            if (DataPlatforms.HUB.equals(target.platform()) && !target.revision().isBlank()) {
+                comparable=true;
+                if (platform.equals(target.platform()) && target.id().equals(source.id()) && revision.equals(target.revision()))
+                    return AnalysisVersion.CURRENT;
+            }
+            if (DataPlatforms.ZENODO.equals(target.platform()) && DoiIdentity.isName(target.doi())) {
+                comparable=true;
+                String[] parts=revision.split(" · ",3);
+                if (platform.equals(target.platform()) && target.id().equals(source.id()) && parts.length>=2
+                        && parts[0].equals(target.id()) && DoiIdentity.same(target.doi(),parts[1])
+                        && target.versionLabel().equals(parts.length==3?parts[2]:""))
+                    return AnalysisVersion.CURRENT;
+            }
+        }
+        return comparable?AnalysisVersion.OTHER:AnalysisVersion.UNKNOWN;
     }
 
     /** 固定 SQL 列投影来自本类，绑定值只传入预编译语句。 */

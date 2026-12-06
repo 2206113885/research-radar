@@ -2,17 +2,20 @@
 import { Link, useLocation, useSearchParams } from 'react-router'
 import { uuid } from '../api/knowledge'
 import { KnowledgeActions } from '../components/KnowledgeActions'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, request } from '../api/client'
-import { bool, list, nullable, num, object, shape, str } from '../api/decode'
+import { bool, dict, list, nullable, num, object, shape, str } from '../api/decode'
 import { External, Operation, Problem, shortFingerprint, time } from '../components/Common'
 import { trackTask } from '../components/WorkTasks'
+import { versionScope, versionStates } from '../api/investigationScope'
 
-const target = shape({ platform: str, id: str, path: str, revision: str, doi: str })
+const target = shape({platform:str,id:str,path:str,revision:str,doi:str,
+  snapshot:nullable(str),versionLabel:nullable(str)})
 const summary = shape({ id: str, kind: str, at: str, status: nullable(str), fileId: nullable(str) })
 const overview = shape({ enabled: bool, busy: bool, importDirectory: str, history: shape({
-  targets: list(target), inspections: list(summary), files: list(summary), reports: list(summary)
+  targets:list(target),inspections:list(summary),files:list(summary),reports:list(summary),
+  analysisVersion:str,reportVersions:dict(str)
 }) })
 const entry = shape({ path: str, type: str, bytes: nullable(num), objectSha: str, checksum: str, downloadable: bool, format: str })
 const evidence = shape({ uri: str, fetchedAt: str, httpStatus: num, sha256: str, body: str, links: list(str), failure: str })
@@ -45,23 +48,28 @@ export function DataAnalysisPanel({kind, id}: {kind: 'resource' | 'candidate', i
   const [params]=useSearchParams()
   const linked = selectionKey(params.get('data'))
   const pending = selectionKey(params.get('dataJob'))
-  const observation=kind==='resource'?params.get('observation')??'':''
+  const scope=versionScope(kind,params)
   return <section className="data-workspace" id="investigation-data">
     <h2>数据分析</h2>
-    <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} owner={kind + ':' + id}
-      linked={linked} pending={pending} observation={observation}/>
+    <DataAnalysis key={id+':'+scope.query} path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} owner={kind + ':' + id}
+      linked={linked} pending={pending} scope={scope}/>
   </section>
 }
 
 /** URL 同时记录上一个已打开的证据和已接纳的任务。服务重启后仍可按该编号核对持久记录。 */
-function DataAnalysis({path,owner,linked,pending,observation}: {
-  path:string,owner:string,linked:Selection|null,pending:Selection|null,observation:string
+function DataAnalysis({path,owner,linked,pending,scope}: {
+  path:string,owner:string,linked:Selection|null,pending:Selection|null,scope:ReturnType<typeof versionScope>
 }) {
   const cache = useQueryClient()
   const location=useLocation()
   const [page, setPage] = useState(0)
   const [, setParams] = useSearchParams()
   const [submitted, setSubmitted] = useState('')
+  const mounted=useRef(false)
+  useEffect(()=>{
+    mounted.current=true
+    return ()=>{mounted.current=false}
+  },[])
   const jobId = pending?.id ?? ''
   function setSelection(selected: Selection) {
     setParams(previous => {
@@ -71,8 +79,9 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
       return next
     }, { preventScrollReset: true })
   }
-  const data = useQuery({ queryKey: ['data-analysis', path, page, observation],
-    queryFn: ({signal}) => request(path+'?'+new URLSearchParams({page:String(page),observation}),overview,{signal}),
+  const report=linked?.section==='reports'?linked.id:''
+  const data = useQuery({ queryKey: ['data-analysis', path, page, scope.query, report],
+    queryFn: ({signal}) => request(path+'?page='+page+(scope.query?'&'+scope.query:'')+(report?'&report='+report:''),overview,{signal}),
     refetchInterval: query => query.state.data?.busy ? 1000 : false })
   const job = useQuery({ queryKey: ['eda-job', jobId], enabled: !!jobId,
     queryFn: ({signal}) => request('data-analysis/jobs/' + jobId, task, {signal}),
@@ -85,7 +94,6 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
   const start = useMutation({ mutationFn: (action: string) =>
     request(path + '/' + action, shape({id: str}), {method: 'POST', status: 202}),
     retry: false, onSuccess: (next, action) => {
-      setPage(0)
       const group=jobSection(action)
       const returnTo=new URLSearchParams(location.search)
       returnTo.set('step','data');returnTo.set('dataJob',group+':'+next.id)
@@ -93,6 +101,9 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
         action==='viewer'?'查询 Dataset Viewer':'查询文件清单'
       trackTask({id:next.id,kind:'data',action:label,target:owner,href:location.pathname+'?'+returnTo,
         record:path+'/'+group+'/'+next.id})
+      // 接纳回执可能晚于版本切换。任务中心仍可定位原任务，当前阶段不被旧回执带回。
+      if(!mounted.current) return
+      setPage(0)
       setParams(previous => {
         const params = new URLSearchParams(previous)
         params.set('dataJob', jobSection(action) + ':' + next.id)
@@ -129,14 +140,18 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
   const working = busy || start.isPending || !!job.data?.active || (!!jobId && job.isPending && !job.isError)
   const disabled = !enabled || working
   const action = job.data?.action ?? (submitted === 'analyze' ? 'profile' : submitted === 'import' || submitted === 'download' ? 'file' : submitted)
+  const fixedTarget=scope.id?history.targets[0]:undefined
   const actions=<>
-    {observation && <p className="hint">{history.targets.length?'文件清单将绑定当前观察的仓库提交。':
+    {scope.field==='snapshot'&&fixedTarget&&<p className="hint">固定快照 {scope.id} · 平台记录 {fixedTarget.id}
+      {' · DOI '}{fixedTarget.doi||'未登记'}{' · 版本标签 '}{fixedTarget.versionLabel||'未登记'}</p>}
+    {scope.field==='observation'&&scope.id&&<p className="hint">{fixedTarget?'文件清单将绑定当前观察的仓库提交。':
       '此仓库观察没有可核实的提交，仍可查看该资源已登记的文件和报告。'}</p>}
-    {!observation&&!history.targets.length&&<p className="hint">当前资源暂无可查询的文件清单。</p>}
+    {!scope.id&&!history.targets.length&&<p className="hint">当前资源暂无可查询的文件清单。</p>}
     <div className="actions">
       {history.targets.map((source, i) => <button key={source.platform + source.id} disabled={disabled}
-        onClick={() => run('manifest/'+i+(observation?'/observation/'+observation:''))}>查询 {source.platform} 文件清单 · {source.path || source.id}</button>)}
-      {!observation&&history.targets.some(source => source.platform === 'Hugging Face') &&
+        onClick={() => run('manifest/'+i+scope.segment)}>{source.platform==='DataCite'&&scope.id?'核对 DataCite DOI':
+          '查询 '+source.platform+' 文件清单'} · {source.path || source.id}</button>)}
+      {!scope.id&&history.targets.some(source => source.platform === 'Hugging Face') &&
         <button disabled={disabled} onClick={() => run('viewer')}>查询 Dataset Viewer</button>}
     </div>
     <details className="import-help">
@@ -149,6 +164,7 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
     </details>
   </>
   return <>
+    <p className="data-version-status">{versionStates[history.analysisVersion]}</p>
     {!enabled && <p>工作台当前以只读模式运行。</p>}
     {selected?<details className="dataset-actions"><summary>查询清单或导入其他资料</summary>{actions}</details>:actions}
     {(working || job.data?.failure || recorded.isPending && checkRecord) &&
@@ -162,6 +178,8 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
     {recorded.isError && <Problem error={recorded.error}/>}
     {detail.isPending && selected && <p role="status">正在读取已登记证据…</p>}
     {detail.isError && <Problem error={detail.error}/>}
+    {detail.data&&report&&history.reportVersions[report]==='OTHER'&&<p className="notice">正在查阅其他版本的分析报告。</p>}
+    {detail.data&&report&&history.reportVersions[report]==='UNKNOWN'&&<p className="notice">正在查阅分析报告，文件的版本归属无法确认。</p>}
     {detail.data && selected && <DataDetail key={selected.id} selected={selected} payload={detail.data}
       path={path} disabled={disabled} run={run} options={imports.data ?? []}/>}
     <details className="data-history" open={selected?undefined:true}><summary>数据分析历史</summary>
@@ -171,6 +189,7 @@ function DataAnalysis({path,owner,linked,pending,observation}: {
           onClick={() => setSelection({section, id: row.id})}>
           {row.kind === 'manifest' ? '文件清单' : row.kind === 'viewer' ? 'Viewer' : row.kind === 'file' ? '登记文件' :
             statusLabels[row.status ?? ''] ?? '分析报告'} · {time(row.at)}
+          {section==='reports'&&row.id in history.reportVersions&&' · '+versionStates[history.reportVersions[row.id]!]}
         </button>))}
     </div>
     {(page > 0 || [history.inspections, history.files, history.reports].some(rows => rows.length === 10)) && <div className="actions">
@@ -225,7 +244,7 @@ function DataDetail({selected, payload, path, disabled, run, options}: {
         <p>版本 {shortFingerprint(f.revision) || '待核对'} · 许可证 {f.license || '未报告'} · 原始标识 {f.original}</p>
         <details><summary>完整版本与文件校验详情</summary><p>{f.revision} · <code>{f.sha256}</code> · {f.verification}</p></details>
         <KnowledgeActions kind="DATA_FILE" identity={selected.id} label="数据文件版本"/>
-        <button disabled={disabled} onClick={() => run('analyze/' + selected.id)}>启动 EDA</button>
+        <button className="primary-action" disabled={disabled} onClick={() => run('analyze/' + selected.id)}>启动 EDA</button>
       </section>
     }
     if ('files' in payload) return <FileManifest data={manifest(payload)} id={selected.id}
@@ -242,18 +261,22 @@ function FileManifest({data, id, disabled, run, options}: {
   const [bind, setBind] = useState<number | null>(null)
   const [filter, setFilter] = useState('')
   const [dataOnly, setDataOnly] = useState(false)
+  const registryOnly=data.target.platform==='DataCite'
   // 筛选仅改变显示位置，下载和绑定继续发送原始清单序号。
   const matches = data.files.map((row, index) => ({ row, index })).filter(({row}) =>
     (!dataOnly || !!row.format) && row.path.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   return <section>
-    <h3>{data.target.platform} 文件清单</h3>
-    <p>版本 {shortFingerprint(data.revision) || '未核对'} · 获取时间 {time(data.fetchedAt)} · 许可证 {data.license || '未报告'} · {data.files.length} 个条目</p>
+    <h3>{registryOnly?'DataCite DOI 核对':data.target.platform+' 文件清单'}</h3>
+    {data.target.snapshot&&<p>固定快照 {data.target.snapshot} · {data.target.doi||data.target.id} · 版本标签 {data.target.versionLabel||'未登记'}</p>}
+    <p>获取时间 {time(data.fetchedAt)}{!registryOnly&&
+      <> · 许可证 {data.license||'未报告'} · {data.files.length} 个条目{data.revision&&' · '+shortFingerprint(data.revision)}</>}</p>
     {data.revision&&<details><summary>完整清单版本</summary><code>{data.revision}</code></details>}
     {data.limits.map(line => <p key={line}>{line}</p>)}
+    {data.files.length>0&&<>
     <div className="actions">
       <label>查找文件 <input type="search" value={filter} placeholder="路径或文件名"
         onChange={event => { setFilter(event.target.value); setPage(0) }}/></label>
-      <label><input type="checkbox" checked={dataOnly}
+      <label className="inline-check"><input type="checkbox" checked={dataOnly}
         onChange={event => { setDataOnly(event.target.checked); setPage(0) }}/> 仅可分析格式</label>
       <span className="hint">{matches.length} 个匹配</span>
     </div>
@@ -281,6 +304,7 @@ function FileManifest({data, id, disabled, run, options}: {
     {bind !== null && <div><p>绑定目标 {data.files[bind]?.path}</p>
       <p className="hint">取得对应版本文件后，在本机导入区登记并与该清单对照。</p>
       <ImportPicker key={bind} options={options} disabled={disabled} run={run} proof={id + '/' + bind}/></div>}
+    </>}
     <Evidence data={data.evidence}/>
   </section>
 }
@@ -368,6 +392,7 @@ function Profile({payload,url,id,next}: {payload:Record<string,unknown>,url:stri
   return <article className="eda-report">
     <header className="document-header"><small>探索性数据分析 · {statusLabels[str(analyzed.status)]}</small>
       <h3>{input.data.name}</h3><p>{succeeded?str(analyzed.scope):'这次分析未生成可用统计。'}</p>
+      <p className="report-revision">文件修订 {shortFingerprint(input.data.revision)||'未绑定平台版本'}</p>
       {succeeded&&<div className="metric-row">{[['读取行',analyzed.rows],['解析字段',analyzed.columnCount],['重复行',analyzed.duplicateRows]].map(([label,value])=>
         <div key={String(label)}><span>{String(label)}</span><strong>{metric(value)}</strong></div>)}</div>}
       <div className="actions">{succeeded&&<Link className="button primary-action" to={'?'+next}>将此报告用于科研评价</Link>}
@@ -429,7 +454,9 @@ function Quantiles({numeric}:{numeric:Record<string,unknown>}) {
   const span=max-min
   const points=[['最小值',numeric.min],['25% 分位',numeric.q25],['中位数',numeric.median],
     ['75% 分位',numeric.q75],['最大值',numeric.max]] as const
-  return <figure className="distribution quantiles"><figcaption>数值分位 · 已读范围</figcaption>
+  return <figure className="distribution quantiles"><figcaption>数值分位 · 已读范围
+    <small>有效数值 {metric(numeric.finite)} 个 · 横轴表示最小值到最大值的位置</small></figcaption>
+    <div className="distribution-axis"><span></span><span>{metric(numeric.min)} — {metric(numeric.max)}</span><span>实际值</span></div>
     {points.map(([name,value])=>{
       const position=(Number(value)-min)/span
       return <div key={name}><span>{name}</span>
@@ -447,7 +474,8 @@ function Distribution({label,unit,counts}:{label:string,unit:string,counts:unkno
     /^[0-9]+\+?$/.test(item[0])&&typeof item[1]==='number'&&Number.isFinite(item[1])&&item[1]>=0)
   if(!bins.length) return null
   const max=Math.max(1,...bins.map(([,frequency])=>frequency))
-  return <figure className="distribution"><figcaption>{label}</figcaption>
+  return <figure className="distribution"><figcaption>{label}<small>横轴为频数，范围 0 – {metric(max)}{unit}</small></figcaption>
+    <div className="distribution-axis"><span>分组</span><span>0 — {metric(max)}</span><span>频数</span></div>
     {bins.map(([bin,frequency])=><div key={bin}><span>{bin}</span>
       <meter min={0} max={max} value={frequency} aria-label={bin+' · '+frequency+unit}/><strong>{metric(frequency)} {unit}</strong></div>)}
   </figure>

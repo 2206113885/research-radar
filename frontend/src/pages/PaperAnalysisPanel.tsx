@@ -4,7 +4,7 @@ import { uuid } from '../api/knowledge'
 import { KnowledgeActions } from '../components/KnowledgeActions'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request } from '../api/client'
 import { aiTask, coverage, entry, evidenceSummary, markdown, report, useAi } from '../api/analysis'
 import { list } from '../api/decode'
@@ -45,6 +45,7 @@ export function PaperAnalysisPanel({path,base,version,pages,pdf,onPage}:{
   const [offset,setOffset]=useState(0)
   const task=ai.data?.task
   const [params,setParams]=useSearchParams()
+  const client=useQueryClient()
   const location=useLocation()
   const linked=params.get('analysis')??''
   const selected=uuid(linked)?linked:''
@@ -74,6 +75,7 @@ export function PaperAnalysisPanel({path,base,version,pages,pdf,onPage}:{
   const saved=!!completed?.ended&&completed.id===pending&&completed.baseId===base&&completed.version===version
   useEffect(()=>{
     if(!saved) return
+    void client.invalidateQueries({queryKey:['paper-versions',path+'/analysis-version']})
     setParams(previous=>{
       if(previous.get('analysisJob')!==pending) return previous
       const next=new URLSearchParams(previous)
@@ -82,7 +84,7 @@ export function PaperAnalysisPanel({path,base,version,pages,pdf,onPage}:{
       return next
     },{replace:true,preventScrollReset:true})
     document.getElementById('paper-analysis-result')?.scrollIntoView({block:'start'})
-  },[pending,saved,setParams])
+  },[client,path,pending,saved,setParams])
   function openReport(id:string) {
     setParams(previous=>{
       const next=new URLSearchParams(previous)
@@ -105,11 +107,12 @@ export function PaperAnalysisPanel({path,base,version,pages,pdf,onPage}:{
     if(confirm(session.account+'。将 '+base+'v'+version+' 的'+range+'发送给 '+service.recipient+'，使用 '+service.label+' / '+session.selection+'，消耗'+service.billing+(service.localTimeout?'。回环服务可能转发，请核对执行位置。':'')+'，开始分析？')) start.mutate(endpoint)
   }
   return <section className="panel padded ai-panel" id="investigation-analysis"><h2>科研分析</h2><p><Link to="/ai">AI 模型</Link> · {ai.data?.service.label} / {ai.data?.session.selection || '请先选择模型'} · {ai.data?.service.billing}{ai.data?.service.localTimeout && <> · 接收方 {ai.data.service.recipient} · {ai.data.service.protocol}</>}</p>
-    {pages>0 && <label><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>选择部分正文</label>}
+    {pages>0 && <label className="inline-check"><input type="checkbox" checked={partial} onChange={e=>setPartial(e.target.checked)}/>选择部分正文</label>}
     {partial && <div><label>起始页 <input type="number" min={1} max={pages} value={first} onChange={e=>setFirst(Number(e.target.value))}/></label>
       <label>结束页 <input type="number" min={first} max={pages} value={last} onChange={e=>setLast(Number(e.target.value))}/></label></div>}
     <div className="actions"><button disabled={blocked} onClick={()=>confirmAnalysis('abstract')}>分析摘要</button>
-    <button disabled={blocked || !pages || partial && (first<1 || last<first || last>pages)} onClick={()=>confirmAnalysis('full')}>分析全文</button></div>
+    <button className="primary-action" disabled={blocked || !pages || partial && (first<1 || last<first || last>pages)}
+      onClick={()=>confirmAnalysis('full')}>分析全文</button></div>
     {blockedReason && <p className="hint">{blockedReason}</p>}
     {!pages && <p>请先在「全文证据」中获取并核验该版本全文。</p>}
     {relevant && <Operation action="论文分析" target={base+'v'+version} stage={relevant.state}

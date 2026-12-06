@@ -18,7 +18,7 @@ final class DataPlatforms implements AutoCloseable {
     static final String GITHUB="GitHub", HUB="Hugging Face", ZENODO="Zenodo", DATACITE="DataCite";
     private static final int PAGE_LIMIT=4, ENTRY_LIMIT=2500, BODY_LIMIT=8*1024*1024;
     private static final String RAW_BLOB="application/vnd.github.raw+json";
-    private final URI github,hub,zenodo,viewer;
+    private final URI github,hub,zenodo,viewer,datacite;
     private final Clock clock;
     private final HttpClient client=HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(6))
             .followRedirects(HttpClient.Redirect.NEVER).build();
@@ -26,15 +26,37 @@ final class DataPlatforms implements AutoCloseable {
     /** 生产只使用公开平台的固定基址；回环装配器可注入固定测试地址。 */
     DataPlatforms(Clock clock) {
         this(clock,URI.create("https://api.github.com"),URI.create("https://huggingface.co"),
-                URI.create("https://zenodo.org"),URI.create("https://datasets-server.huggingface.co"));
+                URI.create("https://zenodo.org"),URI.create("https://datasets-server.huggingface.co"),
+                URI.create("https://api.datacite.org"));
     }
 
     DataPlatforms(Clock clock,URI github,URI hub,URI zenodo,URI viewer) {
-        this.clock=clock; this.github=github; this.hub=hub; this.zenodo=zenodo; this.viewer=viewer;
+        this(clock,github,hub,zenodo,viewer,zenodo);
     }
 
-    /** 从持久化快照读取的身份；revision 可用于固定 Hub 历史观察。 */
-    record Target(String platform,String id,String path,String revision,String doi) {}
+    DataPlatforms(Clock clock,URI github,URI hub,URI zenodo,URI viewer,URI datacite) {
+        this.clock=clock; this.github=github; this.hub=hub; this.zenodo=zenodo; this.viewer=viewer; this.datacite=datacite;
+    }
+
+    /** 快照键和版本标签来自数据库。早期清单缺少这两个字段，仍能按原业务身份读回。 */
+    record Target(String platform,String id,String path,String revision,String doi,String snapshot,String versionLabel) {
+        Target {
+            snapshot=Objects.toString(snapshot,""); versionLabel=Objects.toString(versionLabel,"");
+        }
+        Target(String platform,String id,String path,String revision,String doi) { this(platform,id,path,revision,doi,"",""); }
+
+        /** 模型 11 原清单的五个必需字段仍严格校验，只给新增的快照说明提供旧存档默认值。 */
+        @com.fasterxml.jackson.annotation.JsonCreator(mode=com.fasterxml.jackson.annotation.JsonCreator.Mode.DELEGATING)
+        static Target fromRecord(JsonNode value) throws IOException {
+            for (String field:List.of("platform","id","path","revision","doi"))
+                if (!value.path(field).isTextual()) throw new IOException("清单目标字段无效："+field);
+            for (String field:List.of("snapshot","versionLabel"))
+                if (value.hasNonNull(field)&&!value.path(field).isTextual()) throw new IOException("清单版本字段无效："+field);
+            return new Target(value.path("platform").textValue(),value.path("id").textValue(),value.path("path").textValue(),
+                    value.path("revision").textValue(),value.path("doi").textValue(),
+                    value.path("snapshot").asText(""),value.path("versionLabel").asText(""));
+        }
+    }
     /** 校验值按平台原算法保留，空值表示未声明。 */
     record FileEntry(String path,String type,Long bytes,String objectSha,String checksum,boolean downloadable,String format) {
         FileEntry(String path,String type,Long bytes,String objectSha,String checksum,boolean downloadable) {
@@ -130,15 +152,24 @@ final class DataPlatforms implements AutoCloseable {
                     require(target.id().matches("[1-9][0-9]{0,18}"));
                     var record=batch.json(zenodo,"/api/records/"+target.id());
                     String doi=record.path("doi").asText("");
-                    require(target.id().equals(record.path("id").asText()) && !target.doi().isEmpty()
-                            && target.doi().equalsIgnoreCase(doi)
-                            && !doi.equalsIgnoreCase(record.path("conceptdoi").asText("")));
-                    revision=target.id()+" · "+doi;
+                    if (!target.id().equals(record.path("id").asText()) || !DoiIdentity.same(target.doi(),doi)
+                            || DoiIdentity.same(doi,record.path("conceptdoi").asText("")))
+                        throw new PlatformIssue("平台记录号或版本 DOI 与所选快照不一致");
                     String label=record.path("metadata").path("version").asText("");
-                    if (!label.isEmpty()) revision+=" · "+label;
+                    if (!target.snapshot().isEmpty() && !target.versionLabel().equals(label))
+                        throw new PlatformIssue("平台版本标签与所选快照不一致，无法确认历史文件");
+                    revision=datasetRevision(target.id(),doi,label);
                     license=record.path("metadata").path("license").path("id").asText("");
-                    if (!record.path("metadata").path("access_right").asText().equals("open"))
+                    boolean open=record.path("metadata").path("access_right").asText().equals("open");
+                    if (!open)
                         limits.add("记录未声明公开文件，文件清单可能受限");
+                    if (!target.snapshot().isEmpty()) {
+                        limits.add("文件清单为该记录当前公开响应，无法证明采集当日的文件字节");
+                        if (!open || !record.path("files").isArray() || record.path("files").isEmpty()) {
+                            limits.add("平台未提供可取得的历史文件条目");
+                            break;
+                        }
+                    }
                     for (var item:array(record.path("files"))) {
                         if (full(files,limits)) break;
                         String path=path(item.path("key").asText());
@@ -146,7 +177,22 @@ final class DataPlatforms implements AutoCloseable {
                                 item.path("checksum").asText(""),false));
                     }
                 }
-                case DATACITE -> limits.add("DataCite 提供 DOI 元数据，本入口使用私有目录手工导入");
+                case DATACITE -> {
+                    limits.add("DataCite 提供 DOI 元数据，无法提供历史文件。手工导入的文件不自动绑定版本");
+                    if (target.snapshot().isEmpty()) break;
+                    var identity=RelationIdentity.parse(target.id(),RelationIdentity.Kind.DOI);
+                    if (identity==null || !DoiIdentity.same(target.doi(),target.id()))
+                        throw new PlatformIssue("快照缺少一致的 DataCite DOI");
+                    String doiPath=Arrays.stream(identity.value().split("/")).map(DataPlatforms::encode)
+                            .collect(java.util.stream.Collectors.joining("/"));
+                    var data=batch.json(datacite,"/dois/"+doiPath).path("data");
+                    var attributes=data.path("attributes");
+                    if (!DoiIdentity.same(target.id(),data.path("id").asText(""))
+                            || !DoiIdentity.same(target.doi(),attributes.path("doi").asText(""))
+                            || !target.versionLabel().equals(attributes.path("version").asText("")))
+                        throw new PlatformIssue("DataCite 返回的 DOI 或版本标签与所选快照不一致");
+                    limits.add("已核对当前 DOI 元数据中的记录号与版本字段");
+                }
                 default -> throw new IOException("未知文件来源");
             }
         } catch (IOException failure) {
@@ -155,6 +201,11 @@ final class DataPlatforms implements AutoCloseable {
         }
         return new Manifest(target,revision,license,clock.instant().toString(),
                 List.copyOf(files.values()),List.copyOf(limits),List.copyOf(batch.evidence));
+    }
+
+    /** 数据集修订保留记录号、具体 DOI 和平台提供的版本标签。 */
+    static String datasetRevision(String id,String doi,String label) {
+        return id+" · "+doi+(label.isEmpty()?"":" · "+label);
     }
 
     /** 只查询开放 Dataset。第一次读取 splits 和 size，随后可选择其中一对查询样本和统计。 */

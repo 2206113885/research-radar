@@ -6,9 +6,10 @@ import { ApiError, request } from '../api/client'
 import { aiTask } from '../api/analysis'
 import { bool, nullable, num, object, shape, str } from '../api/decode'
 import { refreshHistory } from '../api/queries'
+import { relationJob, relationOutcome } from '../api/relationJobs'
 import { activeScan, scanStates, useScanHistory } from '../pages/ScanConsole'
 
-type TaskKind='data'|'research'|'paper'|'pdf'
+type TaskKind='data'|'research'|'paper'|'pdf'|'relation'
 type Ticket={id:string,kind:TaskKind,action:string,target:string,href:string,record:string}
 const key='radar-work-tasks-v1'
 const changed=new EventTarget()
@@ -17,9 +18,9 @@ function load():Ticket[] {
   try {
     const rows:unknown=JSON.parse(sessionStorage.getItem(key)??'[]')
     if(!Array.isArray(rows)) return []
-    return rows.filter(row=>row&&typeof row.id==='string'&&['data','research','paper','pdf'].includes(row.kind)
+    return rows.filter(row=>row&&typeof row.id==='string'&&['data','research','paper','pdf','relation'].includes(row.kind)
       && typeof row.action==='string'&&typeof row.target==='string'&&typeof row.record==='string'
-      && typeof row.href==='string'&&/^\/(papers|candidates|resources|research)(?:\/|\?|$)/.test(row.href)).slice(0,6)
+      && typeof row.href==='string'&&/^\/(papers|candidates|resources|research|literature)(?:\/|\?|$)/.test(row.href)).slice(0,6)
   } catch { return [] }
 }
 function subscribe(callback:()=>void) {
@@ -45,7 +46,13 @@ const labels:Record<string,string>={accepted:'已接纳',inference:'正在推理
   pending:'结果待确认',validated:'结构校验通过',failed:'执行失败',invalid:'输出校验失败',unconfirmed:'保存待确认'}
 
 /** 进程终态仍可追溯到登记记录。缺少持久结果的 404 只能记为待核对。 */
-async function state(row:Ticket,signal:AbortSignal):Promise<{active:boolean,stage:string,ms?:number|null}> {
+async function state(row:Ticket,signal:AbortSignal):Promise<{active:boolean,stage:string,stored?:boolean,ms?:number|null}> {
+  if(row.kind==='relation') {
+    try {
+      const job=await request('relations/jobs/'+row.id,relationJob,{signal})
+      return {active:job.active,stage:relationOutcome(job),stored:!!job.event}
+    } catch(error) {if(!(error instanceof ApiError)||error.status!==404) throw error;return {active:false,stage:'结果待确认'}}
+  }
   if(row.kind==='pdf') {
     const result=await request(row.record,paperTask,{signal})
     return result.task?{active:result.task.active,stage:result.task.stage,ms:result.task.elapsedMillis}
@@ -63,14 +70,33 @@ async function state(row:Ticket,signal:AbortSignal):Promise<{active:boolean,stag
       if(result.active) return {active:true,stage:labels[result.stage]??result.stage}
     } catch(error) {if(!(error instanceof ApiError)||error.status!==404) throw error}
     const {entry}=await request(row.record,researchEntry,{signal})
-    return {active:false,stage:labels[entry.status]??entry.status,ms:entry.elapsedMillis}
+    return {active:false,stage:labels[entry.status]??entry.status,stored:true,ms:entry.elapsedMillis}
   }
+  let elapsed:number|null=null
   try {
     const result=await request('data-analysis/jobs/'+row.id,dataTask,{signal})
     if(result.active||result.failure) return {active:result.active,stage:result.active?'正在处理':'执行失败',ms:result.elapsedMillis}
+    elapsed=result.elapsedMillis
   } catch(error) {if(!(error instanceof ApiError)||error.status!==404) throw error}
-  try {await request(row.record,object,{signal});return {active:false,stage:'结果已登记'}}
+  try {
+    const record=await request(row.record,object,{signal})
+    const stage=row.record.includes('/reports/')?profileStage(record.analysis)
+      : Array.isArray(record.limits)&&record.limits.length>0?inspectionStage(record):'成功'
+    return {active:false,stage,stored:true,ms:elapsed}
+  }
   catch(error) {if(!(error instanceof ApiError)||error.status!==404) throw error;return {active:false,stage:'结果待确认'}}
+}
+
+/** 先检查分析终态，再显示持久化标签，避免把可读取的失败报告标为成功。 */
+function profileStage(analysis:unknown) {
+  const status=object(analysis).status
+  return status==='failed'?'分析失败':status==='limited'?'有限分析':status==='complete'?'成功':'结果待确认'
+}
+
+function inspectionStage(record:Record<string,unknown>) {
+  const limits=Array.isArray(record.limits)?record.limits:[]
+  return record.revision===''&&limits.some(note=>typeof note==='string'&&note.startsWith('清单未完整取得'))
+    ?'执行失败':'有限结果'
 }
 
 /** 同一订阅覆盖所有路由，扫描终态刷新库中的候选、论文、仓库和简报读取。 */
@@ -103,7 +129,8 @@ export function WorkTasks() {
       {tickets.map((row,index)=>{
         const item=tasks[index]
         return <Link key={row.id} to={row.href}><strong>{row.action}</strong><span>{row.target} · {item?.isError?'读取失败，请打开任务核对':
-          item?.data?.stage??'正在读取'}{item?.data?.ms!=null&&' · '+(item.data.ms/1000).toFixed(1)+' 秒'}</span></Link>
+          item?.data?.stage??'正在读取'}{item?.data?.stored&&' · 持久记录已登记'}
+          {item?.data?.ms!=null&&' · '+(item.data.ms/1000).toFixed(1)+' 秒'}</span></Link>
       })}
       {!visible&&!tickets.length&&!scans.isError&&<p>暂无任务。发起操作后可在这里查看。</p>}
       <Link to="/scan-console">打开自主扫描控制台 →</Link>

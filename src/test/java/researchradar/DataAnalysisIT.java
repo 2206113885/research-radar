@@ -66,8 +66,17 @@ class DataAnalysisIT extends WebJarTestServer {
         importFixture(directory);
         start(0,true,true);
         String prefix="data-analysis/candidate/0";
-        int initial=get(prefix,200).path("history").path("reports").size();
+        var initialView=get(prefix,200);
+        int initial=initialView.at("/history/reports").size();
         assertEquals(0,initial);
+        assertEquals("NONE",initialView.at("/history/analysisVersion").asText());
+        var fixed=get(prefix+"?snapshot=0:0",200);
+        assertEquals(1,fixed.at("/history/targets").size());
+        assertEquals("0:0",fixed.at("/history/targets/0/snapshot").asText());
+        get(prefix+"?snapshot=0:999",404);
+        get(prefix+"?snapshot=0:0&observation=1",400);
+        post(prefix+"/manifest/0/snapshot/0/999",404,true);
+        post(prefix+"/manifest/0/snapshot/0/0",403,false);
         String traversed=encode("../fixture.csv");
         post(prefix+"/import/"+traversed,400,true);
         post(prefix+"/import/"+encode("fixture.csv"),403,false);
@@ -87,7 +96,10 @@ class DataAnalysisIT extends WebJarTestServer {
         String second=post(prefix+"/analyze/"+fileId,202,true).path("id").asText();
         await(second);
         assertNotEquals(first,second);
-        assertEquals(2,get(prefix,200).at("/history/reports").size());
+        var history=get(prefix,200).path("history");
+        assertEquals(2,history.path("reports").size());
+        assertEquals("UNKNOWN",history.path("analysisVersion").asText());
+        assertEquals("UNKNOWN",history.path("reportVersions").path(first).asText());
         var markdown=client.send(HttpRequest.newBuilder(URI.create(base+prefix+"/reports/"+first+"?format=markdown")).build(),
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200,markdown.statusCode());

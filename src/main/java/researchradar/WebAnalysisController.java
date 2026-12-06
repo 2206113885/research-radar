@@ -89,4 +89,10 @@ final class WebAnalysisController {
     @GetMapping("/analyses/{id}") AnalysisHistory.Report report(@PathVariable("id") UUID id) throws SQLException,IOException {
         return history.report(id);
     }
+
+    /** 使用经过校验的基础身份和版本计算调查步骤状态。 */
+    @GetMapping("/paper-versions/{key}/{version}/analysis-version")
+    Map<String,String> versionState(@PathVariable("key") String key,@PathVariable("version") int version) throws SQLException {
+        return Map.of("analysisVersion",history.versionState(WebFullTextController.identity(key,version),version));
+    }
 }

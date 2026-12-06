@@ -72,6 +72,17 @@ final class AnalysisHistory {
             return List.copyOf(list);
         }
     }
+
+    /** 调查摘要检查同一论文的全部成功报告，区分当前论文版本与其他版本。 */
+    String versionState(String base,int version) throws SQLException {
+        try(var c=open(true); var q=c.prepareStatement("""
+                SELECT CASE WHEN bool_or(version=?) THEN 'CURRENT' WHEN count(*)>0 THEN 'OTHER' ELSE 'NONE' END
+                FROM paper_analysis WHERE base_id=? AND state='分析成功'
+                """)) {
+            q.setInt(1,version);q.setString(2,base);
+            try(var rows=q.executeQuery()) { rows.next();return rows.getString(1); }
+        }
+    }
     Report report(UUID id) throws SQLException,IOException {
         try(var c=open(true); var q=c.prepareStatement("SELECT *,coalesce(model,requested_model) AS display_model FROM paper_analysis WHERE id=?")) {
             q.setObject(1,id);

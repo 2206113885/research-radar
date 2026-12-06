@@ -1,5 +1,12 @@
 # Research Radar 架构
 
+## V0.4.10.2 · 版本作用域和持久终态
+
+- `DataAnalysisStore` 通过 `metadata_snapshot` 的候选组、来源、快照序号读取唯一平台目标。`DataPlatforms` 核对 Zenodo 记录号、具体 DOI 和标签，DataCite 固定入口只保留 DOI 响应和诊断。`Target.fromRecord` 的兼容读取保留模型 11 已存 JSON。
+- 调查状态从有效 EDA → 文件 → 同资源清单取证。报告深链接额外补查准确 ID，避免受历史页影响。平台校验缺失或 GitHub 观察缺 SHA 时保留版本未知状态。
+- `investigationScope` 集中清理切换版本时的 URL 选择。`ResearchEvidenceStore` 的目录提示与提交前复核共用版本匹配规则。旧报告显示其原归属，不能用来替代当前版本。
+- 关联任务沿用 `relation_event`。任务中心通过原 UUID 读取持久事件，并将内容的成功、有限、失败与是否登记分别显示。 [开发报告](reports/V0.4.10.2.md)
+
 ## V0.4.10.1 · 独立阶段与证据归属
 
 - `Investigation` 按资料种类渲染有限的阶段集合。地址中保留观察、文件、报告和任务键。前端验证论文分析报告的实际归属与 PDF 指纹后才允许跳页。

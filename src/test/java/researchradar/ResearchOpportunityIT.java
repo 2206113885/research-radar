@@ -110,6 +110,10 @@ class ResearchOpportunityIT extends PostgresTestSchema {
         assertEquals(oldRevision,data.fixedTargets(node,1).getFirst().revision());
         assertEquals(newRevision,data.targets(node).getFirst().revision());
         assertThrows(NoSuchElementException.class,()->data.fixedTargets(RelationSources.Node.stored("resource:2"),1));
+        assertEquals(DataAnalysisStore.AnalysisVersion.CURRENT,data.view(node,0,1L,null).analysisVersion());
+        assertEquals(DataAnalysisStore.AnalysisVersion.OTHER,data.view(node,0).analysisVersion());
+        assertFalse(data.view(node,0).reportVersions().containsKey(eda));
+        assertEquals(DataAnalysisStore.AnalysisVersion.OTHER,data.view(node,0,24L,null,eda).reportVersions().get(eda));
         var recent=store.catalog(node);
         assertFalse(recent.versions().stream().anyMatch(o->o.key().equals("m1")));
         assertFalse(recent.options().stream().anyMatch(o->o.key().equals("d"+eda)));
@@ -185,7 +189,8 @@ class ResearchOpportunityIT extends PostgresTestSchema {
                 """);
         String sha=Fingerprints.hex(Files.readString(path));
         var data=new DataAnalysisStore(env);
-        var stored=new DataFiles.Stored("synthetic-research.jsonl","jsonl",Files.size(path),sha,"manual",revision,"file","fixture","",platform,"");
+        String verification=inspection==null?"fixture":"平台校验通过（sha256）";
+        var stored=new DataFiles.Stored("synthetic-research.jsonl","jsonl",Files.size(path),sha,"manual",revision,"file",verification,"",platform,"");
         var now=Instant.now();
         UUID id=UUID.randomUUID(),file=UUID.randomUUID();
         data.file(owner,file,inspection,now,stored);

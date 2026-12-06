@@ -10,6 +10,7 @@ import { candidate, detail, page, type SourceEvidence, type Snapshot } from '../
 import { rememberSearchOnExit } from '../searchReload'
 import { useRead } from '../api/queries'
 import { Badge, External, Fields, Heading, identityName, Pager, Refresh, Result, time, value } from '../components/Common'
+import { switchScope } from '../api/investigationScope'
 
 export function Candidates() {
   const [params, setParams] = useSearchParams()
@@ -119,9 +120,10 @@ export function Candidates() {
   </>
 }
 
-function Metadata({ s }: { s: Snapshot }) {
+function Metadata({s,showTitle=true}:{s:Snapshot,showTitle?:boolean}) {
   return <>
-    <h3>{s.titles.join(' / ')}</h3>
+    {showTitle?<h3>{s.titles.join(' / ')}</h3>:
+      s.titles.length>1&&<p>其他题名 · {s.titles.slice(1).join(' / ')}</p>}
     <div className="description">{s.descriptions.join('\n\n') || '描述未提供'}</div>
     <Fields rows={[
       ['自身 DOI', value(s.doi)],
@@ -139,6 +141,7 @@ function Metadata({ s }: { s: Snapshot }) {
 // 最近一期可以重新引用旧快照。按时期记录中的编号逐份展示，保留多引用和 A→B→A。
 function Evidence({ source, index, group }: { source: SourceEvidence, index: number, group: string }) {
   const [selected, setSelected] = useState<number | null>(null)
+  const params=new URLSearchParams(useLocation().search)
   const period = source.periods[selected ?? source.periods.length - 1]
   return <section className="panel">
     <div className="section-head">
@@ -156,6 +159,7 @@ function Evidence({ source, index, group }: { source: SourceEvidence, index: num
         <p className="hint">{time(period.firstSeen)} 至 {time(period.lastSeen)} · 引用 {period.snapshots.length} 份快照</p>
         {period.snapshots.map(n => <div className="snapshot" key={n}>
           <Badge>快照 {n}</Badge>
+          <Link to={switchScope(params,'snapshot',index+':'+n)}>固定此快照</Link>
           <KnowledgeActions kind="SNAPSHOT" identity={group+':'+index+':'+n} label="数据集快照"/>
           {source.snapshots[n] ? <Metadata s={source.snapshots[n]} /> : <p role="alert">缺少所引用的快照</p>}
         </div>)}
@@ -167,27 +171,29 @@ export function CandidateDetail() {
   const { search } = useLocation()
   const params = new URLSearchParams(search)
   const fixed = params.get('snapshot') ?? ''
-  for (const field of ['snapshot','step','data','dataJob','report','evidence','evaluationPage']) params.delete(field)
-  const returnSearch = params.toString()
-  const indexes = /^([0-9]+):([0-9]+)$/.exec(fixed)
+  const returnSearch=new URLSearchParams(params.get('q')?{q:params.get('q')!}:{})
+  for (const field of ['channel','sort','size','page']) if(params.has(field)) returnSearch.set(field,params.get(field)!)
+  const indexes = /^(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9})$/.exec(fixed)
   const id = useParams().id ?? ''
   const result = useRead('candidates/' + encodeURIComponent(id), detail)
   return <>
-    <Heading title="资源详情">
-      <Link to={{ pathname: '/candidates', search:returnSearch }}>返回资源检索</Link>
-    </Heading>
-    <Result query={result}>{d => <>
-      <div className="identity">
-        <Badge>{d.identity.kind === 'doi' ? '自身 DOI' : '来源身份'}</Badge>
-        <h2>{identityName(d.identity)}</h2>
-        <span>组 {d.id} · {d.sources.length} 条来源证据</span>
-      </div>
+    <Result query={result}>{d => {
+      const chosen=indexes?d.sources[Number(indexes[1])]?.snapshots[Number(indexes[2])]:undefined
+      if(fixed&&!chosen) return <p role="alert">所选快照不存在。 <Link to={switchScope(params,'snapshot','')}>查看最近记录</Link></p>
+      return <>
+      <Heading title={chosen?.titles[0]??identityName(d.identity)??'数据集'}>
+        <Link to={{pathname:'/candidates',search:returnSearch.toString()}}>返回资源检索</Link>
+      </Heading>
+      <p className="investigation-identity">{identityName(d.identity)} · {fixed?'固定快照 '+fixed:d.sources.length+' 条来源证据'}
+        {fixed&&<> · <Link to={switchScope(params,'snapshot','')}>返回最近快照</Link></>}</p>
       <Investigation kind="candidate" id={id}>{{
-      overview:<>{indexes && <section className="panel"><h2>固定数据集快照 {fixed}</h2>
-        {[d.sources[Number(indexes[1])]?.snapshots[Number(indexes[2])]].map(s=>s
-          ? <Metadata key={fixed} s={s} /> : <p role="alert" key={fixed}>所选快照不存在。</p>)}
+      overview:<>{chosen && <section className="panel"><h2>固定快照元数据</h2>
+        <KnowledgeActions kind="SNAPSHOT" identity={id+':'+fixed} label="数据集快照"/>
+        <Metadata s={chosen} showTitle={false}/>
       </section>}
-      {d.sources.map((s, i) => <Evidence key={id + '-' + i} source={s} index={i} group={id} />)}
+      {chosen?<details><summary>查看该数据集的其他历史快照</summary>
+        {d.sources.map((s,i)=><Evidence key={i} source={s} index={i} group={id}/>)}</details>
+        :d.sources.map((s,i)=><Evidence key={i} source={s} index={i} group={id}/>)}
       <section className="panel padded">
         <h2>身份冲突声明</h2>
         {d.conflicts.length ? d.conflicts.map((c, i) => <p key={i}>{identityName(c.local)} → {c.identities.map(identityName).join('、')}</p>) : <p>当前没有相关冲突声明。</p>}
@@ -200,6 +206,6 @@ export function CandidateDetail() {
         <Link to="/my-research?tab=projects">打开研究项目</Link>
       </section>
       }}</Investigation>
-    </>}</Result>
+    </>}}</Result>
   </>
 }

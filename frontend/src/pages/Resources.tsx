@@ -11,6 +11,7 @@ import { bool, list, nullable, num, object, shape, str } from '../api/decode'
 import { request } from '../api/client'
 import { useRead } from '../api/queries'
 import { External, Fields, Heading, Pager, Problem, Result, time } from '../components/Common'
+import { switchScope } from '../api/investigationScope'
 
 const platforms = { GITHUB_REPOSITORY: 'GitHub 候选仓库', HF_DATASET: 'Hugging Face 数据集仓库' }
 const label = (key: string) => key === 'GITHUB_REPOSITORY' ? platforms.GITHUB_REPOSITORY : platforms.HF_DATASET
@@ -108,11 +109,13 @@ export function ResourceDetail() {
   const data = useRead('resources/'+id+'?'+new URLSearchParams({page:String(page),...(fixed?{observation:fixed}:{})}),detail)
   function turn(n:number) { const next = new URLSearchParams(params); next.set('historyPage',String(n)); setParams(next) }
   const back = new URLSearchParams(location.search)
-  for (const field of ['historyPage','observation','step','data','dataJob','report','evidence','evaluationPage']) back.delete(field)
-  return <><Heading title="资源详情"/><Link to={'/resources?'+back}>返回仓库检索</Link>
+  for (const field of ['historyPage','observation','step','data','dataJob','report','evidence','evidenceKeys',
+    'evidenceVersion','evaluationPage','relationJob']) back.delete(field)
+  return <>
     <Result query={data}>{d=>{
       const selected=fixed?d.history.find(history=>history.seq===fixed):undefined
-      if(fixed&&!selected) return <p className="notice error" role="alert">固定观察不属于当前资源或已不可读。</p>
+      if(fixed&&!selected) return <p className="notice error" role="alert">固定观察不属于当前资源或已不可读。{' '}
+        <Link to={switchScope(params,'observation','')}>返回最新观察</Link></p>
       const r=selected?.snapshot??d.latest, f=r.fields, hf=d.source==='HF_DATASET'
       const card = f.cardData && typeof f.cardData === 'object' && !Array.isArray(f.cardData) ? object(f.cardData) : {}
       const tags=Array.isArray(f.tags) ? f.tags.filter((v):v is string=>typeof v==='string') : []
@@ -122,8 +125,9 @@ export function ResourceDetail() {
       const safeUrl = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?$/.test(r.path)
         && r.path.split('/').every(part=>part!=='.' && part!=='..') && official===r.url
       const license = card.license ?? f.license ?? tags.find(t=>t.startsWith('license:'))
-      return <><div className="resource-title"><small>{label(d.source)}{selected&&' · 固定观察 '+selected.seq}</small><h2>{r.path}</h2>
-        {selected&&<Link to={'?'+new URLSearchParams([...params].filter(([key])=>key!=='observation'))}>返回最新观察</Link>}</div>
+      return <><Heading title={r.path}><Link to={'/resources?'+back}>返回仓库检索</Link></Heading>
+      <p className="investigation-identity">{label(d.source)}{selected&&' · 固定观察 '+selected.seq}
+        {selected&&<> · <Link to={switchScope(params,'observation','')}>返回最新观察</Link></>}</p>
       <Investigation kind="resource" id={id ?? ''}>{{
         overview:<><section className="panel resource-intro"><h2>资源概览</h2><p>{show(f.description)}</p>
         <External url={safeUrl ? official : null} label="查看原始仓库"/><Fields rows={[[ '身份依据',r.stableId],['创建时间',time(r.created)],
@@ -135,7 +139,7 @@ export function ResourceDetail() {
         <details><summary>平台元数据原文</summary><pre className="paper-summary">{show(f)}</pre></details></section>
         <section className="panel"><h2>{fixed?'固定仓库观察 ' + fixed:'观察与变化历史'}</h2>{d.history.map(h=><details key={h.runId} open={fixed?true:undefined}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
           {id&&<KnowledgeActions kind="OBSERVATION" identity={id+':'+h.seq} label="仓库观察"/>}
-          {!fixed&&<Link to={'?'+new URLSearchParams({...Object.fromEntries(params),observation:h.seq})}>固定此观察</Link>}
+          {!fixed&&<Link to={switchScope(params,'observation',h.seq)}>固定此观察</Link>}
           <p>{h.matches.join('；')}</p><p>运行编号 {h.runId}</p><pre className="paper-summary">{show(h.snapshot.fields)}</pre></details>)}
           <div className="pager"><button disabled={!page} onClick={()=>turn(page-1)}>上一页观察</button>
             <button disabled={!d.hasNext} onClick={()=>turn(page+1)}>下一页观察</button></div></section></>,
