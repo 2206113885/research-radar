@@ -17,6 +17,7 @@ import { Resources, ResourceDetail } from './pages/Resources'
 import { Research } from './pages/Research'
 import { Literature } from './pages/Relations'
 import { Library } from './pages/Library'
+import { WorkTasks } from './components/WorkTasks'
 const nav = [
   { href:'/', label:'科研工作台', mark:'home', paths:['/'] },
   { href:'/scan-console', label:'资源发现', mark:'discover', paths:['/scan-console','/scans','/runs','/literature'] },
@@ -61,13 +62,14 @@ function Layout() {
       </Link>)}</nav>
       <div className="side-foot">
         <span className="dot" /> 本机工作台
-        <small>V0.4.10</small>
+        <small>V0.4.10.1</small>
       </div>
     </aside>
     <div className="workspace">
       <div className="topbar">
         <span>{section?.label ?? '科研工作台'}</span>
         <Link to="/library" className="header-search">查找研究资料</Link>
+        <WorkTasks/>
       </div>
       <main id="main" tabIndex={-1}>
         {children && <nav className="subnav" aria-label={section?.label+'栏目'}>

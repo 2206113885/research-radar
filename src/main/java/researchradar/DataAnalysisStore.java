@@ -19,8 +19,14 @@ final class DataAnalysisStore {
 
     /** @param owner 已验证的候选或科研资源键 @param page 历史页码 */
     View view(RelationSources.Node owner,int page) throws SQLException,IOException {
+        return view(owner,page,null);
+    }
+
+    /** 资源的已登记观察可以固定清单目标，历史文件和分析仍按原归属查阅。 */
+    View view(RelationSources.Node owner,int page,Long observation) throws SQLException,IOException {
         try (var c=connection(true)) {
-            return new View(targets(c,owner),summaries(c,owner.key(),"data_inspection","kind","created_at","NULL","NULL::uuid",page),
+            return new View(observation==null?targets(c,owner):fixedTargets(c,owner,observation),
+                    summaries(c,owner.key(),"data_inspection","kind","created_at","NULL","NULL::uuid",page),
                     summaries(c,owner.key(),"data_file","'file'","created_at","NULL","NULL::uuid",page),
                     summaries(c,owner.key(),"data_profile","'profile'","finished_at","status","file_id",page));
         }
@@ -28,6 +34,32 @@ final class DataAnalysisStore {
 
     List<DataPlatforms.Target> targets(RelationSources.Node owner) throws SQLException,IOException {
         try (var c=connection(true)) { return targets(c,owner); }
+    }
+
+    /** 通过资源 ID 与观察 ID 一起限定。旧 GitHub 观察没有提交 SHA，所以不推断固定清单。 */
+    List<DataPlatforms.Target> fixedTargets(RelationSources.Node owner,long observation) throws SQLException,IOException {
+        try (var c=connection(true)) { return fixedTargets(c,owner,observation); }
+    }
+
+    private static List<DataPlatforms.Target> fixedTargets(Connection c,RelationSources.Node owner,long observation)
+            throws SQLException,IOException {
+        if (!owner.kind().equals("resource")) throw new WebCandidateQuery.InvalidParameter("只有仓库有观察编号");
+        try (var q=c.prepareStatement("""
+                SELECT r.source,o.snapshot::text FROM resource_observation o JOIN resource_identity r ON r.id=o.resource_id
+                WHERE o.resource_id=? AND o.seq=?
+                """)) {
+            q.setLong(1,Long.parseLong(owner.id()));q.setLong(2,observation);
+            try (var rows=q.executeQuery()) {
+                if (!rows.next()) throw new NoSuchElementException();
+                if (!rows.getString(1).equals("HF_DATASET")) return List.of();
+                var snapshot=HistoryDatabase.JSON.readTree(rows.getString(2));
+                var fields=snapshot.path("fields");
+                String revision=fields.path("sha").asText();
+                if (revision.isBlank()) return List.of();
+                return List.of(new DataPlatforms.Target(DataPlatforms.HUB,fields.path("_id").asText(),
+                        snapshot.path("path").asText(),revision,""));
+            }
+        }
     }
 
     /** 数据集使用末期快照的具体 Zenodo 记录，多个版本同时出现时保留选择。 */

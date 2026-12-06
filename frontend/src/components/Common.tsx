@@ -66,6 +66,8 @@ export function Badge({ children, good = false }: { children: ReactNode, good?: 
 }
 export const value = (v: string | number | null | undefined) => v == null || v === '' ? '未提供' : v
 export const time = (v: string | null | undefined) => v ? v.replace('T', ' ').replace(/Z$/, ' UTC') : '未提供'
+/** 在普通阅读视图缩写指纹。详情与导出继续使用完整原值。 */
+export const shortFingerprint = (value:string) => value.replace(/\b(?:[a-f0-9]{64}|[a-f0-9]{40})\b/gi, hash=>hash.slice(0,8)+'…')
 export const identityName = (i: Identity) => i.kind === 'doi' ? i.name : [i.channel, i.id].filter(Boolean).join(' / ')
 // 平台证据和简报共用同一绝对地址策略，拒绝隐式基址及带凭据的链接。
 export function httpLink(url: string) {

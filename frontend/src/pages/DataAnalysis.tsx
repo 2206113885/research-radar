@@ -1,12 +1,13 @@
 // 数据集与资源详情共用分析区域。平台证据和本地统计沿独立查询键读取，单元格按文本渲染。
-import { Link, useSearchParams } from 'react-router'
+import { Link, useLocation, useSearchParams } from 'react-router'
 import { uuid } from '../api/knowledge'
 import { KnowledgeActions } from '../components/KnowledgeActions'
 import { useEffect, useId, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, request } from '../api/client'
 import { bool, list, nullable, num, object, shape, str } from '../api/decode'
-import { External, Operation, Problem, time } from '../components/Common'
+import { External, Operation, Problem, shortFingerprint, time } from '../components/Common'
+import { trackTask } from '../components/WorkTasks'
 
 const target = shape({ platform: str, id: str, path: str, revision: str, doi: str })
 const summary = shape({ id: str, kind: str, at: str, status: nullable(str), fileId: nullable(str) })
@@ -39,25 +40,25 @@ function jobSection(action: string): Selection['section'] {
   return 'inspections'
 }
 
-/** 明确操作后再挂载查询，保留两个详情页各自的加载周期。 */
+/** 数据阶段由调查空间挂载，报告和后台任务沿用 URL 中已核对的身份。 */
 export function DataAnalysisPanel({kind, id}: {kind: 'resource' | 'candidate', id: string}) {
   const [params]=useSearchParams()
   const linked = selectionKey(params.get('data'))
   const pending = selectionKey(params.get('dataJob'))
-  const [expanded, setExpanded] = useState<boolean | null>(null)
-  const open = expanded ?? (!!linked || !!pending || params.get('step') === 'data')
-  return <section className="panel" id="investigation-data">
+  const observation=kind==='resource'?params.get('observation')??'':''
+  return <section className="data-workspace" id="investigation-data">
     <h2>数据分析</h2>
-    {!open && <p className="hint">查看固定版本的文件、字段和分析报告。可先从文件清单开始。</p>}
-    <button aria-expanded={open} onClick={() => setExpanded(!open)}>{open ? '收起数据分析' : '打开数据分析'}</button>
-    {open && <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} owner={kind + ':' + id}
-      linked={linked} pending={pending}/>}
+    <DataAnalysis path={'data-analysis/' + kind + '/' + encodeURIComponent(id)} owner={kind + ':' + id}
+      linked={linked} pending={pending} observation={observation}/>
   </section>
 }
 
 /** URL 同时记录上一个已打开的证据和已接纳的任务。服务重启后仍可按该编号核对持久记录。 */
-function DataAnalysis({path, owner, linked, pending}: {path: string, owner: string, linked:Selection|null, pending:Selection|null}) {
+function DataAnalysis({path,owner,linked,pending,observation}: {
+  path:string,owner:string,linked:Selection|null,pending:Selection|null,observation:string
+}) {
   const cache = useQueryClient()
+  const location=useLocation()
   const [page, setPage] = useState(0)
   const [, setParams] = useSearchParams()
   const [submitted, setSubmitted] = useState('')
@@ -70,8 +71,8 @@ function DataAnalysis({path, owner, linked, pending}: {path: string, owner: stri
       return next
     }, { preventScrollReset: true })
   }
-  const data = useQuery({ queryKey: ['data-analysis', path, page],
-    queryFn: ({signal}) => request(path + '?page=' + page, overview, {signal}),
+  const data = useQuery({ queryKey: ['data-analysis', path, page, observation],
+    queryFn: ({signal}) => request(path+'?'+new URLSearchParams({page:String(page),observation}),overview,{signal}),
     refetchInterval: query => query.state.data?.busy ? 1000 : false })
   const job = useQuery({ queryKey: ['eda-job', jobId], enabled: !!jobId,
     queryFn: ({signal}) => request('data-analysis/jobs/' + jobId, task, {signal}),
@@ -85,6 +86,13 @@ function DataAnalysis({path, owner, linked, pending}: {path: string, owner: stri
     request(path + '/' + action, shape({id: str}), {method: 'POST', status: 202}),
     retry: false, onSuccess: (next, action) => {
       setPage(0)
+      const group=jobSection(action)
+      const returnTo=new URLSearchParams(location.search)
+      returnTo.set('step','data');returnTo.set('dataJob',group+':'+next.id)
+      const label=group==='reports'?'运行 EDA':group==='files'?'获取及核验文件':
+        action==='viewer'?'查询 Dataset Viewer':'查询文件清单'
+      trackTask({id:next.id,kind:'data',action:label,target:owner,href:location.pathname+'?'+returnTo,
+        record:path+'/'+group+'/'+next.id})
       setParams(previous => {
         const params = new URLSearchParams(previous)
         params.set('dataJob', jobSection(action) + ':' + next.id)
@@ -121,12 +129,14 @@ function DataAnalysis({path, owner, linked, pending}: {path: string, owner: stri
   const working = busy || start.isPending || !!job.data?.active || (!!jobId && job.isPending && !job.isError)
   const disabled = !enabled || working
   const action = job.data?.action ?? (submitted === 'analyze' ? 'profile' : submitted === 'import' || submitted === 'download' ? 'file' : submitted)
-  return <>
-    {!enabled && <p>工作台当前以只读模式运行。</p>}
+  const actions=<>
+    {observation && <p className="hint">{history.targets.length?'文件清单将绑定当前观察的仓库提交。':
+      '此仓库观察没有可核实的提交，仍可查看该资源已登记的文件和报告。'}</p>}
+    {!observation&&!history.targets.length&&<p className="hint">当前资源暂无可查询的文件清单。</p>}
     <div className="actions">
       {history.targets.map((source, i) => <button key={source.platform + source.id} disabled={disabled}
-        onClick={() => run('manifest/' + i)}>查询 {source.platform} 文件清单 · {source.path || source.id}</button>)}
-      {history.targets.some(source => source.platform === 'Hugging Face') &&
+        onClick={() => run('manifest/'+i+(observation?'/observation/'+observation:''))}>查询 {source.platform} 文件清单 · {source.path || source.id}</button>)}
+      {!observation&&history.targets.some(source => source.platform === 'Hugging Face') &&
         <button disabled={disabled} onClick={() => run('viewer')}>查询 Dataset Viewer</button>}
     </div>
     <details className="import-help">
@@ -137,6 +147,10 @@ function DataAnalysis({path, owner, linked, pending}: {path: string, owner: stri
       {imports.isError && <Problem error={imports.error}/>}
       <ImportPicker options={imports.data ?? []} disabled={disabled} run={run}/>
     </details>
+  </>
+  return <>
+    {!enabled && <p>工作台当前以只读模式运行。</p>}
+    {selected?<details className="dataset-actions"><summary>查询清单或导入其他资料</summary>{actions}</details>:actions}
     {(working || job.data?.failure || recorded.isPending && checkRecord) &&
       <Operation action={actionLabels[action] ?? '数据分析'} stage={job.data?.failure ? '执行失败' : '正在处理'}
         active={working} id={jobId} elapsed={job.data?.elapsedMillis}>
@@ -146,7 +160,11 @@ function DataAnalysis({path, owner, linked, pending}: {path: string, owner: stri
     {start.isError && <Problem error={start.error}/>}
     {job.isError && !lostJob && <Problem error={job.error}/>}
     {recorded.isError && <Problem error={recorded.error}/>}
-    <h3>数据分析历史</h3>
+    {detail.isPending && selected && <p role="status">正在读取已登记证据…</p>}
+    {detail.isError && <Problem error={detail.error}/>}
+    {detail.data && selected && <DataDetail key={selected.id} selected={selected} payload={detail.data}
+      path={path} disabled={disabled} run={run} options={imports.data ?? []}/>}
+    <details className="data-history" open={selected?undefined:true}><summary>数据分析历史</summary>
     <div className="actions">
       {(['inspections', 'files', 'reports'] as const).flatMap(section =>
         history[section].map(row => <button key={row.id} aria-pressed={selected?.id === row.id}
@@ -160,9 +178,7 @@ function DataAnalysis({path, owner, linked, pending}: {path: string, owner: stri
       <button disabled={history.inspections.length < 10 && history.files.length < 10 && history.reports.length < 10}
         onClick={() => setPage(page + 1)}>下一页历史</button>
     </div>}
-    {detail.isError && <Problem error={detail.error}/>}
-    {detail.data && selected && <DataDetail key={selected.id} selected={selected} payload={detail.data}
-      path={path} owner={owner} disabled={disabled} run={run} options={imports.data ?? []}/>}
+    </details>
   </>
 }
 
@@ -190,25 +206,24 @@ function ImportPicker({options, disabled, run, proof}: {
 }
 
 /** 原始响应只显示为文本。尺寸、字段、字面值、HTML 和 URL 都不会创建媒体或链接。 */
-function DataDetail({selected, payload, path, owner, disabled, run, options}: {
-  selected: Selection, payload: Record<string,unknown>, path: string, owner: string,
+function DataDetail({selected, payload, path, disabled, run, options}: {
+  selected: Selection, payload: Record<string,unknown>, path: string,
   disabled: boolean, run: (action: string) => void, options: ReturnType<typeof importOptions>
 }) {
+  const [params]=useSearchParams()
+  const next=new URLSearchParams(params);next.set('step','value');next.set('evidence','d'+selected.id)
+  for(const field of ['report','evidenceKeys','evidenceVersion']) next.delete(field)
   try {
     if (selected.section === 'reports') return <>
-      <KnowledgeActions kind="EDA" identity={selected.id} label="EDA 报告"/>
-      <Link className="button" to={'/research?' + new URLSearchParams({ resource: owner, evidence: 'd' + selected.id })}>
-        将此报告用于科研评价
-      </Link>
-      <Profile payload={payload} url={'/api/v1/' + path + '/reports/' + selected.id}/>
+      <Profile payload={payload} url={'/api/v1/' + path + '/reports/' + selected.id} id={selected.id} next={next}/>
     </>
     if (selected.section === 'files') {
       const stored = file(payload)
       const f = stored.data
       return <section><h3>{f.name}</h3>
         <p>{f.format.toUpperCase()} · {f.bytes.toLocaleString()} 字节 · {f.acquisition === 'official' ? '官方获取' : '手工导入'} · {time(stored.at)}</p>
-        <p>版本 {f.revision || '待核对'} · 许可证 {f.license || '未报告'} · 原始标识 {f.original}</p>
-        <p><code>{f.sha256}</code> · {f.verification}</p>
+        <p>版本 {shortFingerprint(f.revision) || '待核对'} · 许可证 {f.license || '未报告'} · 原始标识 {f.original}</p>
+        <details><summary>完整版本与文件校验详情</summary><p>{f.revision} · <code>{f.sha256}</code> · {f.verification}</p></details>
         <KnowledgeActions kind="DATA_FILE" identity={selected.id} label="数据文件版本"/>
         <button disabled={disabled} onClick={() => run('analyze/' + selected.id)}>启动 EDA</button>
       </section>
@@ -232,7 +247,8 @@ function FileManifest({data, id, disabled, run, options}: {
     (!dataOnly || !!row.format) && row.path.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()))
   return <section>
     <h3>{data.target.platform} 文件清单</h3>
-    <p>版本 {data.revision || '未核对'} · 获取时间 {time(data.fetchedAt)} · 许可证 {data.license || '未报告'} · {data.files.length} 个条目</p>
+    <p>版本 {shortFingerprint(data.revision) || '未核对'} · 获取时间 {time(data.fetchedAt)} · 许可证 {data.license || '未报告'} · {data.files.length} 个条目</p>
+    {data.revision&&<details><summary>完整清单版本</summary><code>{data.revision}</code></details>}
     {data.limits.map(line => <p key={line}>{line}</p>)}
     <div className="actions">
       <label>查找文件 <input type="search" value={filter} placeholder="路径或文件名"
@@ -246,7 +262,8 @@ function FileManifest({data, id, disabled, run, options}: {
       <tbody>{matches.slice(page * 25, (page + 1) * 25).map(({row, index}) => {
         const fixedHub = hubFile(data, row)
         return <tr key={row.path}><td>{row.path}</td><td>{row.type}{row.format && ' · ' + row.format}</td><td>{row.bytes ?? '未提供'}</td>
-          <td><code>{row.checksum || row.objectSha || '未提供'}</code></td><td>
+          <td>{row.checksum||row.objectSha?<details><summary>{shortFingerprint(row.checksum||row.objectSha)}</summary>
+            <code>{row.checksum||row.objectSha}</code></details>:'未提供'}</td><td>
             <div className="file-actions">
               {row.downloadable && <button disabled={disabled} onClick={() => run('download/' + id + '/' + index)}>获取此文件</button>}
               {fixedHub && <External url={fixedHub} label="打开固定版本"/>}
@@ -339,44 +356,99 @@ function pretty(raw: string) {
   try { return JSON.stringify(JSON.parse(raw),null,2) } catch { return raw }
 }
 
-function Profile({payload, url}: {payload: Record<string,unknown>, url: string}) {
-  const analyzed = object(payload.analysis)
-  const input = file(payload.file)
-  const columns = Array.isArray(analyzed.columns) ? analyzed.columns.map(object) : []
-  const rows = Array.isArray(analyzed.preview) ? analyzed.preview : []
-  return <section>
-    <h3>{input.data.name} · {statusLabels[str(analyzed.status)]}</h3>
-    <p>{input.data.revision || '版本待核对'} · SHA-256 <code>{input.data.sha256}</code></p>
-    {analyzed.error ? <p role="alert">{String(analyzed.error)}</p> :
-      <p>{String(analyzed.scope)} · {num(analyzed.rows).toLocaleString()} 行 · {num(analyzed.columnCount)} 列 · 重复行 {num(analyzed.duplicateRows)}</p>}
-    <p>{String(analyzed.method)}</p>
-    <div className="actions"><a href={url} download="data-analysis.json">导出 JSON</a>
-      <a href={url + '?format=markdown'} download="data-analysis.md">导出 Markdown</a></div>
-    {columns.length > 0 && <div className="overflow-auto"><table>
-      <thead><tr><th>字段</th><th>解析类型</th><th>Null</th><th>不同值</th><th>统计</th></tr></thead>
-      <tbody>{columns.map((column,i) => <tr key={i}><td>{str(column.name)}{column.researchFieldHint === true && ' · 研究字段线索'}</td>
-        <td>{str(column.type)}</td><td>{num(column.nulls)}{typeof column.nullRatio === 'number' && ' · ' + (column.nullRatio*100).toFixed(2)+'%'}</td>
-        <td>{column.distinct == null ? '未计算' : num(column.distinct)}</td>
-        <td><ColumnStatistics column={column}/></td></tr>)}</tbody>
+/** 从报告读取实际数据范围，字段、分布及样本分别展示。 */
+function Profile({payload,url,id,next}: {payload:Record<string,unknown>,url:string,id:string,next:URLSearchParams}) {
+  const analyzed=object(payload.analysis), input=file(payload.file)
+  const columns=Array.isArray(analyzed.columns)?analyzed.columns.map(object):[]
+  const rows=Array.isArray(analyzed.preview)?analyzed.preview:[]
+  const [tab,setTab]=useState('fields'),[field,setField]=useState('')
+  const succeeded=!analyzed.error&&['complete','limited'].includes(str(analyzed.status))
+  const distributions=columns.filter(column=>column.numeric||column.list||column.groupSizeCounts)
+  const current=distributions.find(column=>column.name===field)??distributions[0]
+  return <article className="eda-report">
+    <header className="document-header"><small>探索性数据分析 · {statusLabels[str(analyzed.status)]}</small>
+      <h3>{input.data.name}</h3><p>{succeeded?str(analyzed.scope):'这次分析未生成可用统计。'}</p>
+      {succeeded&&<div className="metric-row">{[['读取行',analyzed.rows],['解析字段',analyzed.columnCount],['重复行',analyzed.duplicateRows]].map(([label,value])=>
+        <div key={String(label)}><span>{String(label)}</span><strong>{metric(value)}</strong></div>)}</div>}
+      <div className="actions">{succeeded&&<Link className="button primary-action" to={'?'+next}>将此报告用于科研评价</Link>}
+        <a href={url+'?format=markdown'} download="data-analysis.md">导出 Markdown</a></div>
+    </header>
+    {!!analyzed.error&&<p className="notice error" role="alert">{String(analyzed.error)}。请核对原文件与格式后重新发起。</p>}
+    {succeeded&&<><nav className="report-tabs" aria-label="EDA 报告内容">
+      {([['fields','字段与缺失值'],['distributions','分布与分组'],['sample','已读样本']] as const).map(([key,title])=>
+        <button key={key} aria-pressed={tab===key} onClick={()=>setTab(key)}>{title}</button>)}
+    </nav>
+    {tab==='fields'&&<div className="data-table"><table>
+      <thead><tr><th scope="col">字段</th><th scope="col">类型</th><th scope="col">不同值</th><th scope="col">缺失值</th></tr></thead>
+      <tbody>{columns.map((column,i)=><tr key={i}><th scope="row">{str(column.name)}
+        {column.researchFieldHint===true&&<small>分组标识线索</small>}</th>
+        <td>{str(column.type)}</td><td>{metric(column.distinct)}</td>
+        <td><div className="missing-value"><span>{metric(column.nulls)}</span>
+          {typeof column.nullRatio==='number'&&<><meter min={0} max={1} value={column.nullRatio} aria-label={str(column.name)+' 缺失率'}/>
+            <small>{(column.nullRatio*100).toFixed(2)}%</small></>}</div></td></tr>)}</tbody>
     </table></div>}
-    {rows.length > 0 && <details><summary>前 {rows.length} 行预览（每格至多 160 字符）</summary>
-      <div className="overflow-auto"><table><thead><tr>{columns.map((col,i) => <th key={i}>{str(col.name)}</th>)}</tr></thead>
-        <tbody>{rows.map((row,i) => <tr key={i}>{list(nullable(str))(row).map((value,j) =>
-          <td key={j}>{value === null ? <i>Null</i> : value === '' ? <i>空字符串</i> : value}</td>)}</tr>)}</tbody>
-      </table></div>
-    </details>}
-  </section>
+    {tab==='distributions'&&(current?<section className="report-section"><label>统计字段 <select value={str(current.name)} onChange={e=>setField(e.currentTarget.value??'')}>
+      {distributions.map(column=><option key={str(column.name)}>{str(column.name)}</option>)}
+      </select></label><ColumnStatistics column={current}/></section>:<p className="hint">此报告没有记录数值分位或分组分布。</p>)}
+    {tab==='sample'&&<section className="report-section"><p>前 {rows.length} 行预览（每格至多 160 字符）。</p>
+      <div className="data-table"><table><thead><tr>{columns.map((col,i)=><th key={i}>{str(col.name)}</th>)}</tr></thead>
+        <tbody>{rows.map((row,i)=><tr key={i}>{list(nullable(str))(row).map((value,j)=>
+          <td key={j}>{value===null?<i>Null</i>:value===''?<i>空字符串</i>:value}</td>)}</tr>)}</tbody>
+      </table></div></section>}
+    </>}
+    <KnowledgeActions kind="EDA" identity={id} label="EDA 报告"/>
+    <details className="report-technology"><summary>数据版本、分析口径与技术详情</summary>
+      <p>{input.data.revision||'版本待核对'} · SHA-256 <code>{input.data.sha256}</code></p><p>{String(analyzed.method)}</p>
+      <a href={url} download="data-analysis.json">导出原始 JSON</a>
+    </details>
+  </article>
 }
 
-/** 常见聚合与缺失率直接可读。高级详情保留分析引擎返回的原始统计。 */
-function ColumnStatistics({column}: {column: Record<string,unknown>}) {
-  const numeric = column.numeric && typeof column.numeric === 'object' ? object(column.numeric) : {}
-  const arrays = column.list && typeof column.list === 'object' ? object(column.list) : {}
-  const measures = [['均值', numeric.mean], ['中位数', numeric.median], ['总体标准差', numeric.populationStddev],
-    ['数组元素', arrays.elements], ['空数组', arrays.empty]] as const
-  const ratio = typeof column.nullRatio === 'number' ? column.nullRatio : 0
-  return <><dl className="column-statistics">{measures.filter(([, value]) => typeof value === 'number')
-    .map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{Number(value).toLocaleString(undefined, {maximumFractionDigits:6})}</dd></div>)}</dl>
-    {ratio > 0 && <meter min={0} max={1} value={ratio} aria-label="字段缺失率"/>}
-    <details><summary>核对列统计原文</summary><pre className="whitespace-pre-wrap">{JSON.stringify(column,null,2)}</pre></details></>
+/** 缺失统计保留未知状态，分位数和频数来自已保存报告。 */
+function metric(value:unknown) {
+  return typeof value==='number'&&Number.isFinite(value)?value.toLocaleString(undefined,{maximumFractionDigits:6})
+    : typeof value==='string'&&value?value:'未计算'
+}
+function ColumnStatistics({column}:{column:Record<string,unknown>}) {
+  const numeric=column.numeric&&typeof column.numeric==='object'?object(column.numeric):{}
+  const arrays=column.list&&typeof column.list==='object'?object(column.list):{}
+  const measures=[['均值',numeric.mean],['总体标准差',numeric.populationStddev],['数组元素总数',arrays.elements],['空数组',arrays.empty]] as const
+  return <><dl className="column-statistics">{measures.filter(([,value])=>value!==undefined).map(([label,value])=>
+    <div key={label}><dt>{label}</dt><dd>{metric(value)}</dd></div>)}</dl>
+    <Distribution label="数组长度分布" unit="行" counts={arrays.lengthCounts}/>
+    <Distribution label="每组行数分布" unit="组" counts={column.groupSizeCounts}/>
+    <Quantiles numeric={numeric}/>
+    <details><summary>核对列统计原文</summary><pre className="whitespace-pre-wrap">{JSON.stringify(column,null,2)}</pre></details>
+  </>
+}
+
+/** 每条标记表示分位数在已读最值范围内的位置。退化或非有限范围照常保留实际数值。 */
+function Quantiles({numeric}:{numeric:Record<string,unknown>}) {
+  if(!Object.hasOwn(numeric,'median')) return null
+  const min=numeric.min==null?NaN:Number(numeric.min),max=numeric.max==null?NaN:Number(numeric.max)
+  const span=max-min
+  const points=[['最小值',numeric.min],['25% 分位',numeric.q25],['中位数',numeric.median],
+    ['75% 分位',numeric.q75],['最大值',numeric.max]] as const
+  return <figure className="distribution quantiles"><figcaption>数值分位 · 已读范围</figcaption>
+    {points.map(([name,value])=>{
+      const position=(Number(value)-min)/span
+      return <div key={name}><span>{name}</span>
+        {value!=null&&Number.isFinite(position)&&position>=0&&position<=1
+          ? <meter min={0} max={1} value={position} aria-label={name+' '+metric(value)}/>:<span/>}
+        <strong>{metric(value)}</strong></div>
+    })}
+  </figure>
+}
+
+/** 横条按同一最大频数缩放。区间和数量直接来自报告。 */
+function Distribution({label,unit,counts}:{label:string,unit:string,counts:unknown}) {
+  if(!counts||typeof counts!=='object'||Array.isArray(counts)) return null
+  const bins=Object.entries(counts).filter((item):item is [string,number]=>
+    /^[0-9]+\+?$/.test(item[0])&&typeof item[1]==='number'&&Number.isFinite(item[1])&&item[1]>=0)
+  if(!bins.length) return null
+  const max=Math.max(1,...bins.map(([,frequency])=>frequency))
+  return <figure className="distribution"><figcaption>{label}</figcaption>
+    {bins.map(([bin,frequency])=><div key={bin}><span>{bin}</span>
+      <meter min={0} max={max} value={frequency} aria-label={bin+' · '+frequency+unit}/><strong>{metric(frequency)} {unit}</strong></div>)}
+  </figure>
 }

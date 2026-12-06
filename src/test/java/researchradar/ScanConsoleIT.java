@@ -217,7 +217,7 @@ class ScanConsoleIT extends PostgresTestSchema {
     /** 通过生产 all JAR 运行预览，核对不携带 Web 类也能启动统一 CLI。 */
     @Test void packagedCliPreviewsCustomIntervalWithoutDatabase() throws Exception {
         var javaExecutable = Path.of(System.getProperty("java.home"), "bin", "java").toString();
-        var jar = Path.of("target/research-radar-0.4.10-all.jar").toAbsolutePath().toString();
+        var jar = Path.of("target/research-radar-0.4.10.1-all.jar").toAbsolutePath().toString();
         var log = directory.resolve("cli-preview.json");
         var builder = new ProcessBuilder(javaExecutable, "-jar", jar, "--scan-console", "--preview", "--sources",
                 "DATACITE,ARXIV", "--start", "2024-02-28T00:00:00Z", "--end", "2024-03-01T00:00:00Z")

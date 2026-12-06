@@ -202,28 +202,63 @@ final class RelationStore {
                 """)) {
             q.setString(1,node.key()); q.setArray(2,c.createArrayOf("text",aliases)); q.setLong(3,(long)page*20);
             try (var r=q.executeQuery()) {
-                while (r.next()) {
-                    var edge=edge(r);
-                    var verification=latest(c,edge.id());
-                    var evidence=edge.evidence();
-                    var targets=sources.resolve(evidence.target());
-                    var target=targets.size()==1 ? targets.getFirst() : null;
-                    var state=evidence.target()==null ? INVALID : targets.size()>1 ? CONFLICT
-                            : target!=null && !target.formerPath() ? TARGET_FOUND : UNVERIFIED;
-                    if (evidence.type()==RelationEvidence.Type.CLUE && state==UNVERIFIED) state=EXTRACTED;
-                    if (verification!=null && state!=CONFLICT) state=verification.result().state();
-                    if (target!=null && target.formerPath()
-                            && (verification==null || verification.result().works().stream().noneMatch(
-                                    work -> !target.stableId().isEmpty() && target.stableId().equals(work.stableId())))) {
-                        rows.add(new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
-                                null,state,verification,evidence.target()==null ? null : evidence.target().url()));
-                    } else rows.add(new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
-                            target,state,verification,evidence.target()==null ? null : evidence.target().url()));
-                }
+                while (r.next()) rows.add(resolve(c,sources,node,edge(r)));
             }
         }
         return new View(List.copyOf(rows.subList(0,Math.min(rows.size(),20))),rows.size()>20,input.benchmark(),
                 input.official()==null ? null : input.official().url(),active,enabled);
+    }
+
+    /** 待核对论文的来源键及目标别名仅用来补查当前调查对象的边。 */
+    record Endpoints(String[] sources,String[] targets) {}
+
+    /** 近期目录、明确历史边、固定快照的出边和候选论文边分别查询，互不消耗各自的页数。 */
+    static List<Row> evidence(Connection c,RelationSources.Node node,Object[] ids,String[] origins,Endpoints papers)
+            throws SQLException,IOException {
+        var sources=new RelationSources(c);
+        var aliases=sources.read(node,false).aliases().stream().map(RelationIdentity::key).toArray(String[]::new);
+        var rows=new ArrayList<Row>();
+        try (var q=c.prepareStatement("""
+                WITH owned AS NOT MATERIALIZED (
+                    SELECT id,source_key,target_key,evidence,extracted_at FROM relation_edge
+                    WHERE source_key=? OR target_key=ANY(?)
+                ), matches AS (
+                    (SELECT * FROM owned ORDER BY id DESC LIMIT 20)
+                    UNION SELECT * FROM owned WHERE id=ANY(?)
+                    UNION (SELECT * FROM owned WHERE source_key=? AND evidence#>>'{origin,snapshot}'=ANY(?)
+                           ORDER BY id DESC LIMIT 30)
+                    UNION (SELECT DISTINCT ON (source_key) * FROM owned WHERE source_key=ANY(?) ORDER BY source_key,id DESC)
+                    UNION (SELECT DISTINCT ON (target_key) * FROM owned WHERE source_key=? AND target_key=ANY(?)
+                           ORDER BY target_key,id DESC)
+                ) SELECT id,source_key,evidence::text,extracted_at FROM matches ORDER BY id DESC
+                """)) {
+            q.setString(1,node.key()); q.setArray(2,c.createArrayOf("text",aliases));
+            q.setArray(3,c.createArrayOf("int8",ids));
+            q.setString(4,node.key()); q.setArray(5,c.createArrayOf("text",origins));
+            q.setArray(6,c.createArrayOf("text",papers.sources()));
+            q.setString(7,node.key()); q.setArray(8,c.createArrayOf("text",papers.targets()));
+            try (var r=q.executeQuery()) { while (r.next()) rows.add(resolve(c,sources,node,edge(r))); }
+        }
+        return List.copyOf(rows);
+    }
+
+    /** 两种读取共用官方核验及冲突规则，原有出边和逆向身份语义保持一致。 */
+    private static Row resolve(Connection c,RelationSources sources,RelationSources.Node node,Edge edge)
+            throws SQLException,IOException {
+        var verification=latest(c,edge.id());
+        var evidence=edge.evidence();
+        var targets=sources.resolve(evidence.target());
+        var target=targets.size()==1 ? targets.getFirst() : null;
+        var state=evidence.target()==null ? INVALID : targets.size()>1 ? CONFLICT
+                : target!=null && !target.formerPath() ? TARGET_FOUND : UNVERIFIED;
+        if (evidence.type()==RelationEvidence.Type.CLUE && state==UNVERIFIED) state=EXTRACTED;
+        if (verification!=null && state!=CONFLICT) state=verification.result().state();
+        if (target!=null && target.formerPath() && (verification==null || verification.result().works().stream().noneMatch(
+                work -> !target.stableId().isEmpty() && target.stableId().equals(work.stableId()))))
+            return new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
+                    null,state,verification,evidence.target()==null ? null : evidence.target().url());
+        return new Row(edge,!edge.source().equals(node.key()),RelationSources.Node.stored(edge.source()).href(),
+                target,state,verification,evidence.target()==null ? null : evidence.target().url());
     }
 
     /** 读取可跨进程重启追踪的任务结果。 */

@@ -37,8 +37,10 @@ final class WebDataAnalysisController implements AutoCloseable {
 
     @GetMapping("/{kind}/{key}")
     Overview list(@PathVariable("kind") String kind,@PathVariable("key") String key,
-                  @RequestParam(name="page",defaultValue="0") String page) throws SQLException,IOException {
-        return new Overview(enabled,busy(),DataFiles.IMPORT_DIRECTORY,store.view(owner(kind,key),WebService.number(page)));
+                  @RequestParam(name="page",defaultValue="0") String page,
+                  @RequestParam(name="observation",defaultValue="") String observation) throws SQLException,IOException {
+        return new Overview(enabled,busy(),DataFiles.IMPORT_DIRECTORY,
+                store.view(owner(kind,key),WebService.number(page),observation.isEmpty()?null:observationSequence(observation)));
     }
 
     @GetMapping("/imports")
@@ -78,13 +80,23 @@ final class WebDataAnalysisController implements AutoCloseable {
                 .body(markdown.getBytes(StandardCharsets.UTF_8));
     }
 
-    @PostMapping("/{kind}/{key}/manifest/{index}")
+    @PostMapping({"/{kind}/{key}/manifest/{index}","/{kind}/{key}/manifest/{index}/observation/{observation}"})
     synchronized ResponseEntity<?> manifest(@PathVariable("kind") String kind,@PathVariable("key") String key,
-                                             @PathVariable("index") int index) throws SQLException,IOException {
+            @PathVariable("index") int index,@PathVariable(name="observation",required=false) String observation)
+            throws SQLException,IOException {
         if (active!=null) return conflict();
         var owner=owner(kind,key);
-        var target=at(store.targets(owner),index);
+        var target=at(observation==null?store.targets(owner):store.fixedTargets(owner,observationSequence(observation)),index);
         return submit("manifest",id -> store.inspection(owner.key(),id,"manifest",clock.instant(),platforms.inventory(target)));
+    }
+
+    /** 观察号来自持久化数字主键，不能用来传入平台地址、路径或任意提交。 */
+    private static long observationSequence(String raw) {
+        try {
+            long sequence=Long.parseLong(raw);
+            if (sequence>0 && Long.toString(sequence).equals(raw)) return sequence;
+        } catch (NumberFormatException invalid) { /* 统一按无效的业务参数报告。 */ }
+        throw new WebCandidateQuery.InvalidParameter("仓库观察编号无效");
     }
 
     @PostMapping("/{kind}/{key}/viewer")

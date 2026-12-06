@@ -20,19 +20,26 @@ final class WebResearchController {
     }
 
     @GetMapping("/sources/{kind}/{id}")
-    ResearchEvidenceStore.Catalog catalog(@PathVariable("kind") String kind,@PathVariable("id") String id)
+    ResearchEvidenceStore.Catalog catalog(@PathVariable("kind") String kind,@PathVariable("id") String id,
+            @RequestParam(name="anchor",defaultValue="") String anchor,
+            @RequestParam(name="version",defaultValue="") String version,
+            @RequestParam(name="selection",defaultValue="") String selection)
             throws SQLException,IOException {
-        return evidence.catalog(owner(kind,id));
+        return evidence.catalog(owner(kind,id),version,anchor,selection(selection));
     }
 
     @GetMapping("/sources/{kind}/{id}/preview")
     ResponseEntity<ResearchJobs.Preview> preview(@PathVariable("kind") String kind,@PathVariable("id") String id,
             @RequestParam("version") String version,@RequestParam(name="selection",defaultValue="") String selection)
             throws SQLException,IOException {
-        if (selection.length()>1000) throw ResearchEvidence.invalid("证据选择超出请求预算");
-        var chosen=selection.isEmpty()?List.<String>of():List.of(selection.split(",",-1));
-        var snapshot=evidence.prepare(owner(kind,id),version,chosen);
+        var snapshot=evidence.prepare(owner(kind,id),version,selection(selection));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(jobs.preview(snapshot));
+    }
+
+    /** 目录的精确补查和预览提交共享请求大小及分隔语法。 */
+    private static List<String> selection(String raw) {
+        if (raw.length()>1000) throw ResearchEvidence.invalid("证据选择超出请求预算");
+        return raw.isEmpty()?List.of():List.of(raw.split(",",-1));
     }
 
     @PostMapping("/confirm/{id}")

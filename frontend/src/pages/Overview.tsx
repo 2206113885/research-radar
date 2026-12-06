@@ -2,13 +2,14 @@
 import { ApiError } from '../api/client'
 import { Link } from 'react-router'
 import { candidate, health, page, run, runDetail } from '../api/contract'
-import { list, num, shape, str } from '../api/decode'
+import { num, shape } from '../api/decode'
 import { useConfig, useRead } from '../api/queries'
 import { Badge, Heading, Refresh, Result, time } from '../components/Common'
-import { Metrics, StartScan, TaskView, useRegistry } from '../components/Monitoring'
+import { StartScan } from '../components/Monitoring'
 import { Discoveries } from './Runs'
+import { activeScan, scanStates, useScanHistory } from './ScanConsole'
 export function Overview() {
-  const status = useRead('health', health), config = useConfig(), tasks = useRegistry()
+  const status = useRead('health', health), config = useConfig()
   const candidates = useRead('candidates?size=1', page(candidate))
   const latest = useRead('runs?sort=startedAt-desc&size=1', page(run))
   const newest = latest.data?.items[0]
@@ -16,8 +17,9 @@ export function Overview() {
   const event = useRead('runs/' + encodeURIComponent(id ?? ''), runDetail, !!id)
   const paperCount = useRead('papers?size=1', shape({total:num}))
   const repoCount = useRead('resources?size=1', shape({total:num}))
-  const recentScan = useRead('scan-console', shape({items:list(shape({id:str,state:str,acceptedAt:str}))}))
+  const recentScan = useScanHistory()
   const lastScan = recentScan.data?.items[0]
+  const discoveries=lastScan?.steps.flatMap(step=>step.result?.items??[]).filter(item=>item.kind==='新增')??[]
   return <>
     <Heading title="科研工作台">
       <Link className="button primary-action" to="/scan-console">开始资源发现</Link>
@@ -34,22 +36,28 @@ export function Overview() {
         <Link to="/candidates">浏览资源库 →</Link>
       </div>
       <div className="last-counts">
-        <h2>最近一次已提交运行</h2>
-        <Result query={latest}>{p => p.items[0]?.startedAt ? <>
-          <p className="date">{time(p.items[0].startedAt)} · 按实际启动时间</p>
-          <Metrics counts={p.items[0].counts} />
-        </> : <p className="notice">{p.total ? '运行事件缺少实际启动时间' : '尚无已提交运行'}</p>}</Result>
+        <h2>最近自主扫描</h2>
+        <Result query={recentScan}>{p=>p.items[0]?<div className="home-scan">
+          <Link to={'/scan-console?task='+p.items[0].id}>{scanStates[p.items[0].state]??p.items[0].state} →</Link>
+          <p>{p.items[0].steps.map(step=>step.label+' · '+(scanStates[step.state]??step.state)).join('　')}</p>
+          <small>{time(p.items[0].acceptedAt)}</small>
+        </div>:<p className="hint">还没有自主扫描。可以先预览来源和时间窗口。</p>}</Result>
       </div>
     </section>
-    {tasks.data?.active && <TaskView t={tasks.data.active} />}
     <div className="dashboard-grid">
       <div>
         <section className="panel">
           <div className="section-head">
             <h2>最近科研发现</h2>
-            {id && <Link to={'/runs/' + id + '#report'}>阅读简报 →</Link>}
+            {lastScan ? <Link to={'/scan-console?task='+lastScan.id}>查看本轮各来源 →</Link>
+              : id && <Link to={'/runs/' + id + '#report'}>阅读简报 →</Link>}
           </div>
-          <Result query={latest}>{p => id ? <Result query={event}>{r => <Discoveries event={r.event} onlyNew />}</Result> : <p className="notice">{p.total ? '无法确定最近一次运行。' : '首次提交后可在这里查阅新发现。'}</p>}</Result>
+          {lastScan?<>{discoveries.length?<ul>{discoveries.slice(0,8).map((item,index)=><li key={index}>
+            {item.link&&/^\/(?:resources|candidates|papers)\/[a-z0-9.~/-]+$/i.test(item.link)
+              ? <Link to={item.link}>{item.identity} · {item.summary}</Link>:item.identity+' · '+item.summary}</li>)}</ul>
+            :<p>{activeScan(lastScan)?'本轮正在采集，提交后显示新发现。':'本轮暂无可展示的新发现，详情可核对覆盖和重复记录。'}</p>}</>
+            : <Result query={latest}>{p => id ? <Result query={event}>{r => <Discoveries event={r.event} onlyNew />}</Result>
+              : <p className="notice">{p.total ? '无法确定最近一次运行。' : '尚无已提交运行'}</p>}</Result>}
         </section>
       </div>
       <aside>
@@ -68,8 +76,8 @@ export function Overview() {
           <Result query={config}>{c => <div className="status-line">Web 写入
             <Badge good={c.scanEnabled}>{c.scanEnabled ? '已启用' : '已关闭'}</Badge>
           </div>}</Result>
-          <Result query={tasks}>{r => <div className="status-line">扫描任务
-            <Badge>{r.active ? '执行中' : '空闲'}</Badge>
+          <Result query={recentScan}>{r => <div className="status-line">自主扫描
+            <Badge>{r.items.some(activeScan) ? '执行中' : '空闲'}</Badge>
           </div>}</Result>
         </section>
         <section className="panel padded">

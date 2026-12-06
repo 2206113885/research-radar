@@ -9,7 +9,7 @@ import java.sql.*;
 import java.util.*;
 import static researchradar.ResearchEvidence.*;
 
-/** 将现有记录转换成可逐项选择的研究材料。UI 标识仅在当前资源目录内解析。 */
+/** 将现有记录转换成可逐项选择的研究材料。历史键独立于供浏览的近期目录。 */
 final class ResearchEvidenceStore {
     private static final int RECENT=20;
     private static final String EXCERPT="文字字段为有界摘录，平台声明和外部文字需要人工核对。";
@@ -18,82 +18,255 @@ final class ResearchEvidenceStore {
     ResearchEvidenceStore(ResearchOpportunityStore store) { this.store=store; }
 
     /** 元数据独立选择；可选证据包含本机关系及研究者主动加入的文献条目。 */
-    record Catalog(List<Option> versions,List<Option> options) {}
+    record Catalog(List<Option> versions,List<Option> options,String recommendedVersion,List<String> recommended,String notice) {}
     private record Material(List<Item> metadata,Map<String,Item> options) {}
+    private record Binding(String inspection,ManifestData manifest) {}
 
     Catalog catalog(RelationSources.Node node) throws SQLException,IOException {
-        var material=read(node);
-        return new Catalog(material.metadata().stream().map(Item::option).toList(),
-                material.options().values().stream().map(Item::option).toList());
+        return catalog(node,"","",List.of());
     }
 
-    /** 请求只接受当前资源目录中的稳定键。任何外部资源的报告 ID 都无法解析。 */
-    Snapshot prepare(RelationSources.Node node,String version,List<String> selections) throws SQLException,IOException {
-        if (selections.size()>MAX_SELECTED || Set.copyOf(selections).size()!=selections.size())
-            throw invalid("请选择至多十条不同的证据");
-        var material=read(node);
-        var metadata=material.metadata().stream().filter(m->m.option().key().equals(version)).findFirst()
-                .orElseThrow(NoSuchElementException::new);
-        var chosen=new ArrayList<Item>();
-        for (String key:selections) {
-            var item=material.options().get(key);
-            if (item==null) throw new NoSuchElementException();
-            String revision=item.revisionKey();
-            if (revision!=null && !revision.startsWith("未绑定:") && node.kind().equals("candidate")) {
-                String platform=metadata.value().path("channel").asText().equals("ZENODO")?DataPlatforms.ZENODO:DataPlatforms.DATACITE;
-                String identity=platform+":"+metadata.value().path("recordId").asText()+":";
-                if (!revision.startsWith(identity)) throw invalid("清单或 EDA 的平台记录与本次元数据版本不一致");
+    /** 查看任意已登记证据；只推荐能和选定元数据观察一起解释的记录。 */
+    Catalog catalog(RelationSources.Node node,String version,String anchor,List<String> selections) throws SQLException,IOException {
+        validate(version,selections);
+        if (!anchor.isEmpty() && !anchor.matches("d"+UUID_KEY)) throw invalid("固定 EDA 报告标识无效");
+        try (var c=store.open(true)) {
+            var binding=anchor.isEmpty()?null:binding(c,node,anchor);
+            var keys=new LinkedHashSet<>(selections);
+            if (!anchor.isEmpty()) keys.add(anchor);
+            if (binding!=null) keys.add("i"+binding.inspection());
+            var material=read(c,node,version,keys,binding);
+            var matched=material.metadata().stream().filter(m->binding!=null && metadataMatches(m,binding.manifest())).findFirst();
+            String recommended=matched.map(m->m.option().key()).orElse(null);
+            String notice=anchor.isEmpty()?"":!material.options().containsKey(anchor)?"找不到属于当前资源的可用 EDA 报告。":
+                    binding==null?"该文件未绑定平台清单。请人工选择对应元数据并核对来源。":
+                    recommended==null?"已定位固定清单。当前历史没有可自动核实的元数据版本，请核对后选择。":
+                    "已按固定文件及清单定位对应元数据。关联论文仍需核对其研究范围。";
+            String current=version.isEmpty()?anchor.isEmpty()?material.metadata().getFirst().option().key():recommended:version;
+            String origin=current==null?"":snapshotOrigin(node,current);
+            var related=new LinkedHashSet<String>();
+            for (var item:material.options().values()) if (item.option().type().equals("RELATION")
+                    && origin.equals(item.option().version()) && item.value().path("relatedPaper").isTextual())
+                related.add(item.value().path("relatedPaper").asText());
+            var suggestions=new ArrayList<String>();
+            var selected=material.metadata().stream().filter(m->m.option().key().equals(current)).findFirst();
+            if (selected.isPresent()) {
+                declaredPapers(selected.get()).stream().map(RelationSources.Node::key).forEach(related::add);
+                if (binding!=null && metadataMatches(selected.get(),binding.manifest())
+                        && material.options().containsKey("i"+binding.inspection()))
+                    suggestions.add("i"+binding.inspection());
+                if (anchor.isEmpty()) material.options().values().stream().filter(
+                        item->item.option().type().equals("LOCAL_EDA") && fixedMatch(selected.get(),item))
+                        .findFirst().ifPresent(item->suggestions.add(item.option().key()));
             }
-            String hubRevision=metadata.value().path("sha").asText("");
-            if (revision!=null && revision.startsWith(DataPlatforms.HUB+":") && !hubRevision.isEmpty() && !revision.endsWith(":"+hubRevision))
-                throw invalid("Hub 清单或 EDA 必须匹配所选仓库观察的 revision");
-            chosen.add(item);
+            for (var item:material.options().values()) if (related.stream().anyMatch(paper->paper.equals(item.owner())
+                    || item.owner().matches(java.util.regex.Pattern.quote(paper)+":[0-9]+")))
+                if (suggestions.size()<4 && Set.of("PAPER_ABSTRACT","PAPER_ANALYSIS").contains(item.option().type()))
+                    suggestions.add(item.option().key());
+            return new Catalog(material.metadata().stream().map(Item::option).toList(),
+                    material.options().values().stream().map(Item::option).toList(),recommended,List.copyOf(suggestions),notice);
         }
-        return snapshot(node.key(),metadata,chosen);
+    }
+
+    private static final String UUID_KEY="[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+
+    /** 约束请求规模及键语法，避免将格式无效的键当作空选择。 */
+    private static void validate(String version,List<String> selections) {
+        if (version.length()>42 || !version.isEmpty() && !version.matches("m[0-9]+(?:-[0-9]+)?"))
+            throw invalid("元数据历史标识无效");
+        if (selections.size()>MAX_SELECTED || Set.copyOf(selections).size()!=selections.size()
+                || selections.stream().anyMatch(key->key.length()>80 || !key.matches(
+                        "[dia]"+UUID_KEY+"|l"+UUID_KEY+":[0-9]{1,4}|p[a-zA-Z0-9.~_-]+v[1-9][0-9]{0,9}|r[1-9][0-9]{0,17}")))
+            throw invalid("请选择至多十条不同的有效证据标识");
+    }
+
+    /** 找不到或不属于当前对象的证据使整个预览失败。选择顺序仍由研究者决定。 */
+    Snapshot prepare(RelationSources.Node node,String version,List<String> selections) throws SQLException,IOException {
+        validate(version,selections);
+        try (var c=store.open(true)) {
+            var material=read(c,node,version,Set.copyOf(selections),null);
+            var metadata=material.metadata().stream().filter(m->m.option().key().equals(version)).findFirst()
+                    .orElseThrow(NoSuchElementException::new);
+            var chosen=new ArrayList<Item>();
+            for (String key:selections) {
+                var item=material.options().get(key);
+                if (item==null) throw new NoSuchElementException();
+                String revision=item.revisionKey();
+                boolean userCheckedGitHub=revision!=null && revision.startsWith(
+                        DataPlatforms.GITHUB+":"+metadata.value().path("stableId").asText()+":");
+                if (revision!=null && !revision.startsWith("未绑定:") && !userCheckedGitHub && !fixedMatch(metadata,item))
+                    throw invalid("清单或 EDA 的来源及固定版本与所选元数据不一致");
+                chosen.add(item);
+            }
+            return snapshot(node.key(),metadata,chosen);
+        }
+    }
+
+    /** 平台键保留完整记录标识，避免把带分隔符的 DOI 拆成两段。 */
+    private static boolean fixedMatch(Item metadata,Item item) {
+        String revision=item.revisionKey();
+        if (revision==null || revision.startsWith("未绑定:")) return false;
+        String platform=revision.substring(0,revision.indexOf(':'));
+        String record=metadata.value().path("recordId").asText();
+        var versioned=new ManifestData(platform,revision.startsWith(platform+":"+record+":")?record:"",
+                item.option().version(),"",null,null);
+        return metadataMatches(metadata,versioned);
+    }
+
+    /** GitHub 观察不带提交 SHA，只能由用户核对；Hub 匹配提交，DOI 平台匹配具体记录及已知版本字段。 */
+    private static boolean metadataMatches(Item metadata,ManifestData manifest) {
+        var value=metadata.value();
+        if (manifest.platform().equals(DataPlatforms.HUB))
+            return !manifest.revision().isBlank() && manifest.revision().equals(value.path("sha").asText());
+        if (manifest.platform().equals(DataPlatforms.GITHUB)) return false;
+        String platform=value.path("channel").asText().equals("ZENODO")?DataPlatforms.ZENODO:DataPlatforms.DATACITE;
+        if (manifest.id().isBlank() || !platform.equals(manifest.platform()) || !value.path("recordId").asText().equals(manifest.id())) return false;
+        String[] parts=manifest.revision().split(" · ",3);
+        return parts.length==1 || DoiIdentity.same(parts[1],value.path("doi").asText()) &&
+                (parts.length<3 || parts[2].equals(value.path("version").asText()));
+    }
+
+    /** EDA 的清单由已登记文件的复合外键确定，不能拿同一资源的另一份清单代替。 */
+    private static Binding binding(Connection c,RelationSources.Node node,String anchor) throws SQLException,IOException {
+        try (var q=c.prepareStatement("""
+                SELECT i.id,i.payload FROM data_profile p JOIN data_file f ON (p.owner_key,p.file_id)=(f.owner_key,f.id)
+                JOIN data_inspection i ON (i.owner_key,i.id)=(f.owner_key,f.inspection_id)
+                WHERE p.owner_key=? AND p.id=? AND p.status IN ('complete','limited') AND i.kind='manifest'
+                """)) {
+            q.setString(1,node.key()); q.setObject(2,UUID.fromString(anchor.substring(1)));
+            try (var r=q.executeQuery()) {
+                return r.next()?new Binding(r.getString(1),manifestData(r.getString(2))):null;
+            }
+        }
+    }
+
+    private static String snapshotOrigin(RelationSources.Node node,String version) {
+        String key=version.substring(1);
+        return node.kind().equals("candidate")?node.key()+"/"+key.replace('-','/'):node.key()+"/observation/"+key;
+    }
+
+    /** 固定 Hub 元数据明确声明的 arXiv 标识即为已登记线索。题名近似和其他版本的卡片不参与推荐。 */
+    private static List<RelationSources.Node> declaredPapers(Item metadata) {
+        if (!metadata.value().path("source").asText().equals("HF_DATASET")) return List.of();
+        var papers=new LinkedHashSet<RelationSources.Node>();
+        for (var tag:metadata.value().path("tags")) {
+            if (!tag.asText().startsWith("arxiv:")) continue;
+            var identity=RelationIdentity.parse(tag.asText(),RelationIdentity.Kind.ARXIV);
+            if (identity!=null) papers.add(new RelationSources.Node("paper",identity.value(),identity.version()));
+        }
+        return List.copyOf(papers);
+    }
+
+    /** 只切分已校验的稳定键，由 JDBC 绑定数组，不拼接用户 SQL。 */
+    private static Object[] ids(Set<String> keys,char type,java.util.function.Function<String,?> parse) {
+        return keys.stream().filter(k->k.charAt(0)==type).map(k->parse.apply(k.substring(1))).distinct().toArray();
+    }
+
+    private record PaperKey(String id,int version) {
+        String base() { return "paper:"+id; }
+    }
+
+    private static PaperKey paperKey(String key) {
+        int split=key.lastIndexOf('v');
+        var identity=RelationIdentity.parse(key.substring(0,split).replace('~','/')+key.substring(split),RelationIdentity.Kind.ARXIV);
+        return identity==null?null:new PaperKey(identity.value(),identity.version());
+    }
+
+    /** 按报告 ID 取所属论文键。最终仍须通过当前资源的已登记关系校验，不能凭报告 ID 加入无关论文。 */
+    private static Set<PaperKey> requestedPapers(Connection c,Set<String> keys) throws SQLException {
+        var papers=new LinkedHashSet<PaperKey>();
+        for (Object match:ids(keys,'p',ResearchEvidenceStore::paperKey)) if (match instanceof PaperKey paper) papers.add(paper);
+        try (var q=c.prepareStatement("SELECT base_id,version FROM paper_analysis WHERE id=ANY(?) AND state='分析成功'")) {
+            q.setArray(1,c.createArrayOf("uuid",ids(keys,'a',UUID::fromString)));
+            try (var r=q.executeQuery()) { while (r.next()) papers.add(new PaperKey(r.getString(1),r.getInt(2))); }
+        }
+        return papers;
+    }
+
+    /** 构造关联查询的精确端点，包含固定论文版本的 DOI 和基础标识。 */
+    private static RelationStore.Endpoints paperKeys(Connection c,Set<String> keys) throws SQLException {
+        var sources=new LinkedHashSet<String>();
+        var targets=new LinkedHashSet<String>();
+        for (var paper:requestedPapers(c,keys)) {
+            sources.add(paper.base()+":"+paper.version());
+            targets.add(new RelationIdentity(RelationIdentity.Kind.ARXIV,paper.id(),null).key());
+            targets.add(new RelationIdentity(RelationIdentity.Kind.ARXIV,paper.id(),paper.version()).key());
+            try (var q=c.prepareStatement("SELECT metadata->>'doi' FROM paper_version WHERE base_id=? AND version=?")) {
+                q.setString(1,paper.id()); q.setInt(2,paper.version());
+                try (var r=q.executeQuery()) {
+                    if (r.next()) {
+                        var doi=RelationIdentity.parse(r.getString(1),RelationIdentity.Kind.DOI);
+                        if (doi!=null) targets.add(doi.key());
+                    }
+                }
+            }
+        }
+        return new RelationStore.Endpoints(sources.toArray(String[]::new),targets.toArray(String[]::new));
     }
 
     /** 关系核验状态复用现有仓库投影；原始上下文和工具请求明细不进入模型。 */
-    private Material read(RelationSources.Node node) throws SQLException,IOException {
-        try (var c=store.open(true)) {
-            var metadata=metadata(c,node);
+    private Material read(Connection c,RelationSources.Node node,String version,Set<String> keys,Binding binding) throws SQLException,IOException {
+            var metadata=metadata(c,node,version,binding==null?null:binding.manifest());
             var options=new LinkedHashMap<String,Item>();
-            data(c,node,options);
+            data(c,node,options,keys);
+            var active=version.isEmpty() && binding!=null
+                    ? metadata.stream().filter(m->metadataMatches(m,binding.manifest())).findFirst()
+                    : metadata.stream().filter(m->version.isEmpty() || m.option().key().equals(version)).findFirst();
             var papers=new LinkedHashSet<RelationSources.Node>();
-            for (var row:RelationStore.list(c,node,0,false,false).rows()) {
+            active.ifPresent(m->papers.addAll(declaredPapers(m)));
+            String activeVersion=active.map(m->m.option().key()).orElse("");
+            var origins=metadata.stream().filter(m->m.option().key().equals(activeVersion)
+                    || binding!=null && metadataMatches(m,binding.manifest())).limit(2)
+                    .map(m->snapshotOrigin(node,m.option().key())).toArray(String[]::new);
+            for (var row:RelationStore.evidence(c,node,ids(keys,'r',Long::valueOf),origins,paperKeys(c,keys))) {
                 var edge=row.edge();
                 var evidence=edge.evidence();
                 var origin=evidence.origin();
+                var related=row.incoming()?RelationSources.Node.stored(edge.source()):row.target()==null?null:row.target().node();
+                boolean localPaper=related!=null && related.kind().equals("paper") && row.state()!=RelationLookup.State.CONFLICT;
                 var v=HistoryDatabase.JSON.createObjectNode().put("source",edge.source()).put("incoming",row.incoming())
                         .put("kind",evidence.type().name()).put("status",row.state().name())
                         .put("statement",excerpt(evidence.statement(),160))
                         .put("target",evidence.target()==null?null:evidence.target().key());
                 if (row.verification()!=null) v.put("verificationRecord",row.verification().id().toString());
+                if (localPaper) v.put("relatedPaper",related.key());
                 add(options,new Item(new Option("r"+edge.id(),"RELATION",evidence.type().name()+" · "+v.path("target").asText("未知目标"),
                         origin.snapshot(),"目标可定位只说明身份；提及、引文、发布声明和关系核验保留独立语义。"),
                         edge.source(),origin.field(),"relation_edge:"+edge.id(),origin.pdfSha256(),
                         row.incoming()?"入边；原声明主体保持不变":"出边；保存当时的出处",v,null));
-                var related=row.incoming()?RelationSources.Node.stored(edge.source()):row.target()==null?null:row.target().node();
-                if (related!=null && related.kind().equals("paper") && row.state()!=RelationLookup.State.CONFLICT)
-                    papers.add(related);
+                if (localPaper) papers.add(related);
             }
-            papers(c,papers,options);
-            literature(c,options);
+            papers(c,papers,options,keys);
+            literature(c,options,keys);
             return new Material(metadata,Collections.unmodifiableMap(options));
-        }
     }
 
     /** 资源以历史观察为锚点，数据集以具体来源快照为锚点。提交和仓库观察有各自的版本语义。 */
-    private static List<Item> metadata(Connection c,RelationSources.Node node) throws SQLException,IOException {
+    private static List<Item> metadata(Connection c,RelationSources.Node node,String selectedVersion,ManifestData anchor)
+            throws SQLException,IOException {
         boolean candidate=node.kind().equals("candidate");
         var list=new ArrayList<Item>();
         String sql=candidate?"""
-                SELECT s||'-'||n,metadata::text FROM metadata_snapshot WHERE g=? ORDER BY n DESC,s LIMIT 20
+                SELECT s||'-'||n,metadata::text FROM metadata_snapshot WHERE g=?
+                ORDER BY (s||'-'||n=?) DESC,
+                    COALESCE(metadata->>'channel'=? AND metadata->>'recordId'=? AND
+                      (?='' OR lower(metadata->>'doi' COLLATE "C")=lower(? COLLATE "C")) AND
+                      (?='' OR metadata->>'version'=?),false) DESC,n DESC,s LIMIT 22
                 """:"""
                 SELECT o.seq::text,o.snapshot::text,i.source FROM resource_observation o JOIN resource_identity i ON i.id=o.resource_id
-                WHERE o.resource_id=? ORDER BY o.seq DESC LIMIT 20
+                WHERE o.resource_id=? ORDER BY (o.seq::text=?) DESC,
+                    COALESCE(o.snapshot#>>'{fields,sha}'=?,false) DESC,o.seq DESC LIMIT 22
                 """;
         try (var q=c.prepareStatement(sql)) {
             q.setLong(1,Long.parseLong(node.id()));
+            q.setString(2,selectedVersion.isEmpty()?"":selectedVersion.substring(1));
+            if (candidate) {
+                String[] revision=anchor==null?new String[0]:anchor.revision().split(" · ",3);
+                q.setString(3,anchor==null?"":anchor.platform().equals(DataPlatforms.ZENODO)?"ZENODO":"DATACITE");
+                q.setString(4,anchor==null?"":anchor.id());
+                String doi=revision.length>1?revision[1]:"", label=revision.length>2?revision[2]:"";
+                q.setString(5,doi); q.setString(6,doi); q.setString(7,label); q.setString(8,label);
+            } else q.setString(3,anchor!=null && anchor.platform().equals(DataPlatforms.HUB)?anchor.revision():"");
             try (var r=q.executeQuery()) {
                 while (r.next()) {
                     String key=r.getString(1);
@@ -130,11 +303,13 @@ final class ResearchEvidenceStore {
     }
 
     /** 文件统计同时核验报告内文件引用、登记行哈希及关联的清单修订。 */
-    private static void data(Connection c,RelationSources.Node node,Map<String,Item> result) throws SQLException,IOException {
+    private static void data(Connection c,RelationSources.Node node,Map<String,Item> result,Set<String> keys) throws SQLException,IOException {
         try (var q=c.prepareStatement("""
-                SELECT id,kind,payload FROM data_inspection WHERE owner_key=? ORDER BY created_at DESC,id LIMIT 20
+                SELECT id,kind,payload FROM data_inspection WHERE owner_key=?
+                ORDER BY (id=ANY(?)) DESC,created_at DESC,id LIMIT ?
                 """)) {
             q.setString(1,node.key());
+            q.setArray(2,c.createArrayOf("uuid",ids(keys,'i',UUID::fromString))); q.setInt(3,RECENT+keys.size());
             try (var r=q.executeQuery()) {
                 while (r.next()) {
                     String key=r.getString(1);
@@ -147,9 +322,11 @@ final class ResearchEvidenceStore {
                 SELECT p.id,p.file_id,p.payload,f.sha256,f.payload,i.payload
                 FROM data_profile p JOIN data_file f ON (p.owner_key,p.file_id)=(f.owner_key,f.id)
                 LEFT JOIN data_inspection i ON (i.owner_key,i.id)=(f.owner_key,f.inspection_id)
-                WHERE p.owner_key=? AND p.status IN ('complete','limited') ORDER BY p.finished_at DESC,p.id LIMIT 20
+                WHERE p.owner_key=? AND p.status IN ('complete','limited')
+                ORDER BY (p.id=ANY(?)) DESC,p.finished_at DESC,p.id LIMIT ?
                 """)) {
             q.setString(1,node.key());
+            q.setArray(2,c.createArrayOf("uuid",ids(keys,'d',UUID::fromString))); q.setInt(3,RECENT+keys.size());
             try (var r=q.executeQuery()) {
                 while (r.next()) {
                     String id=r.getString(1),sha=r.getString(4);
@@ -268,16 +445,21 @@ final class ResearchEvidenceStore {
     }
 
     /** 仅从当前资源的关联边扩展实际论文版本；裸身份允许研究者明确选择版本。 */
-    private static void papers(Connection c,Set<RelationSources.Node> candidates,Map<String,Item> out) throws SQLException,IOException {
+    private static void papers(Connection c,Set<RelationSources.Node> candidates,Map<String,Item> out,Set<String> keys)
+            throws SQLException,IOException {
         var seen=new HashSet<String>();
+        var requested=requestedPapers(c,keys);
         for (var paper:candidates) try (var q=c.prepareStatement("""
                 SELECT version,metadata::text FROM paper_version WHERE base_id=? AND (?=0 OR version=?)
-                ORDER BY version DESC LIMIT 5
+                ORDER BY (version=ANY(?)) DESC,version DESC LIMIT ?
                 """)) {
             int version=paper.version()==null?0:paper.version();
             q.setString(1,paper.id()); q.setInt(2,version); q.setInt(3,version);
+            var exact=requested.stream().filter(p->p.id().equals(paper.id())).map(PaperKey::version).distinct().toArray();
+            q.setArray(4,c.createArrayOf("int4",exact)); q.setInt(5,5+exact.length);
             try (var r=q.executeQuery()) {
-                while (r.next() && seen.size()<15) {
+                while (r.next()) {
+                    if (seen.size()>=15 && !requested.contains(new PaperKey(paper.id(),r.getInt(1)))) continue;
                     String raw=r.getString(2);
                     var p=HistoryDatabase.JSON.readValue(raw,ArxivPaper.class);
                     if (!p.baseId().equals(paper.id()) || p.version()!=r.getInt(1)) throw new IOException("论文证据身份冲突");
@@ -290,20 +472,22 @@ final class ResearchEvidenceStore {
                     add(out,new Item(new Option("p"+id.replace('/','~'),"PAPER_ABSTRACT",excerpt(p.title(),500),id,
                             EXCERPT+" 摘要来自作者，相关关系须独立确认。"),
                             owner,"summary/authors","paper_version:"+id,null,"所选版本摘要",value,null));
-                    analyses(c,p,owner,id,out);
+                    analyses(c,p,owner,id,out,keys);
                 }
             }
         }
     }
 
     /** 保留原分析的引文状态，只摘录单条判断和它带的引文，整个分析输入与 PDF 页不发送。 */
-    private static void analyses(Connection c,ArxivPaper paper,String owner,String version,Map<String,Item> out)
+    private static void analyses(Connection c,ArxivPaper paper,String owner,String version,Map<String,Item> out,Set<String> keys)
             throws SQLException,IOException {
         try (var q=c.prepareStatement("""
                 SELECT id,pdf,input_hash,input_text,claims::text,mode FROM paper_analysis
-                WHERE base_id=? AND version=? AND state='分析成功' ORDER BY ended DESC,id LIMIT 3
+                WHERE base_id=? AND version=? AND state='分析成功' ORDER BY (id=ANY(?)) DESC,ended DESC,id LIMIT ?
                 """)) {
             q.setString(1,paper.baseId()); q.setInt(2,paper.version());
+            var exact=ids(keys,'a',UUID::fromString);
+            q.setArray(3,c.createArrayOf("uuid",exact)); q.setInt(4,3+exact.length);
             try (var r=q.executeQuery()) {
                 while (r.next()) {
                     String raw=r.getString(4),hash=r.getString(3),pdf=r.getString(2);
@@ -330,10 +514,14 @@ final class ResearchEvidenceStore {
     }
 
     /** 只可单选既有查询中的具体条目。查询文字不作为执行参数，也不发送其他命中项。 */
-    private static void literature(Connection c,Map<String,Item> out) throws SQLException,IOException {
+    private static void literature(Connection c,Map<String,Item> out,Set<String> keys) throws SQLException,IOException {
         try (var q=c.prepareStatement("""
-                SELECT id,result::text FROM relation_event WHERE action='literature' ORDER BY finished_at DESC,id LIMIT 10
-                """); var r=q.executeQuery()) {
+                SELECT id,result::text FROM relation_event WHERE action='literature'
+                ORDER BY (id=ANY(?)) DESC,finished_at DESC,id LIMIT ?
+                """)) {
+            var exact=ids(keys,'l',key->UUID.fromString(key.substring(0,36)));
+            q.setArray(1,c.createArrayOf("uuid",exact)); q.setInt(2,10+exact.length);
+            try (var r=q.executeQuery()) {
             while (r.next()) {
                 String id=r.getString(1);
                 var lookup=HistoryDatabase.JSON.readValue(r.getString(2),RelationLookup.Result.class);
@@ -346,6 +534,7 @@ final class ResearchEvidenceStore {
                             "研究者选中的查询结果，只含书目；无法据此断定论文结论或学术新颖性。"),
                             work.identifier(),"query/works","relation_event:"+key,null,"仅单条结果",value,null));
                 }
+            }
             }
         }
     }

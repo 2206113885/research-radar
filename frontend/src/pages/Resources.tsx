@@ -1,7 +1,7 @@
 // 科研资源页。检索条件随 URL 保存，服务器分页，平台正文和卡片始终作为纯文本显示。
 import { Investigation } from '../components/Investigation'
 import { KnowledgeActions } from '../components/KnowledgeActions'
-import { ResearchLink } from './Research'
+import { InvestigationEvaluation } from './Research'
 import { RelationPanel } from './Relations'
 import { DataAnalysisPanel } from './DataAnalysis'
 import { useEffect, useState } from 'react'
@@ -108,10 +108,12 @@ export function ResourceDetail() {
   const data = useRead('resources/'+id+'?'+new URLSearchParams({page:String(page),...(fixed?{observation:fixed}:{})}),detail)
   function turn(n:number) { const next = new URLSearchParams(params); next.set('historyPage',String(n)); setParams(next) }
   const back = new URLSearchParams(location.search)
-  for (const field of ['historyPage','observation','step','data','dataJob']) back.delete(field)
+  for (const field of ['historyPage','observation','step','data','dataJob','report','evidence','evaluationPage']) back.delete(field)
   return <><Heading title="资源详情"/><Link to={'/resources?'+back}>返回仓库检索</Link>
     <Result query={data}>{d=>{
-      const r=d.latest, f=r.fields, hf=d.source==='HF_DATASET'
+      const selected=fixed?d.history.find(history=>history.seq===fixed):undefined
+      if(fixed&&!selected) return <p className="notice error" role="alert">固定观察不属于当前资源或已不可读。</p>
+      const r=selected?.snapshot??d.latest, f=r.fields, hf=d.source==='HF_DATASET'
       const card = f.cardData && typeof f.cardData === 'object' && !Array.isArray(f.cardData) ? object(f.cardData) : {}
       const tags=Array.isArray(f.tags) ? f.tags.filter((v):v is string=>typeof v==='string') : []
       const references = tags.filter(t=>/^(arxiv|doi):/i.test(t))
@@ -120,7 +122,10 @@ export function ResourceDetail() {
       const safeUrl = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)?$/.test(r.path)
         && r.path.split('/').every(part=>part!=='.' && part!=='..') && official===r.url
       const license = card.license ?? f.license ?? tags.find(t=>t.startsWith('license:'))
-      return <><Investigation kind="resource" id={id ?? ''}/><section className="panel resource-intro" id="investigation-overview"><small>{label(d.source)}</small><h2>{r.path}</h2><p>{show(f.description)}</p>
+      return <><div className="resource-title"><small>{label(d.source)}{selected&&' · 固定观察 '+selected.seq}</small><h2>{r.path}</h2>
+        {selected&&<Link to={'?'+new URLSearchParams([...params].filter(([key])=>key!=='observation'))}>返回最新观察</Link>}</div>
+      <Investigation kind="resource" id={id ?? ''}>{{
+        overview:<><section className="panel resource-intro"><h2>资源概览</h2><p>{show(f.description)}</p>
         <External url={safeUrl ? official : null} label="查看原始仓库"/><Fields rows={[[ '身份依据',r.stableId],['创建时间',time(r.created)],
           ['平台修改时间',time(r.modified)],['首次发现',time(d.firstSeen)],['最近发现',time(d.lastSeen)],
           ['许可证声明',show(license)],['访问状态',hf ? '公开 · 无 gated 限制' : '公开 · 非 Fork'],
@@ -128,20 +133,19 @@ export function ResourceDetail() {
             ['样本规模',show(cardValues(card,'splits') ?? card.size_categories ?? tags.find(t=>t.startsWith('size_categories:')))],['数据字段',show(cardValues(card,'features'))],['论文及 DOI 线索',references.join('、') || '未知']] as [string,string][] : [])]}/>
         {hf && <details><summary>数据集卡片元数据</summary><pre className="paper-summary">{show(f.cardData)}</pre></details>}
         <details><summary>平台元数据原文</summary><pre className="paper-summary">{show(f)}</pre></details></section>
-        <RelationPanel key={id} kind="resource" id={id ?? ''} title={r.path}/>
-        <DataAnalysisPanel key={'data-' + id} kind="resource" id={id ?? ''}/>
-        <section className="panel step-card" id="investigation-value"><h2>科研价值评价</h2>
-          <p>从此仓库的固定观察和已有分析准备证据。</p>
-          <ResearchLink kind="resource" id={id ?? ''}/>
-        </section>
-        <section className="panel step-card" id="investigation-plan"><h2>研究计划</h2>
+        <section className="panel"><h2>{fixed?'固定仓库观察 ' + fixed:'观察与变化历史'}</h2>{d.history.map(h=><details key={h.runId} open={fixed?true:undefined}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
+          {id&&<KnowledgeActions kind="OBSERVATION" identity={id+':'+h.seq} label="仓库观察"/>}
+          {!fixed&&<Link to={'?'+new URLSearchParams({...Object.fromEntries(params),observation:h.seq})}>固定此观察</Link>}
+          <p>{h.matches.join('；')}</p><p>运行编号 {h.runId}</p><pre className="paper-summary">{show(h.snapshot.fields)}</pre></details>)}
+          <div className="pager"><button disabled={!page} onClick={()=>turn(page-1)}>上一页观察</button>
+            <button disabled={!d.hasNext} onClick={()=>turn(page+1)}>下一页观察</button></div></section></>,
+        studies:<RelationPanel key={id} kind="resource" id={id ?? ''} title={r.path}/>,
+        data:<DataAnalysisPanel key={'data-' + id} kind="resource" id={id ?? ''}/>,
+        value:<InvestigationEvaluation key={id} kind="resource" id={id ?? ''}/>,
+        plan:<section className="panel step-card"><h2>研究计划</h2>
           {id&&<KnowledgeActions kind="RESOURCE" identity={id} label="科研资源"/>}
           <Link to="/my-research?tab=projects">打开研究项目</Link>
         </section>
-        <section className="panel"><h2>{fixed?'固定仓库观察 ' + fixed:'观察与变化历史'}</h2>{d.history.map(h=><details key={h.runId} open={fixed?true:undefined}><summary>{time(h.seen)} · {h.changes.join('、')}</summary>
-          {id&&<KnowledgeActions kind="OBSERVATION" identity={id+':'+h.seq} label="仓库观察"/>}
-          <p>{h.matches.join('；')}</p><p>运行编号 {h.runId}</p><pre className="paper-summary">{show(h.snapshot.fields)}</pre></details>)}
-          <div className="pager"><button disabled={!page} onClick={()=>turn(page-1)}>上一页观察</button>
-            <button disabled={!d.hasNext} onClick={()=>turn(page+1)}>下一页观察</button></div></section></>
+      }}</Investigation></>
     }}</Result></>
 }

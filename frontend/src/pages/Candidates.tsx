@@ -1,7 +1,7 @@
 // 检索词在输入框内短暂停留，稳定后写入地址。数据库负责匹配、排序和分页。
 import { Investigation } from '../components/Investigation'
 import { KnowledgeActions } from '../components/KnowledgeActions'
-import { ResearchLink } from './Research'
+import { InvestigationEvaluation } from './Research'
 import { RelationPanel } from './Relations'
 import { DataAnalysisPanel } from './DataAnalysis'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -167,7 +167,7 @@ export function CandidateDetail() {
   const { search } = useLocation()
   const params = new URLSearchParams(search)
   const fixed = params.get('snapshot') ?? ''
-  for (const field of ['snapshot','step','data','dataJob']) params.delete(field)
+  for (const field of ['snapshot','step','data','dataJob','report','evidence','evaluationPage']) params.delete(field)
   const returnSearch = params.toString()
   const indexes = /^([0-9]+):([0-9]+)$/.exec(fixed)
   const id = useParams().id ?? ''
@@ -177,31 +177,29 @@ export function CandidateDetail() {
       <Link to={{ pathname: '/candidates', search:returnSearch }}>返回资源检索</Link>
     </Heading>
     <Result query={result}>{d => <>
-      <div className="identity" id="investigation-overview">
+      <div className="identity">
         <Badge>{d.identity.kind === 'doi' ? '自身 DOI' : '来源身份'}</Badge>
         <h2>{identityName(d.identity)}</h2>
         <span>组 {d.id} · {d.sources.length} 条来源证据</span>
       </div>
-      <Investigation kind="candidate" id={id}/>
-      {indexes && <section className="panel"><h2>固定数据集快照 {fixed}</h2>
+      <Investigation kind="candidate" id={id}>{{
+      overview:<>{indexes && <section className="panel"><h2>固定数据集快照 {fixed}</h2>
         {[d.sources[Number(indexes[1])]?.snapshots[Number(indexes[2])]].map(s=>s
           ? <Metadata key={fixed} s={s} /> : <p role="alert" key={fixed}>所选快照不存在。</p>)}
       </section>}
       {d.sources.map((s, i) => <Evidence key={id + '-' + i} source={s} index={i} group={id} />)}
-      <RelationPanel key={id} kind="candidate" id={id}/>
-      <DataAnalysisPanel key={'data-' + id} kind="candidate" id={id}/>
-      <section className="panel step-card" id="investigation-value"><h2>科研价值评价</h2>
-        <p>选用已核对的论文、清单及分析报告，预览后再决定是否发起评价。</p>
-        <ResearchLink kind="candidate" id={id}/>
-      </section>
-      <section className="panel step-card" id="investigation-plan"><h2>研究计划</h2>
-        <KnowledgeActions kind="CANDIDATE" identity={id} label="数据集"/>
-        <Link to="/my-research?tab=projects">打开研究项目</Link>
-      </section>
       <section className="panel padded">
         <h2>身份冲突声明</h2>
         {d.conflicts.length ? d.conflicts.map((c, i) => <p key={i}>{identityName(c.local)} → {c.identities.map(identityName).join('、')}</p>) : <p>当前没有相关冲突声明。</p>}
+      </section></>,
+      studies:<RelationPanel key={id} kind="candidate" id={id}/>,
+      data:<DataAnalysisPanel key={'data-' + id} kind="candidate" id={id}/>,
+      value:<InvestigationEvaluation key={id} kind="candidate" id={id}/>,
+      plan:<section className="panel step-card"><h2>研究计划</h2>
+        <KnowledgeActions kind="CANDIDATE" identity={id} label="数据集"/>
+        <Link to="/my-research?tab=projects">打开研究项目</Link>
       </section>
+      }}</Investigation>
     </>}</Result>
   </>
 }

@@ -76,6 +76,53 @@ class ResearchOpportunityIT extends PostgresTestSchema {
         assertTrue(root.at("/evidence/2/value/summaries/0/partial").asBoolean());
     }
 
+    /** 固定报告、清单和观察都超出近期目录，再按真实历史键恢复。 */
+    @Test void resolvesOldHubObservationAndEvidenceWithoutMixingVersions() throws Exception {
+        database.importHistory(new CandidateHistoryStore(file).load());
+        var source=ResourceSource.HF_DATASET;
+        var resources=new ResourceStore(env);
+        var clock=Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"),ZoneOffset.UTC);
+        String oldRevision="a".repeat(40), newRevision="b".repeat(40), owner="resource:1";
+        var data=new DataAnalysisStore(env);
+        var inspection=UUID.randomUUID();
+        for (int index=0;index<24;index++) {
+            var raw=ResourceScannerTest.record(source,1).put("sha",index==0?oldRevision:newRevision);
+            var record=ResourceRecord.parse(source,raw);
+            var run=new ResourceScanner.Run(UUID.randomUUID(),source,ResourceScannerTest.WINDOW);
+            run.hits.put(record.stableId(),new ResourceScanner.Hit(record,Set.of("bench")));
+            resources.save(run,clock);
+            var manifest=HistoryDatabase.JSON.createObjectNode().put("revision",index==0?oldRevision:newRevision);
+            manifest.putObject("target").put("platform",DataPlatforms.HUB).put("id",raw.path("_id").asText());
+            manifest.putArray("files");manifest.putArray("limits");
+            data.inspection(owner,index==0?inspection:UUID.randomUUID(),"manifest",clock.instant().plusSeconds(index),manifest);
+        }
+        UUID eda=seed(env,directory,owner,inspection,oldRevision,DataPlatforms.HUB);
+        var duplicate=(com.fasterxml.jackson.databind.node.ObjectNode)data.report(owner,eda).deepCopy();
+        var fileId=UUID.fromString(duplicate.at("/file/id").asText());
+        for (int index=1;index<=23;index++) {
+            UUID id=UUID.randomUUID();
+            duplicate.put("id",id.toString());
+            Instant latest=Instant.now().plusSeconds(index);
+            data.report(owner,id,fileId,latest,latest,duplicate);
+        }
+        var node=RelationSources.Node.stored(owner);
+        var store=new ResearchEvidenceStore(new ResearchOpportunityStore(env));
+        assertEquals(oldRevision,data.fixedTargets(node,1).getFirst().revision());
+        assertEquals(newRevision,data.targets(node).getFirst().revision());
+        assertThrows(NoSuchElementException.class,()->data.fixedTargets(RelationSources.Node.stored("resource:2"),1));
+        var recent=store.catalog(node);
+        assertFalse(recent.versions().stream().anyMatch(o->o.key().equals("m1")));
+        assertFalse(recent.options().stream().anyMatch(o->o.key().equals("d"+eda)));
+        var fixed=store.catalog(node,"","d"+eda,List.of());
+        assertEquals("m1",fixed.recommendedVersion());
+        assertTrue(fixed.recommended().contains("i"+inspection));
+        assertTrue(fixed.options().stream().anyMatch(o->o.key().equals("d"+eda)));
+        assertTrue(store.prepare(node,"m1",List.of("d"+eda,"i"+inspection)).version().endsWith(oldRevision));
+        assertThrows(WebCandidateQuery.InvalidParameter.class,()->store.prepare(node,"m24",List.of("d"+eda)));
+        String missing="d"+UUID.randomUUID();
+        assertThrows(NoSuchElementException.class,()->store.prepare(node,"m1",List.of("d"+eda,missing)));
+    }
+
     /** 模型切换使旧确认失效。论文连接测试与已接纳评价共用同一个许可；失败不重试。 */
     @Test void jobsBindProviderAndShareAdmissionWithoutRetry() throws Exception {
         var store=new ResearchOpportunityStore(env);
@@ -126,17 +173,22 @@ class ResearchOpportunityIT extends PostgresTestSchema {
 
     /** 真实 DuckDB 解析合成数据，再按模型 8 的文件登记契约持久化结果。 */
     static UUID seed(Map<String,String> env,Path directory) throws Exception {
+        return seed(env,directory,"candidate:0",null,"","");
+    }
+
+    /** 同一合成文件可验证未绑定登记及固定清单登记。 */
+    private static UUID seed(Map<String,String> env,Path directory,String owner,UUID inspection,String revision,String platform)
+            throws Exception {
         var path=Files.writeString(directory.resolve("synthetic-research.jsonl"),"""
                 {"task_id":"private-task","prompt":"PRIVATE_CELL","clarifications":["PRIVATE_CELL"]}
                 {"task_id":"private-task","prompt":"PRIVATE_CELL","clarifications":[]}
                 """);
         String sha=Fingerprints.hex(Files.readString(path));
         var data=new DataAnalysisStore(env);
-        var stored=new DataFiles.Stored("synthetic-research.jsonl","jsonl",Files.size(path),sha,"manual","","file","fixture","","","");
+        var stored=new DataFiles.Stored("synthetic-research.jsonl","jsonl",Files.size(path),sha,"manual",revision,"file","fixture","",platform,"");
         var now=Instant.now();
-        String owner="candidate:0";
         UUID id=UUID.randomUUID(),file=UUID.randomUUID();
-        data.file(owner,file,null,now,stored);
+        data.file(owner,file,inspection,now,stored);
         var report=HistoryDatabase.JSON.createObjectNode().put("id",id.toString()).put("resource",owner);
         report.set("file",HistoryDatabase.JSON.valueToTree(data.file(owner,file)));
         report.set("analysis",DuckDataProfile.profile(path,"jsonl",10));

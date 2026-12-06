@@ -1,16 +1,17 @@
-// 资源调查步骤只导航或展开当前对象的内容。开始抓取、分析或发送模型仍需用户操作。
-import { useLocation, useSearchParams } from 'react-router'
-import { useEffect } from 'react'
+// 调查空间按 URL 挂载一个阶段。历史版本、证据和任务键在切换阶段时保留。
+import { Link, useSearchParams } from 'react-router'
+import type { ReactNode } from 'react'
 import { bool, list, shape, str } from '../api/decode'
 import { useRead } from '../api/queries'
 
-/** 同页步骤写入 URL；刷新可恢复调查位置，具体报告和版本继续使用原有身份键。 */
-export function Investigation({kind, id, version=0, fullText = false}: {
-  kind: 'candidate'|'resource'|'paper', id: string, version?: number, fullText?: boolean
+type Step = 'overview' | 'studies' | 'data' | 'fulltext' | 'analysis' | 'value' | 'plan'
+
+/** 每个阶段拥有自己的内容。摘要只读取已提交记录，下载及推理仍由用户发起。 */
+export function Investigation({kind, id, version=0, fullText=false, children}: {
+  kind: 'candidate'|'resource'|'paper', id: string, version?: number, fullText?: boolean,
+  children: Partial<Record<Step,ReactNode>>
 }) {
-  const [params, setParams] = useSearchParams()
-  const { pathname } = useLocation()
-  const selected = params.get('step') ?? 'overview'
+  const [params] = useSearchParams()
   const paper = kind==='paper'
   const dataStep = paper ? 'fulltext' : 'data'
   const resourceKey=kind+'/'+encodeURIComponent(id)
@@ -19,7 +20,7 @@ export function Investigation({kind, id, version=0, fullText = false}: {
   const value=useRead('research/history?'+new URLSearchParams({owner:kind+':'+id}),
     shape({entries:list(shape({status:str}))}),!paper)
   const studiesStatus=links.isError ? '读取失败' : links.isPending ? '读取中'
-    : links.data?.rows.length ? '有关联证据' : '尚无关联'
+    : links.data?.active?'正在核对':links.data?.rows.length ? '有关联证据' : '尚无关联'
   const dataStatus=data.isError ? '读取失败' : data.isPending ? '读取中'
     : data.data?.history.reports.some(row=>row.status==='complete'||row.status==='limited') ? '已有分析报告'
     : data.data?.history.files.length ? '可执行分析' : '先检查文件'
@@ -27,31 +28,35 @@ export function Investigation({kind, id, version=0, fullText = false}: {
     : value.data?.entries.some(row=>row.status==='pending') ? '结果待确认'
     : value.data?.entries.some(row=>row.status==='validated') ? '已有评价'
     : value.data?.entries.length ? '查看未通过记录' : '可预览证据'
-  const steps = [
+  const steps: ReadonlyArray<readonly [Step,string,string]> = [
     ['overview','资源概览','已收录'],
     ['studies','论文与相关研究',studiesStatus],
     [dataStep,paper?'全文与原文':'数据与分析',paper?(fullText?'正文可用':'尚未获取'):dataStatus],
     [paper?'analysis':'value',paper?'科研分析':'科研价值评价',paper?'提交需确认':evaluationStatus],
     ['plan','研究计划','收藏与项目']
-  ] as const
-  useEffect(()=>{
-    if (selected==='overview') return
-    document.getElementById('investigation-'+selected)?.scrollIntoView({block:'start'})
-  },[pathname,selected])
-  return <nav className="investigation-nav" aria-label="调查步骤">
-    {steps.map(([key,title,status])=><a key={key} href={'#investigation-'+key} aria-current={selected===key?'step':undefined}
-      onClick={event=>{
-        event.preventDefault()
-        setParams(previous=>{
-          const next = new URLSearchParams(previous)
-          if (key==='overview') next.delete('step')
-          else next.set('step',key)
-          return next
-        },{preventScrollReset:true})
-        document.getElementById('investigation-'+key)?.scrollIntoView({block:'start'})
-      }}>
-      <span>{title}</span>
-      <small>{status}</small>
-    </a>)}
-  </nav>
+  ]
+  const inferred = paper ? params.has('page')?'fulltext':params.has('analysis')||params.has('analysisJob')?'analysis':'overview'
+    : params.has('report')||params.has('evidence')?'value':params.has('data')||params.has('dataJob')?'data':'overview'
+  const selected = steps.find(([step])=>step===(params.get('step') ?? inferred))?.[0] ?? 'overview'
+  const position=steps.findIndex(([step])=>step===selected)
+  const next=steps[position+1]
+  const to=(step:Step)=>'?'+new URLSearchParams([...params.entries()].filter(([name])=>name!=='step').concat([['step',step]]))
+  return <div className="investigation-layout">
+    <aside className="investigation-sidebar">
+      <nav className="investigation-nav" aria-label="调查步骤">
+        {steps.map(([key,title,status])=><Link key={key} to={to(key)} aria-current={selected===key?'step':undefined}>
+          <span>{title}</span><small>{status}</small>
+        </Link>)}
+      </nav>
+      <div className="investigation-evidence"><h2>已登记证据</h2>
+        <dl><dt>关联</dt><dd>{studiesStatus}</dd>
+          <dt>{paper?'全文':'数据分析'}</dt><dd>{paper?(fullText?'正文可用':'尚未获取'):dataStatus}</dd>
+          {!paper && <><dt>科研评价</dt><dd>{evaluationStatus}</dd></>}</dl>
+        {next && <Link to={to(next[0])}>继续查看{next[1]} →</Link>}
+      </div>
+    </aside>
+    <div className="investigation-content" aria-label={steps[position]?.[1]}>
+      {children[selected]}
+    </div>
+  </div>
 }

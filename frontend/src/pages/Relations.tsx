@@ -101,6 +101,12 @@ function endpointLabel(url: string) {
   return 'huggingface.co'
 }
 
+/** 双向浏览留在关联阶段。论文基础身份仍打开版本列表。 */
+function relatedLocation(href:string) {
+  return /^\/(?:candidates\/\d+|resources\/\d+|papers\/[a-zA-Z0-9.~_-]+\/\d+)$/.test(href)
+    ? href+'?step=studies':href
+}
+
 /** 逆向视图显示声明的原始方向。基础 arXiv 入口进入版本列表，具体版本才有直达页。 */
 export function RelationPanel({kind, id, version = 0, title}: {
   kind: 'paper' | 'candidate' | 'resource', id: string, version?: number, title?: string
@@ -127,7 +133,10 @@ export function RelationPanel({kind, id, version = 0, title}: {
           <h3>{types[e.type] ?? e.type}{r.target?.benchmark && ' · Benchmark'}</h3>
           <p>{r.incoming ? '入向' : '出向'} · {r.edge.source} → {e.target ?
             e.target.value + (e.target.version ? 'v' + e.target.version : '') : e.raw} · {states[r.state] ?? r.state}</p>
-          {r.incoming ? <Link to={r.sourceHref}>查看声明来源</Link> : r.target && <Link to={r.target.href}>查看库内目标</Link>}
+          {r.incoming ? <Link to={relatedLocation(r.sourceHref)}>查看声明来源</Link>
+            : r.target && <Link to={relatedLocation(r.target.href)}>查看库内目标</Link>}
+          {kind==='paper'&&r.target&&r.state!=='CONFLICT'&&/^\/(resources|candidates)\/[0-9]+$/.test(r.target.href)
+            && <Link to={r.target.href+'?'+new URLSearchParams({step:'value',evidenceKeys:'p'+id+'v'+version})}>以当前论文准备资源评价</Link>}
           {' '}<External url={r.official} label="原始平台入口"/>
           <details><summary>查看原始证据</summary>
             <p>{e.statement} · {e.origin.field} · 快照 {e.origin.snapshot}</p>

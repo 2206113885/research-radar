@@ -15,10 +15,11 @@ const sources = {
   HUGGINGFACE: ['Hugging Face', '/resources?source=HF_DATASET']
 } as const
 
-const states: Record<string, string> = {
+export const scanStates: Record<string, string> = {
   ACCEPTED: '已接纳', RUNNING: '正在执行', COMPLETE: '完成', LIMITED: '有限覆盖',
   PARTIAL: '部分失败', FAILED: '失败', COMMIT_UNKNOWN: '结果待确认', NOT_RUN: '尚未扫描'
 }
+const states=scanStates
 
 const windowReader = shape({ start: str, end: str })
 const strategyReader = shape({
@@ -101,6 +102,7 @@ function SourceResult({ step, backfill, current }: { step: Step, backfill: () =>
       {result.added != null && <p>新增 {result.added} · 重复 {result.repeated} · 变化 {result.changed}（按来源身份）</p>}
       <p>历史 {result.history}{result.report && <> · 简报 {result.report}</>}</p>
       {result.limits.map((note, i) => <p className="hint" key={i}>{note}</p>)}
+      {result.limits.some(note=>note.includes('HTTP 429'))&&<p>请等待平台限速恢复，再手动补采此来源。</p>}
       {result.items.length > 0 && <details><summary>新增、重复与变化明细（{result.items.length}）</summary>
         <ul>{result.items.map((item, i) => <li key={i}>
           <b>{item.kind}</b> · {safe(item.link) && item.link
@@ -115,7 +117,17 @@ function SourceResult({ step, backfill, current }: { step: Step, backfill: () =>
   </article>
 }
 
-const active = (task?: Task) => task?.state === 'ACCEPTED' || task?.state === 'RUNNING'
+export const activeScan = (task?: Task) => task?.state === 'ACCEPTED' || task?.state === 'RUNNING'
+const active=activeScan
+
+/** 全站和控制台共用持久记录。空闲时低频更新，执行时读阶段，失败后退避。 */
+export function useScanHistory(page=0) {
+  return useQuery({
+    queryKey: ['scan-console','history',page],
+    queryFn: ({signal})=>request('scan-console?page='+page,historyReader,{signal}),
+    refetchInterval:q=>q.state.status==='error'?30000:q.state.data?.items.some(active)?1400:page===0?10000:false
+  })
+}
 
 /** 界面由预览与持久任务两个操作组成。历史补采只回填，再由用户预览和确认。 */
 export function ScanConsole() {
@@ -153,11 +165,7 @@ export function ScanConsole() {
     },
     onSettled: () => void cache.invalidateQueries({ queryKey: ['scan-console', 'history'] })
   })
-  const history = useQuery({
-    queryKey: ['scan-console', 'history', historyPage],
-    queryFn: ({ signal }) => request('scan-console?page=' + historyPage, historyReader, { signal }),
-    refetchInterval: query => query.state.data?.items.some(active) ? 1400 : false
-  })
+  const history = useScanHistory(historyPage)
   const selected = location.get('task') ?? history.data?.items[0]?.id
   const detail = useQuery({
     queryKey: ['scan-console', 'detail', selected],
